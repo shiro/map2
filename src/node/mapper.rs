@@ -14,17 +14,6 @@ use tokio::sync::{Mutex, MutexGuard};
 
 const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-fn is_modifier(key: &Key) -> bool {
-    match key.event_code {
-        EventCode::EV_KEY(key) => match key {
-            KEY_LEFTCTRL | KEY_RIGHTCTRL | KEY_LEFTSHIFT | KEY_RIGHTSHIFT | KEY_LEFTALT | KEY_RIGHTALT
-            | KEY_LEFTMETA | KEY_RIGHTMETA => true,
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 #[derive(derive_new::new)]
 struct State {
     name: String,
@@ -538,7 +527,7 @@ async fn handle(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
             //             state.surpressed_keys.insert(pressed_key);
             //
             //             // consume modifiers since we already handled them above
-            //             if (is_modifier(&key_action.key)) {
+            //             if (key_action.key.is_modifier()) {
             //                 return;
             //             }
             //         }
@@ -565,7 +554,7 @@ async fn handle(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
             //     }
             // }
 
-            if !is_modifier(&key_action.key) {
+            if !key_action.key.is_modifier() {
                 match ev.value {
                     0 => {
                         if state.pressed_key == Some(key_action.key) {

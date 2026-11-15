@@ -25,6 +25,17 @@ impl Key {
     pub fn to_input_ev(&self, state: i32) -> EvdevInputEvent {
         EvdevInputEvent::new(&Default::default(), &self.event_code, state)
     }
+
+    pub fn is_modifier(&self) -> bool {
+        match self.event_code {
+            EventCode::EV_KEY(key) => match key {
+                KEY_LEFTCTRL | KEY_RIGHTCTRL | KEY_LEFTSHIFT | KEY_RIGHTSHIFT | KEY_LEFTALT | KEY_RIGHTALT
+                | KEY_LEFTMETA | KEY_RIGHTMETA => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 impl From<evdev_rs::enums::EV_KEY> for Key {

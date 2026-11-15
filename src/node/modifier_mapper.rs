@@ -616,6 +616,26 @@ async fn handle(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
         EvdevInputEvent { event_code: EventCode::EV_KEY(key), value, .. } => {
             let event_code = EventCode::EV_KEY(*key);
 
+            // regular modifiers always pass through and don't surpress the click action, so that
+            // e.g. "tab down, shift down, tab up" still emits shift+tab
+            let key_obj = Key { event_code };
+            if key_obj.is_modifier()
+                && !state.mappings.contains_key(&KeyActionWithMods {
+                    key: key_obj,
+                    value: *value,
+                    modifiers: state.modifiers,
+                })
+            {
+                // only track mods pressed while active, matching the previous lookup behavior
+                if state.active || *value == 0 {
+                    state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
+                }
+                state.modded_keys.remove(key);
+                state.unmodded_keys.remove(key);
+                state.next.send_all(raw_ev);
+                return;
+            }
+
             if state.active {
                 // if marked as "not modded" from before, pass through
                 if state.unmodded_keys.contains(key) {

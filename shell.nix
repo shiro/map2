@@ -49,7 +49,8 @@ pkgs.mkShell {
 
     # Setup the virtual environment if it doesn't already exist.
     VENV=venv
-    if test ! -d $VENV; then
+    if test ! -x $VENV/bin/python; then
+        rm -rf $VENV
         python -m venv $VENV
         source ./$VENV/bin/activate
         pip install -r requirements.txt

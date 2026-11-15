@@ -309,18 +309,14 @@ async fn handle(state_mutex: Arc<Mutex<State>>, raw_ev: InputEvent) {
     let key = Key { event_code: ev.event_code };
 
     match ev {
-        EvdevInputEvent { event_code: EventCode::EV_KEY(key_code), value, .. } => {
+        EvdevInputEvent { event_code: EventCode::EV_KEY(_), value, .. } => {
             state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
 
             // ignore modifiers
-            match key_code {
-                KEY_LEFTCTRL | KEY_RIGHTCTRL | KEY_LEFTSHIFT | KEY_RIGHTSHIFT | KEY_LEFTALT | KEY_RIGHTALT
-                | KEY_LEFTMETA | KEY_RIGHTMETA => {
-                    state.next.send_all(raw_ev);
-                    return;
-                }
-                _ => {}
-            };
+            if key.is_modifier() {
+                state.next.send_all(raw_ev);
+                return;
+            }
 
             match ev.value {
                 TYPE_DOWN => {
