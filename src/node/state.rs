@@ -56,6 +56,10 @@ pub enum NodeMsg {
     /// A device connection ended upstream (its key releases were sent before this): release what is still held
     /// for it and forget its per-source state.
     SourceGone(SourceId),
+    /// `key`, which this node's upstream node emitted tagged `from`, is now held for `to` (the source behind `from` went
+    /// away, another one still holds the key). Not a press: moves the key's hold from `from` to `to` without running
+    /// any mapping. Sent right before the `SourceGone(from)`.
+    Handover(Key, SourceId, SourceId),
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +137,21 @@ impl InputTracker {
                 }
             }
         }
+    }
+
+    /// Moves `key` from `from` to `to` without a release or a press (the merged state doesn't change). Returns
+    /// whether `from` held it.
+    pub fn handover(&mut self, key: Key, from: SourceId, to: SourceId) -> bool {
+        if !self.by_source.get_mut(&from).is_some_and(|s| s.remove(&key)) {
+            return false;
+        }
+        if !self.by_source.entry(to).or_default().insert(key) {
+            // `to` held it already: the two holds merge
+            if let Some(c) = self.count.get_mut(&key) {
+                *c = c.saturating_sub(1).max(1);
+            }
+        }
+        true
     }
 
     pub fn is_held(&self, key: &Key) -> bool {
@@ -231,6 +250,8 @@ pub struct Emitter {
     mask: ModifierSet,
     mask_owner: Option<u64>,
     out: Vec<(EvdevInputEvent, SourceId)>,
+    /// keys handed over by `source_gone` (key, old tag, new tag), see [`Emitter::take_handovers`]
+    handovers: Vec<(Key, SourceId, SourceId)>,
     /// the source being handled: new holders are attributed to it and non-key events are tagged with it. Set it to
     /// the input event's source before handling it, and to [`SourceId::SCRIPT`] for control messages.
     pub source: SourceId,
@@ -240,6 +261,12 @@ impl Emitter {
     /// Emitted events with the source they are attributed to.
     pub fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
         std::mem::take(&mut self.out)
+    }
+
+    /// Handovers made by [`Emitter::source_gone`] since the last call. Send them to the next nodes (as
+    /// `NodeMsg::Handover`) after the output and before `SourceGone`.
+    pub fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {
+        std::mem::take(&mut self.handovers)
     }
 
     pub fn has_output(&self) -> bool {
@@ -480,9 +507,9 @@ impl Emitter {
     /// A source went away (after its keys were released). Downstream nodes will forget whatever they hold for
     /// `gone`, so nothing this node keeps down may stay attributed to it: holders added for `gone` that are still
     /// there (e.g. `{x down}` or a key also held by another source in nodes that merge sources) are attributed to
-    /// `new_source(key)`, and every key still down whose press was tagged `gone` is handed over by emitting another
-    /// press tagged with its new first holder's source (downstream counts it as a second holder, then drops the
-    /// `gone` hold). A key down with no holder left is released. Afterwards the current source is
+    /// `new_source(key)`, and every key still down whose press was tagged `gone` is handed over: it is re-tagged
+    /// with its new first holder's source and recorded for [`Emitter::take_handovers`] (no new press goes out:
+    /// downstream nodes move their hold without running mappings). A key down with no holder left is released. Afterwards the current source is
     /// [`SourceId::SCRIPT`].
     pub fn source_gone(&mut self, gone: SourceId, new_source: impl Fn(&Key) -> SourceId) {
         for (key, hs) in self.holders.iter_mut() {
@@ -503,7 +530,7 @@ impl Emitter {
             if let Some(entry) = self.down.iter_mut().find(|(k, _)| *k == key) {
                 entry.1 = tag;
             }
-            self.out.push((key.to_input_ev(1), tag));
+            self.handovers.push((key, gone, tag));
         }
     }
 }
@@ -707,15 +734,14 @@ mod tests {
     }
 
     /// Checks the invariant on an output stream: every repeat/release carries the tag of the press it continues or
-    /// ends, and there is no double down except a handover by `source_gone` (`handover`), which moves the key to a
-    /// new tag. `down` is updated to the keys left down.
-    fn check_tags(evs: &[(EvdevInputEvent, SourceId)], down: &mut HashMap<Key, SourceId>, handover: bool) {
+    /// ends, and there is never a double down. `down` is updated to the keys left down.
+    fn check_tags(evs: &[(EvdevInputEvent, SourceId)], down: &mut HashMap<Key, SourceId>) {
         for (e, s) in evs {
             let key = Key { event_code: e.event_code };
             match e.value {
                 1 => {
                     let old = down.insert(key, *s);
-                    assert!(old.is_none() || (handover && old != Some(*s)), "double down {}", key.canonical_name());
+                    assert!(old.is_none(), "double down {}", key.canonical_name());
                 }
                 v => {
                     let tag = down.get(&key).copied();
@@ -808,8 +834,9 @@ mod tests {
         e.emit_seq(&[KeyActionWithMods::new(k(KEY_LEFTSHIFT), 1, ModifierPattern::EMPTY)]);
         e.take_output();
         e.source_gone(s0, |_| SourceId::SCRIPT);
-        // a goes to its remaining holder (s1), the latched shift to the script
-        assert_eq!(fmt_src(&e.take_output()), "+a@21 +left_shift@1");
+        // a goes to its remaining holder (s1), the latched shift to the script: handed over, nothing is pressed again
+        assert!(e.take_output().is_empty());
+        assert_eq!(e.take_handovers(), vec![(k(KEY_A), s0, s1), (k(KEY_LEFTSHIFT), s0, SourceId::SCRIPT)]);
         assert_eq!(e.down_tag(&k(KEY_A)), Some(s1));
         e.release(HolderId::Activation(2), k(KEY_A));
         e.release_all();
@@ -837,7 +864,6 @@ mod tests {
                 1 => HolderId::Detached,
                 n => HolderId::Activation(n),
             };
-            let mut handover = false;
             match rnd(12) {
                 0..=3 => e.press(h, key),
                 4..=7 => e.release(h, key),
@@ -856,11 +882,18 @@ mod tests {
                     _ => {
                         let gone = SourceId(20 + rnd(3) as u32);
                         e.source_gone(gone, |_| SourceId::SCRIPT);
-                        handover = true;
                     }
                 },
             }
-            check_tags(&e.take_output(), &mut down, handover);
+            let handovers = e.take_handovers();
+            let evs = e.take_output();
+            check_tags(&evs, &mut down);
+            // a handover moves a down key to a new tag
+            for (key, from, to) in handovers {
+                assert_eq!(down.get(&key), Some(&from));
+                assert_eq!(e.down_tag(&key), Some(to));
+                down.insert(key, to);
+            }
             let mut expected: Vec<Key> = down.keys().copied().collect();
             let mut actual = e.down();
             expected.sort();
@@ -868,7 +901,7 @@ mod tests {
             assert_eq!(expected, actual);
         }
         e.release_all();
-        check_tags(&e.take_output(), &mut down, false);
+        check_tags(&e.take_output(), &mut down);
         assert!(down.is_empty());
     }
 

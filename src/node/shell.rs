@@ -225,6 +225,9 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
     fn source_gone(&self, source: SourceId) {
         let _ = self.tx.send(NodeMsg::SourceGone(source));
     }
+    fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId) {
+        let _ = self.tx.send(NodeMsg::Handover(key, from, to));
+    }
     fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
         self.next_links()
     }
@@ -314,6 +317,10 @@ pub trait NodeCore: Send + 'static {
     fn handle<'a>(&'a mut self, shared: &'a Arc<NodeShared<Self::Table>>, msg: NodeMsg) -> BoxFuture<'a, ()>;
     fn snapshot(&self, seq: u64) -> NodeSnapshot;
     fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)>;
+    /// Keys the node handed over to another source while handling the message (see `Emitter::source_gone`).
+    fn take_handovers(&mut self) -> Vec<(crate::key_primitives::Key, SourceId, SourceId)> {
+        Vec::new()
+    }
     /// Called after a panic while handling a message; should leave the core in a usable state.
     fn recover(&mut self) {}
 }
@@ -346,6 +353,12 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 core.recover();
             }
             shared.flush(core.take_output());
+            for (key, from, to) in core.take_handovers() {
+                // after the output, before the SourceGone below: downstream moves its hold first
+                for n in shared.next_links() {
+                    n.handover(key, from, to);
+                }
+            }
             if let Some(src) = gone {
                 // after this node released what the source held: tell downstream
                 for n in shared.next_links() {

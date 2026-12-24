@@ -106,6 +106,7 @@ impl NodeCore for MapperCore {
                     self.engine.control(&c);
                 }
                 NodeMsg::SourceGone(src) => self.engine.source_gone(shared, src, true).await,
+                NodeMsg::Handover(key, from, to) => self.engine.handover(key, from, to),
             }
         })
     }
@@ -116,6 +117,10 @@ impl NodeCore for MapperCore {
 
     fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
         self.engine.emitter.take_output()
+    }
+
+    fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {
+        self.engine.emitter.take_handovers()
     }
 
     fn recover(&mut self) {

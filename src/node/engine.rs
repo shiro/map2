@@ -591,6 +591,18 @@ impl KeyEngine {
         self.emitter.source_gone(src, |k| input.successor(k));
     }
 
+    /// The upstream node handed `key` over from `from` to `to` (see `NodeMsg::Handover`): the activation moves to the
+    /// new source, no mapping runs.
+    pub fn handover(&mut self, key: Key, from: SourceId, to: SourceId) {
+        if !self.input.handover(key, from, to) {
+            return;
+        }
+        if let Some(mut act) = self.active.remove(&(from, key)) {
+            act.src = to;
+            self.active.insert((to, key), act);
+        }
+    }
+
     /// Releases everything held downstream; every held input key is ignored until released.
     pub fn release_all(&mut self) {
         self.emitter.release_all();
@@ -720,6 +732,12 @@ mod tests {
     }
 
     fn run_src(shared: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str, src: SourceId) -> String {
+        push(shared, e, input, src);
+        fmt(&e.emitter.take_output())
+    }
+
+    /// Handles `input` from `src` and leaves the output in the emitter.
+    fn push(shared: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str, src: SourceId) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             for tok in input.split_whitespace() {
@@ -733,7 +751,6 @@ mod tests {
                 e.handle_key(shared, src, key, value, true).await;
             }
         });
-        fmt(&e.emitter.take_output())
     }
 
     #[test]
@@ -914,10 +931,56 @@ mod tests {
         run_src(&s, &mut e, "+leftshift", kbd1);
         run_src(&s, &mut e, "+leftshift", kbd2);
         rt.block_on(e.source_gone(&s, kbd1, true));
-        assert_eq!(fmt(&e.emitter.take_output()), "+left_shift");
+        // not pressed again: reported as a handover
+        assert_eq!(fmt(&e.emitter.take_output()), "");
+        assert_eq!(e.emitter.take_handovers(), vec![(KEY_LEFTSHIFT.into(), kbd1, kbd2)]);
         assert_eq!(e.emitter.down_tag(&KEY_LEFTSHIFT.into()), Some(kbd2));
         run_src(&s, &mut e, "-leftshift", kbd2);
         assert!(e.emitter.down().is_empty());
+    }
+
+    /// Feeds `evs` (tagged output of an upstream engine) into `e` as key events.
+    fn feed(shared: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, evs: Vec<(EvdevInputEvent, SourceId)>) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            for (ev, src) in evs {
+                let key = Key { event_code: ev.event_code };
+                e.handle_key(shared, src, key, ev.value, true).await;
+            }
+        });
+    }
+
+    #[test]
+    fn handover_does_not_rerun_mappings_downstream() {
+        let (kbd1, kbd2) = (SourceId(20), SourceId(21));
+        let (s1, mut up) = setup(&[]);
+        let (s2, mut down) = setup(&[("b", "xy")]);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // b is held on both keyboards; the mapping runs once
+        for src in [kbd1, kbd2] {
+            push(&s1, &mut up, "+b", src);
+            let evs = up.emitter.take_output();
+            feed(&s2, &mut down, evs);
+        }
+        assert_eq!(fmt(&down.emitter.take_output()), "+x -x +y -y");
+        // kbd1 is unplugged: upstream hands b over to kbd2, downstream moves its activation and stays quiet
+        rt.block_on(up.source_gone(&s1, kbd1, true));
+        assert_eq!(fmt(&up.emitter.take_output()), "");
+        for (key, from, to) in up.emitter.take_handovers() {
+            down.handover(key, from, to);
+        }
+        rt.block_on(down.source_gone(&s2, kbd1, true));
+        assert_eq!(fmt(&down.emitter.take_output()), "");
+        assert!(down.active.contains_key(&(kbd2, KEY_B.into())));
+        assert!(down.input.held_by(kbd1).is_empty());
+        assert_eq!(down.input.held_by(kbd2), vec![KEY_B.into()]);
+        // the release from kbd2 ends the activation (nothing left held, no second run)
+        push(&s1, &mut up, "-b", kbd2);
+        let evs = up.emitter.take_output();
+        assert_eq!(evs.len(), 1);
+        feed(&s2, &mut down, evs);
+        assert_eq!(fmt(&down.emitter.take_output()), "");
+        assert!(down.active.is_empty() && down.input.held().is_empty());
     }
 
     #[test]

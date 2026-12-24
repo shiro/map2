@@ -214,3 +214,122 @@ def test_random_two_device_chains(seed):
     assert w.pressed_keys == frozenset(), context
     for n in nodes:
         assert n.pressed_keys == frozenset() and n.output_keys == frozenset(), context
+
+
+# --- unplug handover ----------------------------------------------------------------------------------------
+
+
+def _handover_chain():
+    (k1, k2), r = keyboards()
+    m1, m2, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    calls = []
+    m2.map("a", lambda *_: calls.append("a"))
+    m2.map("b", "xy")
+    map2.link([r, m1, m2, w])
+    t.settle()
+    return k1, k2, m2, w, calls
+
+
+def test_unplug_handover_does_not_replay_downstream_mappings():
+    k1, k2, m2, w, calls = _handover_chain()
+    for dev in (k1, k2):
+        write(dev, "+a")
+        write(dev, "+b")
+    assert t.drain(w) == "+x -x +y -y"
+    assert calls == ["a"]
+    k1.unplug()
+    t.settle()
+    # nothing was pressed: no second callback, no sequence typed again
+    assert t.drain(w) == ""
+    assert calls == ["a"]
+    # the keys now belong to the second keyboard and end with its release
+    write(k2, "-a")
+    write(k2, "-b")
+    assert t.drain(w) == ""
+    assert w.pressed_keys == frozenset()
+    assert m2.pressed_keys == frozenset()
+    write(k2, "+b -b")
+    assert t.drain(w) == "+x -x +y -y"  # the mapping still works afterwards
+
+
+def test_unplug_handover_of_a_latched_key_does_not_replay_downstream_mappings():
+    (k1,), r = keyboards(1)
+    m1, m2, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    m1.map("a", "{x down}")
+    m2.map("x", "yz")
+    map2.link([r, m1, m2, w])
+    t.settle()
+    write(k1, "+a -a")
+    assert t.drain(w) == "+y -y +z -z"
+    k1.unplug()
+    t.settle()
+    assert t.drain(w) == ""  # handed over to the script, not pressed again
+    m1.reset()
+    t.settle()
+    assert w.pressed_keys == frozenset()
+    assert m2.pressed_keys == frozenset()
+
+
+def test_unplug_handover_through_three_nodes_and_a_modifier():
+    (k1, k2), r = keyboards()
+    m1, m2, m3, w = map2.Mapper(), map2.Mapper(), map2.Mapper(), map2.Writer()
+    m3.map("^a", "b")
+    map2.link([r, m1, m2, m3, w])
+    t.settle()
+    write(k1, "+leftctrl")
+    write(k2, "+leftctrl")
+    assert t.drain(w) == "+leftctrl"
+    k1.unplug()
+    t.settle()
+    assert t.drain(w) == ""
+    write(k2, "+a -a")
+    assert t.drain(w) == "-leftctrl +b -b +leftctrl"
+    write(k2, "-leftctrl")
+    assert t.drain(w) == "-leftctrl"
+    assert w.pressed_keys == frozenset()
+
+
+def test_virtual_modifier_held_on_two_devices_keeps_its_source_tag():
+    (k1, k2), r = keyboards()
+    base, nav, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    map2.link([r, base, nav, w])
+    base.map("capslock", "{&nav}")
+    nav.map("{&nav}h", "{left}")
+    t.settle()
+    for dev, ev in [(k1, "+capslock"), (k2, "+capslock"), (k1, "-capslock"), (k2, "+h -h"), (k2, "-capslock")]:
+        write(dev, ev)
+    write(k1, "+h -h")
+    assert t.drain(w) == "+left -left +h -h"
+    assert nav.pressed_keys == frozenset()
+    assert w.pressed_keys == frozenset()
+
+
+def test_virtual_key_held_on_two_devices_through_two_nodes():
+    (k1, k2), r = keyboards()
+    base, n2, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    map2.link([r, base, n2, w])
+    base.map("a", "{%launch}")
+    n2.map("%launch", "x")
+    t.settle()
+    for dev, ev in [(k1, "+a"), (k2, "+a"), (k1, "-a"), (k2, "-a")]:
+        write(dev, ev)
+    assert t.drain(w) == "+x -x"
+    assert n2.pressed_keys == frozenset()
+    assert w.pressed_keys == frozenset()
+
+
+def test_unplug_hands_over_a_virtual_key_without_replaying_mappings():
+    (k1, k2), r = keyboards()
+    base, n2, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    map2.link([r, base, n2, w])
+    base.map("a", "{%launch}")
+    calls = []
+    n2.map("%launch", lambda k, s: calls.append(s))
+    t.settle()
+    write(k1, "+a")
+    write(k2, "+a")
+    k1.unplug()
+    t.settle()
+    write(k2, "-a")
+    assert calls == ["down", "up"]
+    assert n2.pressed_keys == frozenset()

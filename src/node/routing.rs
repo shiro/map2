@@ -171,6 +171,15 @@ pub trait LinkDst: Send + Sync {
     fn source_gone(&self, source: crate::node::state::SourceId) {
         let _ = source;
     }
+    /// `key` (sent tagged `from`) is now held for `to`; not a press. Sent before `source_gone(from)`. Default: ignore.
+    fn handover(
+        &self,
+        key: crate::key_primitives::Key,
+        from: crate::node::state::SourceId,
+        to: crate::node::state::SourceId,
+    ) {
+        let _ = (key, from, to);
+    }
     /// The nodes this node sends to (used for cycle detection). Nodes that are also sources must override it.
     fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
         vec![]

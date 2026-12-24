@@ -316,6 +316,9 @@ impl NodeCore for ChordCore {
                         None => self.emitter.passthrough_other(ev),
                     }
                 }
+                NodeMsg::Handover(key, from, to) => {
+                    self.input.handover(key, from, to);
+                }
                 NodeMsg::SourceGone(src) => {
                     self.emitter.source = src;
                     for key in self.input.held_by(src) {
@@ -391,6 +394,10 @@ impl NodeCore for ChordCore {
 
     fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
         self.emitter.take_output()
+    }
+
+    fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {
+        self.emitter.take_handovers()
     }
 
     fn recover(&mut self) {
