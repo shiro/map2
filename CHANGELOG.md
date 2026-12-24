@@ -170,6 +170,10 @@ These changes can break 2.x scripts:
   mappings still win and run without `hold`. `hold_after_ms=` also engages `hold` after the trigger
   was held that long on its own (e.g. for ctrl+scroll). `NodeState.holding` reports whether the
   trigger currently acts as `hold`.
+- `map2.Window` works on Sway, river, Wayfire, labwc, niri and other Wayland compositors with the
+  `wlr-foreign-toplevel-management` protocol (used when `WAYLAND_DISPLAY` is set and the session is
+  neither Hyprland nor X11). `class` is the Wayland `app_id`, `instance` is empty. Compositors
+  without the protocol (GNOME, KDE Plasma) still raise `BackendUnavailable`.
 
 ### Fixed
 

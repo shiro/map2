@@ -332,6 +332,7 @@ dependencies = [
  "uuid",
  "wayland-client",
  "wayland-protocols-misc",
+ "wayland-protocols-wlr",
  "x11rb",
  "xkbcommon",
  "xkeysym",
@@ -835,6 +836,19 @@ dependencies = [
  "wayland-protocols",
  "wayland-scanner",
  "wayland-server",
+]
+
+[[package]]
+name = "wayland-protocols-wlr"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad1f61b76b6c2d8742e10f9ba5c3737f6530b4c243132c2a2ccc8aa96fe25cd6"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
 ]
 
 [[package]]

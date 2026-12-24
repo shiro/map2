@@ -192,11 +192,21 @@ accepts `layout=` etc. A layout name that doesn't exist raises `ValueError`.
 
 ```text
 map2.BackendUnavailable: map2.Window has no backend for this session (...); supported: Hyprland
-(HYPRLAND_INSTANCE_SIGNATURE) and X11 (DISPLAY)
+(HYPRLAND_INSTANCE_SIGNATURE), X11 (DISPLAY) and Wayland compositors with the
+wlr-foreign-toplevel-management protocol such as Sway, river, Wayfire, labwc or niri (WAYLAND_DISPLAY)
 ```
 
-`map2.Window` currently supports Hyprland and X11. GNOME and KDE on Wayland don't offer a way for
-other programs to see the focused window, so per-app mappings aren't available there. Catch the
+or, in a Wayland session:
+
+```text
+map2.BackendUnavailable: the compositor does not support zwlr_foreign_toplevel_manager_v1 (...)
+```
+
+`map2.Window` supports Hyprland, X11 and wlroots-style compositors (Sway, river, Wayfire, labwc,
+niri, ...) that offer the `wlr-foreign-toplevel-management` protocol. GNOME and KDE on Wayland don't
+offer a way for other programs to see the focused window, so per-app mappings aren't available
+there. If the first message appears on a supported desktop, the script doesn't see the session's
+environment variables, e.g. when it runs as a service (see [autostart](/map2/guides/autostart/)). Catch the
 error if your script should also run without window support:
 
 ```python

@@ -31,4 +31,4 @@ Replace the `filter=` value with your own device: `python -c "import map2; print
   Turns the keyboard into a virtual gamepad
 
 - [active window](active_window.py), [window focus/blur](window_focus_blur.py)
-  React to the focused window changing (Hyprland, X11)
+  React to the focused window changing (Hyprland, X11, Sway and other wlroots compositors)

@@ -126,8 +126,8 @@ sudo -u map2 /home/map2/venv/bin/python /home/map2/my-script.py
 To start it automatically, use a system service: see [autostart](/map2/guides/autostart/#a-system-service-for-a-dedicated-user).
 
 :::note[Window needs your desktop session]
-[`map2.Window`](/map2/guides/windows/) talks to your desktop (the Hyprland socket or the X11
-display). Both belong to your login user, so a script running as `map2` usually can't use it and gets
+[`map2.Window`](/map2/guides/windows/) talks to your desktop (the Hyprland socket, the X11
+display or the Wayland socket). They belong to your login user, so a script running as `map2` usually can't use it and gets
 `BackendUnavailable`. If you need per-application mappings, run the script as your own user
 (option 1).
 :::

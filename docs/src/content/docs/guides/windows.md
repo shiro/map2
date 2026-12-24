@@ -33,8 +33,11 @@ map2.wait()
 | --- | --- |
 | Hyprland | `HYPRLAND_INSTANCE_SIGNATURE` is set |
 | X11 (any window manager) | `DISPLAY` is set and either `WAYLAND_DISPLAY` isn't set or `XDG_SESSION_TYPE=x11` |
+| Sway, river, Wayfire, labwc, niri and other wlroots-style compositors | `WAYLAND_DISPLAY` is set and neither of the above applies |
 
-Elsewhere (GNOME and KDE Plasma on Wayland, Sway, a plain TTY) the constructor raises
+On other Wayland compositors map2 uses the `wlr-foreign-toplevel-management` protocol, which lists
+the open windows and marks the focused one. If the compositor doesn't offer it (GNOME and KDE Plasma
+on Wayland), or there is no session at all (a plain TTY), the constructor raises
 [`map2.BackendUnavailable`](/map2/guides/errors/). The message shows the session variables it saw.
 Under a Wayland session `DISPLAY` usually points at XWayland, which only sees X11 applications, so
 it isn't used.
@@ -70,8 +73,8 @@ map2.wait()
 
 | Key | Value |
 | --- | --- |
-| `class` | the application id, e.g. `"firefox"`, `"kitty"` (on X11 the `WM_CLASS` class) |
-| `instance` | the `WM_CLASS` instance on X11; empty on Hyprland |
+| `class` | the application id, e.g. `"firefox"`, `"kitty"` (on X11 the `WM_CLASS` class, on wlroots compositors the Wayland `app_id`) |
+| `instance` | the `WM_CLASS` instance on X11; empty on Hyprland and wlroots compositors |
 | `title` | the window title |
 
 Other event names raise `ValueError`, and a callback that isn't callable raises `TypeError`.

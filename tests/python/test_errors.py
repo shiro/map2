@@ -255,6 +255,13 @@ def test_window_without_backend_is_backendunavailable(outside_session):
         map2.Window()
 
 
+def test_window_without_wayland_compositor_is_backendunavailable(outside_session, monkeypatch, tmp_path):
+    # a Wayland session that is neither Hyprland nor X11 tries the wlr foreign-toplevel backend
+    monkeypatch.setenv("WAYLAND_DISPLAY", str(tmp_path / "no-such-socket"))
+    with pytest.raises(map2.BackendUnavailable, match="wlr-foreign-toplevel-management"):
+        map2.Window()
+
+
 def test_virtual_writer_without_wayland_is_backendunavailable(outside_session):
     with pytest.raises(map2.BackendUnavailable, match="Wayland"):
         map2.VirtualWriter()

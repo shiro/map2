@@ -1,13 +1,14 @@
 ---
 title: Window
-description: Calls functions when the active window changes (Hyprland and X11).
+description: Calls functions when the active window changes (Hyprland, X11, Sway and other wlroots compositors).
 sidebar:
   order: 12
 ---
 
 A `Window` watches the desktop's active window and calls your functions when it changes, typically to
-switch mappings per application. It works on Hyprland and X11; elsewhere `map2.Window()` raises
-`BackendUnavailable`. Callbacks run one at a time, in order, on a map2 thread, and may call any map2
+switch mappings per application. It works on Hyprland, X11 and Wayland compositors with the
+`wlr-foreign-toplevel-management` protocol (Sway, river, Wayfire, labwc, niri, ...); elsewhere
+`map2.Window()` raises `BackendUnavailable`. Callbacks run one at a time, in order, on a map2 thread, and may call any map2
 method. See [Windows](/map2/guides/windows/).
 
 ```python
@@ -48,7 +49,7 @@ Callbacks registered with [`on()`](#onevent-callback) get a `WindowInfo` dict:
 | Key | Description |
 | --- | --- |
 | `class` | The window class (application id), e.g. `"firefox"`. |
-| `instance` | The instance name (X11 only, empty on Hyprland). |
+| `instance` | The instance name (X11 only, empty on Hyprland and wlroots compositors). |
 | `title` | The window title. |
 
 If a callback raises, the error is reported (see [`map2.on_error`](/map2/reference/map2/#on_errorhandler))

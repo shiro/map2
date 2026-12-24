@@ -267,7 +267,7 @@ window = map2.Window()
 window.on("focus", lambda win: print(win["class"] == "firefox"))
 ```
 
-`Window()` on an unsupported desktop (anything but Hyprland and X11) raises
+`Window()` on an unsupported desktop (see [supported desktops](/map2/guides/windows/#supported-desktops)) raises
 `map2.BackendUnavailable` instead of exiting. See [Windows](/map2/guides/windows/).
 
 ## Axis names in relative and absolute handlers

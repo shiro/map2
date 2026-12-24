@@ -4,6 +4,8 @@
 pub enum Platform {
     Hyprland,
     X11,
+    /// Another Wayland compositor (map2.Window tries the wlr foreign-toplevel protocol).
+    Wayland,
     Unknown,
 }
 
@@ -19,6 +21,9 @@ pub fn get_platform() -> Platform {
     let x11_session = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "x11");
     if env_set("DISPLAY") && (!env_set("WAYLAND_DISPLAY") || x11_session) {
         return Platform::X11;
+    }
+    if env_set("WAYLAND_DISPLAY") {
+        return Platform::Wayland;
     }
     Platform::Unknown
 }

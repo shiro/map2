@@ -1,8 +1,9 @@
 //! `map2.Window`: focus/blur callbacks for the active window.
 //!
-//! A backend (Hyprland IPC, X11) runs on its own thread and reports "the active window is now X"
-//! (or "no window"). One dispatcher thread per Window calls the Python callbacks in order, with
-//! no lock held, outside the tokio runtime, so callbacks may call any map2 method.
+//! A backend (Hyprland IPC, X11, wlr foreign-toplevel) runs on its own thread and reports "the
+//! active window is now X" (or "no window"). One dispatcher thread per Window calls the Python
+//! callbacks in order, with no lock held, outside the tokio runtime, so callbacks may call any map2
+//! method.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc as std_mpsc;
@@ -11,6 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use crate::platform::{Platform, get_platform};
 use crate::python::*;
 use crate::window::hyprland_window::HyprlandBackend;
+use crate::window::wlr_window::WlrBackend;
 use crate::window::x11_window::X11Backend;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -83,9 +85,11 @@ fn detect_backend() -> PyResult<Arc<dyn WindowBackend>> {
     match get_platform() {
         Platform::Hyprland => Ok(Arc::new(HyprlandBackend)),
         Platform::X11 => Ok(Arc::new(X11Backend)),
+        Platform::Wayland => Ok(Arc::new(WlrBackend)),
         Platform::Unknown => Err(crate::error::backend_unavailable(format!(
-            "map2.Window has no backend for this session ({}); supported: Hyprland (HYPRLAND_INSTANCE_SIGNATURE) and \
-             X11 (DISPLAY)",
+            "map2.Window has no backend for this session ({}); supported: Hyprland (HYPRLAND_INSTANCE_SIGNATURE), \
+             X11 (DISPLAY) and Wayland compositors with the wlr-foreign-toplevel-management protocol such as Sway, \
+             river, Wayfire, labwc or niri (WAYLAND_DISPLAY)",
             crate::platform::describe_session()
         ))),
     }

@@ -191,7 +191,7 @@ class DeviceCapabilities(TypedDict):
 
 WindowInfo = TypedDict("WindowInfo", {"class": str, "instance": str, "title": str})
 """The window passed to :meth:`Window.on` callbacks: ``class`` (application id), ``instance``
-(X11 only, empty on Hyprland) and ``title``."""
+(X11 only, empty on Hyprland and wlroots compositors) and ``title``."""
 
 class ActiveKey(TypedDict):
     """One entry of :attr:`NodeState.active`."""
@@ -1555,7 +1555,10 @@ class _WindowSubscription:
 
 @final
 class Window:
-    """Calls functions when the active window changes (Hyprland, X11).
+    """Calls functions when the active window changes (Hyprland, X11, and Wayland compositors with
+    the ``wlr-foreign-toplevel-management`` protocol such as Sway, river, Wayfire, labwc or niri).
+
+    On wlroots compositors ``class`` is the Wayland ``app_id`` and ``instance`` is empty.
 
     Callbacks run one at a time, in order, on a map2 thread, and may call any map2 method.
     """
@@ -1564,7 +1567,8 @@ class Window:
         """Start watching the active window.
 
         Raises:
-            BackendUnavailable: Unsupported desktop/platform.
+            BackendUnavailable: Unsupported desktop/platform (e.g. GNOME or KDE on Wayland, which
+                lack ``wlr-foreign-toplevel-management``).
             TypeError: Any keyword argument (there are none).
         """
     def on(self, event: Literal["focus", "blur"], callback: Callable[[WindowInfo], object]) -> _WindowSubscription:
