@@ -138,6 +138,15 @@ impl NodeState {
         }
     }
 
+    /// ModifierMapper: the trigger currently acts as its `hold=` key (pressed downstream). None for other nodes.
+    #[getter]
+    fn holding(&self) -> Option<bool> {
+        match &self.inner.extra {
+            NodeExtra::ModifierMapper { holding, .. } => Some(*holding),
+            _ => None,
+        }
+    }
+
     fn __repr__(&self) -> String {
         let keys = |ks: &[crate::Key]| ks.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join(", ");
         format!(

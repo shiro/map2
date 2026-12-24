@@ -122,6 +122,92 @@ key before releasing the trigger, map2 treats that as trigger+key. Capslock, tab
 rarely hold while typing make better triggers.
 :::
 
+## Dual-role keys: tap for one key, hold for another
+
+With `hold=`, the trigger also works as a regular key while you hold it. The best-known setup is
+capslock as escape when tapped and ctrl when held:
+
+```python title="caps-esc-ctrl.py"
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+caps = map2.ModifierMapper("capslock", hold="left_ctrl")
+writer = map2.Writer(clone_from=reader)
+map2.link([reader, caps, writer])
+
+# tapping capslock alone types escape
+caps.map_click("{esc}")
+
+map2.wait()
+```
+
+Capslock+c is now ctrl+c, capslock+shift+t is ctrl+shift+t, and a tap of capslock is escape.
+
+How it works:
+
+- **Trigger pressed:** nothing is sent yet. The tap is pending.
+- **Another key pressed while the trigger is held:** if this node has no mapping for that key, the
+  trigger starts acting as the `hold` key: map2 presses ctrl, then forwards the key. Ctrl stays down
+  for further keys and for key repeat until you release the trigger, so capslock+a+s is ctrl+a,
+  ctrl+s.
+- **Trigger released:** if it acted as ctrl, ctrl is released (keys you still hold are released
+  later, as usual). Otherwise the click action runs, as for any `ModifierMapper`.
+- **Regular modifiers** pressed while the trigger is held pass through and don't engage `hold`.
+  Capslock+shift, released without another key, is shift and then escape.
+
+`hold` is any single key in [key syntax](/map2/guides/keys-and-sequences/): usually a modifier such as
+`"left_ctrl"`, `"ctrl"` (left ctrl) or `"left_meta"`, but `"{f13}"` works too. Anything else raises
+`map2.ParseError` when you create the mapper.
+
+### Combining `hold` with a layer
+
+Explicit mappings still win, so you can keep a navigation layer on the same key. Mapped keys run
+without ctrl, even after ctrl was already pressed for another key:
+
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+caps = map2.ModifierMapper("capslock", hold="left_ctrl")
+writer = map2.Writer(clone_from=reader)
+map2.link([reader, caps, writer])
+
+caps.map_click("{esc}")
+caps.map("h", "{left}")   # capslock+h: left arrow (no ctrl)
+caps.map("l", "{right}")  # capslock+l: right arrow
+# every other key: ctrl+key
+
+map2.wait()
+```
+
+A [fallback](#handling-every-key-with-map_fallback) handles all unmapped keys itself, so with
+`map_fallback()` set, other keys don't engage `hold`.
+
+### Holding without another key: `hold_after_ms`
+
+Some ctrl combinations don't involve a key of the same keyboard: ctrl+click, ctrl+scroll. With
+`hold_after_ms=`, a trigger held that long without another key becomes `hold` on its own (and
+releasing it no longer runs the click action):
+
+```python
+import map2
+
+reader = map2.Reader(filter=["/dev/input/by-id/my-keyboard", "/dev/input/by-id/my-mouse"])
+caps = map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=300)
+writer = map2.Writer(clone_from=reader)
+map2.link([reader, caps, writer])
+
+caps.map_click("{esc}")
+
+map2.wait()
+```
+
+Mouse buttons count as keys: if the mouse is read by the same chain (as here), capslock+click is
+ctrl+click right away, without waiting. `hold_after_ms` needs `hold` and must be positive.
+
+Other nodes later in the chain see `hold` like a physically held key. `reset()`, `release_all()` and
+unplugging the keyboard release it.
+
 ## Handling every key with `map_fallback`
 
 `map_fallback(handler)` calls `handler(key, state)` for every key pressed while the trigger is held
@@ -152,7 +238,9 @@ The handler gets the key's name: the character for keys that type one (`"a"`, `"
 key name (`"f1"`, `"space"`). In a key sequence, a name like `space` would be typed letter by letter,
 so wrap it in braces before you emit it.
 
-Explicit mappings take priority over the fallback.
+Explicit mappings take priority over the fallback. If you only want the trigger to act as one
+modifier (ctrl+key), use [`hold=`](#dual-role-keys-tap-for-one-key-hold-for-another) instead: it also
+works for named keys, mouse buttons and key repeat.
 
 ## Several custom modifiers
 
@@ -188,9 +276,12 @@ in the same chain.
 
 ## State
 
-`state()` has two ModifierMapper-specific fields: `trigger_down` (the trigger is held) and
-`tap_pending` (releasing the trigger now would run the click action). `reset()` also cancels a
-pending tap, and a trigger held during a reset stops acting as a modifier until you press it again.
+`state()` has three ModifierMapper-specific fields: `trigger_down` (the trigger is held),
+`tap_pending` (releasing the trigger now would run the click action) and `holding` (the trigger acts
+as its [`hold`](#dual-role-keys-tap-for-one-key-hold-for-another) key). `reset()` also cancels a
+pending tap and releases `hold`, and a trigger held during a reset stops acting as a modifier until
+you press it again. After `release_all()` the trigger still acts as a modifier, so the next unmapped
+key presses `hold` again.
 See [state and control](/map2/guides/state-and-control/).
 
 ## See also

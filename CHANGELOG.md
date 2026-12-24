@@ -162,6 +162,14 @@ These changes can break 2.x scripts:
   e.g. `[Mapper 'nav'] +a => +b  (mapping "a": hold b)`. `nodes=` limits it to some nodes. Without a
   logging configuration the lines are printed to stderr. Off by default; then it costs one flag
   check per event. `map2.testing.capture_trace()` collects the lines in tests.
+- Dual-role keys: `ModifierMapper(key, hold=...)`. When a key that has no mapping in the mapper is
+  pressed while the trigger is held, the trigger acts as the `hold` key (e.g. `"left_ctrl"`) until it
+  is released; a tap alone still runs the click action. `ModifierMapper("capslock",
+  hold="left_ctrl")` with `map_click("{esc}")` is escape when tapped and ctrl when held, including
+  for named keys, mouse buttons and key repeat (no `map_fallback` workaround needed). Explicit
+  mappings still win and run without `hold`. `hold_after_ms=` also engages `hold` after the trigger
+  was held that long on its own (e.g. for ctrl+scroll). `NodeState.holding` reports whether the
+  trigger currently acts as `hold`.
 
 ### Fixed
 

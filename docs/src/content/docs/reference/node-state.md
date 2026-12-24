@@ -106,6 +106,13 @@ nodes.
 
 ModifierMapper: releasing the trigger now would fire the click action. `None` for other nodes.
 
+### `holding`
+
+- Type: `bool | None`
+
+ModifierMapper with [`hold=`](/map2/reference/modifier-mapper/#hold): the trigger currently acts as its
+`hold` key, which is pressed downstream. `None` for other nodes.
+
 ## `ActiveKey`
 
 ```py

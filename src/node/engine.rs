@@ -269,6 +269,10 @@ pub struct KeyEngine {
     /// whether unmapped modifier keys go to the fallback handler (Mapper: yes, ModifierMapper: no)
     pub fallback_for_modifiers: bool,
     pub scope: ModifierScope,
+    /// modifiers the node itself holds downstream outside of any activation (a ModifierMapper's `hold=` key); hold
+    /// mappings lift them like the modifiers that triggered the mapping, so explicit mappings aren't combined with
+    /// them
+    pub lifted: ModifierSet,
 }
 
 impl KeyEngine {
@@ -531,7 +535,7 @@ impl KeyEngine {
                         act.kind = ActKind::Mapped;
                         if let Some(held) = split_hold {
                             let mods = held.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
-                            self.emitter.set_mask(id, plan.pattern.consumed(eff) - mods);
+                            self.emitter.set_mask(id, (plan.pattern.consumed(eff) | self.lifted) - mods);
                             self.emitter.settle();
                             for m in mods.iter() {
                                 self.emitter.press(holder, m.key());
@@ -545,7 +549,7 @@ impl KeyEngine {
                         let mods = dst.modifiers.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
                         // lift the modifiers that triggered the mapping but aren't part of its output (for `*`: only the
                         // required ones, extra modifiers stay held with the output)
-                        self.emitter.set_mask(id, plan.pattern.consumed(eff) - mods);
+                        self.emitter.set_mask(id, (plan.pattern.consumed(eff) | self.lifted) - mods);
                         self.emitter.settle();
                         for m in mods.iter() {
                             self.emitter.press(holder, m.key());

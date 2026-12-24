@@ -23,6 +23,9 @@ capslock alone still toggles caps lock. It shows the [ModifierMapper](/map2/guid
 - Releasing capslock without pressing another key in between is a tap. By default a tap types the
   trigger key, so caps lock still works. Change that with `map_click()`, e.g.
   `mapper.map_click("{esc}")`.
+- To make capslock a regular modifier when held with another key (escape when tapped, ctrl when
+  held), pass `hold="left_ctrl"`; see
+  [dual-role keys](/map2/guides/modifier-mapper/#dual-role-keys-tap-for-one-key-hold-for-another).
 
 ## Try it
 

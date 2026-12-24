@@ -87,7 +87,7 @@ reader.send("{capslock up}")
 | `seq` | number of messages the node has processed |
 | `buffer` | TextMapper: the recently typed text used for matching |
 | `pending`, `consumed` | ChordMapper: keys waiting for the chord timeout; keys whose release is swallowed |
-| `trigger_down`, `tap_pending` | ModifierMapper: the trigger key is held; releasing it now would fire the click action |
+| `trigger_down`, `tap_pending`, `holding` | ModifierMapper: the trigger key is held; releasing it now would fire the click action; the trigger acts as its `hold=` key |
 
 The node-specific fields are `None` on other node types.
 

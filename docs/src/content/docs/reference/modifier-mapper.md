@@ -9,8 +9,9 @@ A `ModifierMapper` turns a key into a modifier of its own. While the trigger key
 this node's mappings; keys pressed while it is up pass through. Tapping the trigger alone runs the click
 action (by default it types the trigger key itself). Regular and virtual modifiers always pass through and
 don't cancel the tap. With several keyboards the trigger counts as held while any of them holds it; the
-tap runs when the last one releases it, and unplugging a keyboard that holds it is never a tap. See
-[Modifier mapper](/map2/guides/modifier-mapper/).
+tap runs when the last one releases it, and unplugging a keyboard that holds it is never a tap. With
+[`hold`](#hold) the trigger is a dual-role key: held together with another key, it acts as the `hold` key
+(for example ctrl). See [Modifier mapper](/map2/guides/modifier-mapper/).
 
 ```python
 import map2
@@ -34,6 +35,8 @@ map2.wait()
 map2.ModifierMapper(
     key: str,
     *,
+    hold: str | None = None,
+    hold_after_ms: int | None = None,
     name: str | None = None,
     model: str | None = None,
     layout: str | None = None,
@@ -45,8 +48,8 @@ map2.ModifierMapper(
 
 Raises:
 
-- `ParseError`: invalid trigger `key`.
-- `ValueError`: invalid `modifier_scope` or keyboard layout.
+- `ParseError`: invalid trigger `key` or `hold` key.
+- `ValueError`: invalid `modifier_scope`, `hold_after_ms` or keyboard layout.
 
 ## Options
 
@@ -56,6 +59,35 @@ Raises:
 
 The trigger key (positional): a plain key such as `"tab"`, `"capslock"` or a
 [virtual key](/map2/guides/virtual-keys/) (`"%layer"`), without modifier flags or state.
+
+### `hold`
+
+- Type: `str | None`
+- Default: `None`
+
+Makes the trigger a dual-role key. `hold` is a single key (`"left_ctrl"`, `"ctrl"`, `"left_meta"`,
+`"{f13}"`, a [virtual modifier](/map2/guides/virtual-keys/) such as `"&nav"`, ...). When a key that has no mapping in this node (and no [fallback](#map_fallbackhandler) is
+set) is pressed while the trigger is held, `hold` is pressed downstream and the key is forwarded; `hold`
+stays down for further keys and key repeat until the trigger is released. A tap without another key
+still runs the click action. Explicit mappings win and run with `hold` lifted. Regular modifiers don't
+engage `hold`. `reset()`, `release_all()` and unplugging release it. See
+[dual-role keys](/map2/guides/modifier-mapper/#dual-role-keys-tap-for-one-key-hold-for-another).
+
+```python
+import map2
+
+# capslock: escape when tapped, ctrl when held with another key
+caps = map2.ModifierMapper("capslock", hold="left_ctrl")
+caps.map_click("{esc}")
+```
+
+### `hold_after_ms`
+
+- Type: `int | None`
+- Default: `None` (only another key engages `hold`)
+
+If the trigger is held this many milliseconds without another key, it becomes `hold` as well (and its
+release no longer runs the click action), e.g. for ctrl+scroll. Requires `hold`; must be positive.
 
 ### `name`
 
@@ -82,7 +114,7 @@ See [Mapper](/map2/reference/mapper/#modifier_scope).
 
 `modifiers`, `pressed_keys`, `output_keys`, `name`, `next` and `prev`, as for
 [Mapper](/map2/reference/mapper/#properties). Its [`state()`](/map2/reference/node-state/) also reports
-`trigger_down` and `tap_pending`.
+`trigger_down`, `tap_pending` and `holding`.
 
 ## Methods
 

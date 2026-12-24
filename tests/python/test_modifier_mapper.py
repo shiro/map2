@@ -217,3 +217,210 @@ def test_virtual_trigger_held_on_two_keyboards_and_unplugged():
     k1.write("h")
     t.settle()
     assert t.drain(w) == "+h -h"
+
+
+# --- dual-role keys: ModifierMapper(trigger, hold=...) ------------------------------------------------------
+
+
+@pytest.fixture
+def esc_ctrl(io):
+    """capslock: escape when tapped, left ctrl when held with another key; caps+h/k stay explicit mappings."""
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl"))
+    m = x.nodes[0]
+    m.map_click("{esc}")
+    m.map("h", "{left}")
+    m.map_key("k", "up")
+    return x
+
+
+def test_hold_tap_runs_click(esc_ctrl):
+    assert esc_ctrl("+capslock -capslock") == "esc"
+    assert esc_ctrl.nodes[0].state().holding is False
+
+
+def test_hold_unmapped_key_becomes_ctrl_combo(esc_ctrl):
+    assert esc_ctrl("+capslock a -capslock") == "+leftctrl a -leftctrl"
+
+
+def test_hold_stays_down_for_several_keys_and_repeat(esc_ctrl):
+    assert esc_ctrl("+capslock +a =a -a b -capslock") == "+leftctrl +a =a -a b -leftctrl"
+
+
+def test_hold_released_with_trigger_before_the_key(esc_ctrl):
+    assert esc_ctrl("+capslock +a -capslock -a") == "+leftctrl +a -leftctrl -a"
+
+
+def test_hold_state(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    esc_ctrl("+capslock")
+    s = m.state()
+    assert (s.trigger_down, s.tap_pending, s.holding) == (True, True, False)
+    esc_ctrl("a")
+    s = m.state()
+    assert (s.trigger_down, s.tap_pending, s.holding) == (True, False, True)
+    assert m.is_held("left_ctrl", side="output")
+    esc_ctrl("-capslock")
+    s = m.state()
+    assert (s.trigger_down, s.tap_pending, s.holding) == (False, False, False)
+    assert map2.Mapper().state().holding is None
+
+
+@pytest.mark.parametrize(
+    "inp, expected",
+    [
+        ("+capslock h -capslock", "left"),
+        ("+capslock k -capslock", "up"),
+        # once ctrl is held, explicit mappings run with it lifted and it comes back afterwards
+        ("+capslock a h -capslock", "+leftctrl a -leftctrl left +leftctrl -leftctrl"),
+        ("+capslock a +k =k -k -capslock", "+leftctrl a -leftctrl +up =up -up +leftctrl -leftctrl"),
+        ("+capslock +a +k -k -a -capslock", "+leftctrl +a -leftctrl up +leftctrl -a -leftctrl"),
+    ],
+    ids=["seq", "key", "seq_while_holding", "key_while_holding", "key_while_other_key_held"],
+)
+def test_hold_explicit_mappings_win_and_are_not_combined(esc_ctrl, inp, expected):
+    assert esc_ctrl(inp) == expected
+
+
+def test_hold_mouse_button(esc_ctrl):
+    assert esc_ctrl("+capslock btn_left -capslock") == "+leftctrl btn_left -leftctrl"
+
+
+def test_hold_regular_modifiers_pass_through_and_dont_engage(esc_ctrl):
+    assert esc_ctrl("+capslock leftshift -capslock") == "leftshift esc"
+    assert esc_ctrl("+capslock +leftshift a -leftshift -capslock") == "+leftshift +leftctrl a -leftshift -leftctrl"
+
+
+def test_hold_key_already_held_physically(esc_ctrl):
+    """Holders are counted: ctrl goes up once neither the physical ctrl nor the trigger holds it."""
+    assert esc_ctrl("+leftctrl +capslock a -capslock") == "+leftctrl a"
+    assert esc_ctrl("-leftctrl") == "-leftctrl"
+
+
+def test_hold_trigger_repeat_ignored(esc_ctrl):
+    assert esc_ctrl("+capslock =capslock a =capslock -capslock") == "+leftctrl a -leftctrl"
+
+
+def test_hold_reset_releases_hold(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock a") == "+leftctrl a"
+    m.reset()
+    assert esc_ctrl() == "-leftctrl"
+    assert m.state().holding is False
+    # the trigger no longer acts as a modifier until pressed again: no click, keys pass through
+    assert esc_ctrl("-capslock a") == "a"
+
+
+def test_hold_release_all_releases_hold(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock a") == "+leftctrl a"
+    m.release_all()
+    assert esc_ctrl() == "-leftctrl"
+    # the trigger is still held: the next unmapped key engages hold again
+    assert esc_ctrl("b -capslock c") == "+leftctrl b -leftctrl c"
+
+
+def test_hold_released_on_unplug():
+    kbd = t.add_device("Fake Keyboard")
+    r, m, w = map2.Reader(filter=kbd.path), map2.ModifierMapper("capslock", hold="left_ctrl"), map2.Writer()
+    map2.link([r, m, w])
+    t.settle()
+    kbd.write("+capslock +a")
+    t.settle()
+    assert t.drain(w) == "+leftctrl +a"
+    kbd.unplug()
+    t.settle()
+    assert t.drain(w) == "-a -leftctrl"
+    assert m.state().holding is False
+
+
+@pytest.mark.parametrize("hold, out", [("{f13}", "f13"), ("f13", "f13"), ("ctrl", "leftctrl"), ("left_meta", "leftmeta")])
+def test_hold_any_single_key(io, hold, out):
+    x = io(map2.ModifierMapper("capslock", hold=hold))
+    assert x("+capslock a -capslock") == f"+{out} a -{out}"
+
+
+def test_hold_fallback_takes_precedence(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl"))
+    x.nodes[0].map_fallback(lambda key, state: "x" if state == "down" else None)
+    assert x("+capslock a -capslock") == "x"
+
+
+def test_hold_chained_modifier_mappers(io):
+    """Downstream nodes see the hold key like a physical modifier (here it selects the "^a" mapping, which
+    lifts ctrl for its output like any `^a -> c` mapping)."""
+    inner = map2.ModifierMapper("tab")
+    inner.map("a", "b")
+    inner.map("^a", "c")
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl"), inner)
+    assert x("+capslock +tab a -tab -capslock", run_timers=True) == "+leftctrl -leftctrl c +leftctrl -leftctrl"
+    assert x("+tab a -tab", run_timers=True) == "b"
+
+
+def test_hold_after_ms(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=200))
+    m = x.nodes[0]
+    m.map_click("{esc}")
+    assert x("+capslock", advance=199) == ""
+    assert m.state().tap_pending
+    assert x(advance=1) == "+leftctrl"
+    assert m.state().holding and not m.state().tap_pending
+    assert x("btn_left -capslock") == "btn_left -leftctrl"
+    # a quick tap still clicks; the stale timer doesn't fire later
+    assert x("+capslock", advance=100) == ""
+    assert x("-capslock") == "esc"
+    assert x(advance=500) == ""
+    assert x("a") == "a"
+
+
+def test_hold_after_ms_after_mapped_key_does_nothing(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=200))
+    x.nodes[0].map("h", "{left}")
+    assert x("+capslock h", advance=500) == "left"
+    assert x("-capslock") == ""
+
+
+@pytest.mark.parametrize("hold", ["a b", "^a", "a down", "nonsense_key", ""])
+def test_hold_must_be_a_single_key(hold):
+    with pytest.raises(map2.ParseError):
+        map2.ModifierMapper("capslock", hold=hold)
+
+
+@pytest.mark.parametrize("kwargs", [{"hold_after_ms": 100}, {"hold": "ctrl", "hold_after_ms": 0}, {"hold": "ctrl", "hold_after_ms": -1}])
+def test_hold_after_ms_validation(kwargs):
+    with pytest.raises(ValueError):
+        map2.ModifierMapper("capslock", **kwargs)
+
+
+def test_hold_can_be_a_virtual_modifier(io):
+    mm = map2.ModifierMapper("capslock", hold="&nav")
+    mm.map_click("{esc}")
+    mm.map("j", "{down}")
+    nav = map2.Mapper()
+    nav.map("{&nav}h", "{left}")
+    nav.map("*{&nav}k", "{up}")
+    x = io(mm, nav)
+    # an unmapped key engages &nav; the next node's layer maps it
+    assert x("+capslock h") == "left"
+    assert mm.state().holding and nav.is_held("&nav")
+    assert x("h -capslock") == "left"
+    assert not nav.is_held("&nav")
+    # a tap alone still clicks
+    assert x("capslock", run_timers=True) == "esc"
+    # explicit mappings win and run with &nav lifted
+    assert x("+capslock +j -j -capslock") == "down"
+    # regular modifiers pass through without engaging it; `*` mappings downstream keep them
+    assert x("+capslock +leftshift k -leftshift -capslock") == "+left_shift +up -up -left_shift"
+    assert nav.pressed_keys == frozenset() and mm.output_keys == frozenset()
+
+
+def test_virtual_trigger_with_hold():
+    r, front = map2.Reader(filter={"kind": "keyboard"}), map2.Mapper()
+    mm, w = map2.ModifierMapper("%layer", hold="left_ctrl"), map2.Writer()
+    front.map_key("f13", "%layer")
+    mm.map("h", "{left}")
+    map2.link([r, front, mm, w])
+    k = t.add_device("K")
+    t.settle()
+    k.write("+f13 h c -f13")
+    t.settle()
+    assert t.drain(w) == "+left -left +left_ctrl +c -c -left_ctrl"

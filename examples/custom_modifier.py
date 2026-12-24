@@ -1,5 +1,8 @@
 """
 Turns capslock into a custom modifier: capslock+a types 'b'. A tap of capslock alone still types capslock.
+
+To make capslock act as a regular modifier instead (escape when tapped, ctrl when held with another key), use
+map2.ModifierMapper("capslock", hold="left_ctrl") with mapper.map_click("{esc}").
 """
 import map2
 

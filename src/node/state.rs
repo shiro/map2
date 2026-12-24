@@ -231,6 +231,8 @@ pub enum HolderId {
     Script,
     /// `{x down}` in an emitted sequence; stays down until `{x up}` or a reset
     Detached,
+    /// a ModifierMapper's `hold=` key while its trigger acts as that key
+    DualRole,
 }
 
 /// All output of a node goes through one emitter. It reference-counts holders per key, tracks what downstream sees
@@ -625,6 +627,8 @@ pub enum NodeExtra {
     ModifierMapper {
         trigger_down: bool,
         tap_pending: bool,
+        /// the trigger acts as its `hold=` key (pressed downstream)
+        holding: bool,
     },
     Chord {
         pending: Vec<Key>,

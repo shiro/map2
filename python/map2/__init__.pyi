@@ -943,6 +943,9 @@ class NodeState:
     @property
     def tap_pending(self) -> bool | None:
         """ModifierMapper: releasing the trigger now would fire the click action. None for other nodes."""
+    @property
+    def holding(self) -> bool | None:
+        """ModifierMapper: the trigger currently acts as its ``hold=`` key (pressed downstream). None for other nodes."""
 
 class _MapperBase:
     """Methods shared by Mapper, ModifierMapper, ChordMapper and TextMapper (stub-only base class)."""
@@ -1219,12 +1222,19 @@ class ModifierMapper(_MapperBase):
     While the trigger key is held, other keys use this node's mappings; keys pressed while it is
     up pass through. Tapping the trigger alone runs the click action (by default it types the
     trigger key itself). Regular and virtual modifiers always pass through and don't cancel the tap.
+
+    With ``hold`` the trigger is a dual-role key: when a key without a mapping in this node is
+    pressed while the trigger is held, the trigger starts acting as ``hold`` (pressed downstream
+    until the trigger is released) and the key is forwarded. ``ModifierMapper("capslock",
+    hold="left_ctrl")`` with ``map_click("{esc}")`` is escape when tapped, ctrl when held.
     """
 
     def __new__(
         cls,
         key: str,
         *,
+        hold: str | None = None,
+        hold_after_ms: int | None = None,
         name: str | None = None,
         model: str | None = None,
         layout: str | None = None,
@@ -1236,6 +1246,12 @@ class ModifierMapper(_MapperBase):
 
         Args:
             key: The trigger key (a plain key such as ``"tab"``, ``"capslock"`` or a virtual key ``"%layer"``).
+            hold: Makes the trigger a dual-role key: a single key (``"left_ctrl"``, ``"{f13}"``, ``"&nav"``)
+                pressed downstream once another key without a mapping (and without a fallback
+                handler) is pressed while the trigger is held, released with the trigger. Explicit
+                mappings win and run with ``hold`` lifted; regular modifiers don't engage it.
+            hold_after_ms: The trigger also becomes ``hold`` after being held this many
+                milliseconds without another key (then its release doesn't click). Requires ``hold``.
             name: Node name used in error messages and ``ctx["node"]``.
             model: XKB model.
             layout: XKB layout.
@@ -1244,8 +1260,9 @@ class ModifierMapper(_MapperBase):
             modifier_scope: See :class:`Mapper`.
 
         Raises:
-            ParseError: Invalid trigger ``key``.
-            ValueError: Invalid ``modifier_scope`` or keyboard layout.
+            ParseError: Invalid trigger ``key`` or ``hold`` key.
+            ValueError: Invalid ``modifier_scope``, ``hold_after_ms`` (not positive, or without
+                ``hold``) or keyboard layout.
         """
     def map(self, src: str, dst: str | KeyCallback) -> None:
         """Map ``src`` to ``dst`` while the trigger key is held (same syntax and semantics as ``Mapper.map``).
