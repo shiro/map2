@@ -187,6 +187,120 @@ fn run(label: &str, n_mappers: usize, kind: Letters, n: usize) {
     nodes.clear();
 }
 
+/// Discards events (the CPU bench measures the node's own work).
+struct NullSink(Uuid, AtomicU64);
+
+impl LinkDst for NullSink {
+    fn id(&self) -> &Uuid {
+        &self.0
+    }
+    fn link_from(&self, _node: Arc<dyn LinkSrc>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn unlink_from(&self, _id: &Uuid) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+    fn send(&self, ev: InputEvent) -> anyhow::Result<()> {
+        std::hint::black_box(ev);
+        self.1.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn py_object(&self) -> Arc<PyObject> {
+        unreachable!()
+    }
+    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        vec![]
+    }
+    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        vec![]
+    }
+}
+
+/// Per-message CPU time of one Mapper, without queues or thread hand-offs: the bench feeds messages straight into
+/// the node task's per-message code ([`super::shell::NodeRunner::process`]) on one thread. `seq`: every letter is
+/// mapped to a two-key sequence. `fanout2`: two destinations. Reports the median ns/message of several repetitions.
+fn run_cpu(label: &str, kind: Letters, seq_maps: bool, sinks: usize, n: usize) {
+    let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+    let mut maps: Vec<(String, String)> = [("capslock", "{leftctrl}"), ("^h", "{left}"), ("^l", "{right}")]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    let rotated: Vec<char> = LETTERS.chars().cycle().skip(1).take(26).collect();
+    for (a, b) in LETTERS.chars().zip(&rotated) {
+        match (kind, seq_maps) {
+            (_, true) => maps.push((a.to_string(), format!("{b}{a}"))),
+            (Letters::Remapped, _) => maps.push((a.to_string(), b.to_string())),
+            _ => {}
+        }
+    }
+    let maps: Vec<(&str, &str)> = maps.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+
+    let (link, rx) = MapperLink::new("bench".into(), t.clone(), |py, _| Ok(py.None()));
+    std::mem::forget(rx);
+    for (src, dst) in &maps {
+        let src = parse_key_action_with_mods(src, Some(&t)).unwrap();
+        let dst = parse_key_sequence(dst, Some(&t)).unwrap();
+        insert_mapping(&mut lock(&link.table).mappings, src, Destination::Seq(dst)).unwrap();
+    }
+    match kind {
+        Letters::Callback => {
+            let cb = py_true_callback();
+            for c in LETTERS.chars() {
+                let src = parse_key_action_with_mods(&c.to_string(), Some(&t)).unwrap();
+                insert_mapping(&mut lock(&link.table).mappings, src, Destination::Callback(cb.clone())).unwrap();
+            }
+        }
+        Letters::Fallback => lock(&link.table).fallback_handler = Some(py_true_callback()),
+        _ => {}
+    }
+    let sinks: Vec<Arc<NullSink>> = (0..sinks).map(|_| Arc::new(NullSink(Uuid::new_v4(), AtomicU64::new(0)))).collect();
+    for s in &sinks {
+        link.link_to(s.clone()).unwrap();
+    }
+    let mut runner = super::shell::NodeRunner::new(MapperCore { engine: KeyEngine::new(true, ModifierScope::Shared) });
+    let keys: Vec<Key> = LETTERS.chars().map(|c| crate::key_defs::key_from_name(&c.to_string()).unwrap()).collect();
+    let syn = EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0);
+    let src = SourceId(SourceId::FIRST_DEVICE + 100);
+    // a multi-thread runtime so callbacks take the same path (block_in_place) as in the node task
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let mut reps = vec![];
+    rt.block_on(async {
+        for rep in 0..8 {
+            let t0 = Instant::now();
+            for i in 0..n {
+                let ev = keys[(i / 2) % keys.len()].to_input_ev(if i % 2 == 0 { 1 } else { 0 });
+                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(ev), src)).await;
+                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(syn.clone()), src)).await;
+            }
+            if rep > 0 {
+                reps.push(t0.elapsed().as_nanos() as f64 / (2 * n) as f64);
+            }
+        }
+    });
+    assert!(sinks.iter().all(|s| s.1.load(Ordering::Relaxed) >= 16 * n as u64));
+    reps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // what one snapshot rebuild costs with a key held (the node rebuilds it after every key event)
+    rt.block_on(runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(keys[0].to_input_ev(1)), src)));
+    let t0 = Instant::now();
+    for i in 0..n {
+        std::hint::black_box(super::shell::NodeCore::snapshot(&runner.core, i as u64));
+    }
+    let snap = t0.elapsed().as_nanos() as f64 / n as f64;
+    println!("BENCH {label:12} cpu {:8.1} ns/msg  (snapshot build {snap:6.1} ns)", percentile(&reps, 0.5));
+}
+
+#[test]
+#[ignore]
+fn node_cpu() {
+    pyo3::prepare_freethreaded_python();
+    let n = std::env::var("MAP2_BENCH_EVENTS").ok().and_then(|s| s.parse().ok()).unwrap_or(20000);
+    run_cpu("cpu-unmapped", Letters::Unmapped, false, 1, n);
+    run_cpu("cpu-remapped", Letters::Remapped, false, 1, n);
+    run_cpu("cpu-seq", Letters::Unmapped, true, 1, n);
+    run_cpu("cpu-fanout2", Letters::Unmapped, false, 2, n);
+    run_cpu("cpu-callback", Letters::Callback, false, 1, n / 4);
+}
+
 #[test]
 #[ignore]
 fn event_path_latency() {

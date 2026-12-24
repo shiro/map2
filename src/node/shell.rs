@@ -391,92 +391,110 @@ pub trait NodeCore: Send + 'static {
     fn recover(&mut self) {}
 }
 
-pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Receiver<NodeMsg>, mut core: C) {
+pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Receiver<NodeMsg>, core: C) {
     let weak = Arc::downgrade(shared);
-    let stats = shared.stats.clone();
-    let name = shared.name.clone();
     crate::python::get_runtime().spawn(async move {
-        let mut seq = 0u64;
+        let mut runner = NodeRunner::new(core);
         while let Some((msg, token)) = rx.recv().await {
             let Some(shared) = weak.upgrade() else { break };
-            let (msg, reply) = match msg {
-                NodeMsg::Control(c, reply) => (NodeMsg::Control(c, None), reply),
-                m => (m, None),
-            };
-            let changes_state = core.changes_state(&msg);
-            let gone = match &msg {
-                NodeMsg::SourceGone(src) => Some(*src),
-                _ => None,
-            };
-            let closing = match &msg {
-                NodeMsg::SourceClosing(src) => Some(*src),
-                _ => None,
-            };
-            // one relaxed load per message when tracing is off
-            let traced = if crate::trace::enabled() && crate::trace::selected(&name) {
-                let traced = trace_input(&msg);
-                if traced.is_some() {
-                    core.emitter().trace = Some(Box::default());
-                    if matches!(msg, NodeMsg::Event(_, SourceId::SCRIPT)) {
-                        core.emitter().note(|| "sent with send()".to_string());
-                    }
-                }
-                traced
-            } else {
-                None
-            };
-            let res = AssertUnwindSafe(core.handle(&shared, msg)).catch_unwind().await;
-            let panicked = res.is_err();
-            if let Err(panic) = res {
-                stats.record_panic();
-                let what = panic
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_default();
-                crate::logging::warn(format!("internal error in node '{name}' (event dropped): {what}"));
-                core.emitter().note(|| format!("internal error: {what}"));
-                core.recover();
-            }
-            let out = core.take_output();
-            if let Some((input, quiet)) = traced
-                && let Some(t) = core.emitter().trace.take()
-                && !(quiet && t.out.iter().all(crate::trace::is_noise) && t.notes.is_empty())
-            {
-                // before the output is sent, so this line usually precedes the downstream nodes' lines
-                crate::trace::emit(crate::trace::node_line(C::KIND, &name, &input, &t));
-            }
-            shared.flush(out);
-            if let Some(src) = closing {
-                // ahead of the synthetic releases this node emits for the source: tell downstream
-                for n in shared.next_links() {
-                    n.source_closing(src);
-                }
-            }
-            for (key, from, to) in core.take_handovers() {
-                // after the output, before the SourceGone below: downstream moves its hold first
-                for n in shared.next_links() {
-                    n.handover(key, from, to);
-                }
-            }
-            if let Some(src) = gone {
-                // after this node released what the source held: tell downstream
-                for n in shared.next_links() {
-                    n.source_gone(src);
-                }
-            }
-            seq += 1;
-            if changes_state || panicked {
-                shared.snapshot.store(Arc::new(core.snapshot(seq)));
-            }
-            shared.seq.store(seq, Ordering::SeqCst);
-            if let Some(reply) = reply {
-                let _ = reply.send(());
-            }
+            runner.process(&shared, msg).await;
             drop(shared);
             drop(token);
         }
     });
+}
+
+/// What the node task does with each message: handle it, send the output (and source notifications) downstream,
+/// publish the state and reply to control messages. Separate from the task loop so the CPU benchmark
+/// (`node::bench`) runs exactly this code.
+pub(crate) struct NodeRunner<C> {
+    pub core: C,
+    seq: u64,
+}
+
+impl<C: NodeCore> NodeRunner<C> {
+    pub fn new(core: C) -> Self {
+        Self { core, seq: 0 }
+    }
+
+    pub async fn process(&mut self, shared: &Arc<NodeShared<C::Table>>, msg: NodeMsg) {
+        let core = &mut self.core;
+        let name = &shared.name;
+        let (msg, reply) = match msg {
+            NodeMsg::Control(c, reply) => (NodeMsg::Control(c, None), reply),
+            m => (m, None),
+        };
+        let changes_state = core.changes_state(&msg);
+        let gone = match &msg {
+            NodeMsg::SourceGone(src) => Some(*src),
+            _ => None,
+        };
+        let closing = match &msg {
+            NodeMsg::SourceClosing(src) => Some(*src),
+            _ => None,
+        };
+        // one relaxed load per message when tracing is off
+        let traced = if crate::trace::enabled() && crate::trace::selected(name) {
+            let traced = trace_input(&msg);
+            if traced.is_some() {
+                core.emitter().trace = Some(Box::default());
+                if matches!(msg, NodeMsg::Event(_, SourceId::SCRIPT)) {
+                    core.emitter().note(|| "sent with send()".to_string());
+                }
+            }
+            traced
+        } else {
+            None
+        };
+        let res = AssertUnwindSafe(core.handle(shared, msg)).catch_unwind().await;
+        let panicked = res.is_err();
+        if let Err(panic) = res {
+            shared.stats.record_panic();
+            let what = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            crate::logging::warn(format!("internal error in node '{name}' (event dropped): {what}"));
+            core.emitter().note(|| format!("internal error: {what}"));
+            core.recover();
+        }
+        let out = core.take_output();
+        if let Some((input, quiet)) = traced
+            && let Some(t) = core.emitter().trace.take()
+            && !(quiet && t.out.iter().all(crate::trace::is_noise) && t.notes.is_empty())
+        {
+            // before the output is sent, so this line usually precedes the downstream nodes' lines
+            crate::trace::emit(crate::trace::node_line(C::KIND, name, &input, &t));
+        }
+        shared.flush(out);
+        if let Some(src) = closing {
+            // ahead of the synthetic releases this node emits for the source: tell downstream
+            for n in shared.next_links() {
+                n.source_closing(src);
+            }
+        }
+        for (key, from, to) in core.take_handovers() {
+            // after the output, before the SourceGone below: downstream moves its hold first
+            for n in shared.next_links() {
+                n.handover(key, from, to);
+            }
+        }
+        if let Some(src) = gone {
+            // after this node released what the source held: tell downstream
+            for n in shared.next_links() {
+                n.source_gone(src);
+            }
+        }
+        self.seq += 1;
+        if changes_state || panicked {
+            shared.snapshot.store(Arc::new(core.snapshot(self.seq)));
+        }
+        shared.seq.store(self.seq, Ordering::SeqCst);
+        if let Some(reply) = reply {
+            let _ = reply.send(());
+        }
+    }
 }
 
 /// How a message is shown in a trace line, and whether the line is "quiet" (left out unless the node emitted
