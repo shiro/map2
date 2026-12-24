@@ -346,6 +346,10 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 NodeMsg::SourceGone(src) => Some(*src),
                 _ => None,
             };
+            let closing = match &msg {
+                NodeMsg::SourceClosing(src) => Some(*src),
+                _ => None,
+            };
             let res = AssertUnwindSafe(core.handle(&shared, msg)).catch_unwind().await;
             if let Err(panic) = res {
                 stats.record_panic();
@@ -358,6 +362,12 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 core.recover();
             }
             shared.flush(core.take_output());
+            if let Some(src) = closing {
+                // ahead of the synthetic releases this node emits for the source: tell downstream
+                for n in shared.next_links() {
+                    n.source_closing(src);
+                }
+            }
             for (key, from, to) in core.take_handovers() {
                 // after the output, before the SourceGone below: downstream moves its hold first
                 for n in shared.next_links() {

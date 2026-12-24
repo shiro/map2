@@ -172,3 +172,48 @@ def test_unplugging_a_source_holding_the_trigger_is_not_a_tap():
     k2.write("+a -a")
     t.settle()
     assert t.drain(w) == "+a -a"  # the layer is off again
+
+
+@pytest.mark.parametrize("front", ["Mapper", "TextMapper", "ChordMapper", "two"])
+def test_unplug_through_nodes_in_front_is_not_a_tap(front):
+    fronts = {
+        "Mapper": [map2.Mapper()],
+        "TextMapper": [map2.TextMapper()],
+        "ChordMapper": [map2.ChordMapper()],
+        "two": [map2.Mapper(), map2.TextMapper()],
+    }[front]
+    r, m, w = map2.Reader(filter={"kind": "keyboard"}), map2.ModifierMapper("capslock"), map2.Writer()
+    m.map_click("{esc}")
+    map2.link([r, *fronts, m, w])
+    k1 = t.add_device("K1")
+    t.settle()
+    k1.write("+capslock")
+    t.settle()
+    k1.unplug()
+    t.settle()
+    t.advance(TAP_MS)
+    t.settle()
+    assert t.drain(w) == ""
+
+
+def test_virtual_trigger_held_on_two_keyboards_and_unplugged():
+    r, front = map2.Reader(filter={"kind": "keyboard"}), map2.Mapper()
+    m, w = map2.ModifierMapper("%layer"), map2.Writer()
+    front.map_key("f13", "%layer")
+    m.map("h", "{left}")
+    m.map_click("{esc}")
+    map2.link([r, front, m, w])
+    k1, k2 = t.add_device("K1"), t.add_device("K2")
+    t.settle()
+    for dev, ev in [(k1, "+f13"), (k2, "+f13"), (k1, "-f13"), (k2, "h")]:
+        dev.write(ev)
+        t.settle()
+    assert t.drain(w) == "+left -left"  # still held by K2: no tap, layer on
+    k2.unplug()
+    t.settle()
+    t.advance(TAP_MS)
+    t.settle()
+    assert t.drain(w) == ""  # unplugging the last holder is not a tap
+    k1.write("h")
+    t.settle()
+    assert t.drain(w) == "+h -h"
