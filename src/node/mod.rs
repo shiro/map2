@@ -1,6 +1,6 @@
 mod chord_mapper;
-mod engine;
-mod mapper;
+pub(crate) mod engine;
+pub(crate) mod mapper;
 mod mapping_functions;
 mod modifier_mapper;
 pub mod reader;
@@ -33,3 +33,6 @@ pub use writer::Writer;
 pub fn register(m: &pyo3::Bound<pyo3::types::PyModule>) -> pyo3::PyResult<()> {
     shell::register(m)
 }
+
+#[cfg(test)]
+mod bench;

@@ -1,0 +1,203 @@
+//! Event-path latency benchmark (Rust side, no Python involved). Ignored by default; run with
+//!
+//! ```text
+//! cargo test --release --no-default-features --lib node::bench -- --ignored --nocapture --test-threads 1
+//! ```
+//!
+//! Graph: `send_from` (what a Reader's device task does per event) -> 0..3 Mapper node tasks -> a sink standing in
+//! for the Writer's queue. The sink timestamps arrivals; the sending thread spins on an atomic counter, so the
+//! numbers contain no wake-up latency on the measuring side. Every key event is followed by a SYN_REPORT like a real
+//! keyboard frame; the next event is sent once the SYN arrived. Latency = send of the key event -> its arrival at the
+//! sink.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use evdev_rs::enums::{EV_SYN, EventCode};
+use pyo3::prelude::*;
+use uuid::Uuid;
+
+use super::engine::{KeyEngine, ModifierScope};
+use super::mapper::{MapperCore, MapperLink};
+use super::mapping_functions::{Destination, insert_mapping};
+use super::routing::{LinkDst, LinkSrc};
+use super::shell::{lock, spawn_task};
+use super::state::SourceId;
+use crate::event::InputEvent;
+use crate::xkb::XKBTransformer;
+use crate::*;
+
+struct Sink {
+    id: Uuid,
+    base: Instant,
+    count: AtomicU64,
+    last_key_ns: AtomicU64,
+}
+
+impl LinkDst for Sink {
+    fn id(&self) -> &Uuid {
+        &self.id
+    }
+    fn link_from(&self, _node: Arc<dyn LinkSrc>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn unlink_from(&self, _id: &Uuid) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+    fn send(&self, ev: InputEvent) -> anyhow::Result<()> {
+        let InputEvent::Raw(ev) = ev;
+        if matches!(ev.event_code, EventCode::EV_KEY(_)) {
+            self.last_key_ns.store(self.base.elapsed().as_nanos() as u64, Ordering::SeqCst);
+        }
+        self.count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn py_object(&self) -> Arc<PyObject> {
+        unreachable!()
+    }
+    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        vec![]
+    }
+    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        vec![]
+    }
+}
+
+const LETTERS: &str = "qwertyuiopasdfghjklzxcvbnm";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Letters {
+    /// the letters are unmapped (passthrough)
+    Unmapped,
+    /// every letter is remapped to another letter
+    Remapped,
+    /// every letter is mapped to `lambda key, state: True`
+    Callback,
+    /// unmapped, with `map_fallback(lambda key, state: True)`
+    Fallback,
+}
+
+fn py_true_callback() -> Arc<super::callback::Callback> {
+    Python::with_gil(|py| {
+        let f = py.eval(c"lambda key, state: True", None, None).unwrap();
+        super::callback::Callback::new(&f).unwrap()
+    })
+}
+
+fn mapper(t: &Arc<XKBTransformer>, maps: &[(&str, &str)], letters: Letters) -> Arc<MapperLink> {
+    let (link, rx) = MapperLink::new("bench".into(), t.clone(), |py, _| Ok(py.None()));
+    for (src, dst) in maps {
+        let src = parse_key_action_with_mods(src, Some(t)).unwrap();
+        let dst = parse_key_sequence(dst, Some(t)).unwrap();
+        insert_mapping(&mut lock(&link.table).mappings, src, Destination::Seq(dst)).unwrap();
+    }
+    match letters {
+        Letters::Callback => {
+            let cb = py_true_callback();
+            for c in LETTERS.chars() {
+                let src = parse_key_action_with_mods(&c.to_string(), Some(t)).unwrap();
+                insert_mapping(&mut lock(&link.table).mappings, src, Destination::Callback(cb.clone())).unwrap();
+            }
+        }
+        Letters::Fallback => lock(&link.table).fallback_handler = Some(py_true_callback()),
+        _ => {}
+    }
+    spawn_task(&link, rx, MapperCore { engine: KeyEngine::new(true, ModifierScope::Shared) });
+    link
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+}
+
+fn run(label: &str, n_mappers: usize, kind: Letters, n: usize) {
+    let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+    let config: Vec<(&str, &str)> =
+        vec![("capslock", "{leftctrl}"), ("^h", "{left}"), ("^l", "{right}"), ("!x", "hello"), ("f13", "")];
+    let letters: Vec<String> = LETTERS.chars().map(|c| c.to_string()).collect();
+    let rotated: Vec<String> = LETTERS.chars().cycle().skip(1).take(26).map(|c| c.to_string()).collect();
+    let mut maps = config.clone();
+    if kind == Letters::Remapped {
+        maps.extend(letters.iter().zip(&rotated).map(|(a, b)| (a.as_str(), b.as_str())));
+    }
+    maps.retain(|(_, d)| !d.is_empty());
+
+    let sink = Arc::new(Sink {
+        id: Uuid::new_v4(),
+        base: Instant::now(),
+        count: AtomicU64::new(0),
+        last_key_ns: AtomicU64::new(0),
+    });
+    let mut nodes: Vec<Arc<MapperLink>> = (0..n_mappers).map(|_| mapper(&t, &maps, kind)).collect();
+    let first: Arc<dyn LinkDst> = match nodes.first() {
+        Some(n) => n.clone(),
+        None => sink.clone(),
+    };
+    for i in 0..nodes.len() {
+        let next: Arc<dyn LinkDst> = if i + 1 < nodes.len() { nodes[i + 1].clone() } else { sink.clone() };
+        nodes[i].link_to(next).unwrap();
+    }
+
+    let keys: Vec<Key> = LETTERS.chars().map(|c| crate::key_defs::key_from_name(&c.to_string()).unwrap()).collect();
+    let syn = EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0);
+    let src = SourceId(SourceId::FIRST_DEVICE + 100);
+    let origin = super::routing::Origin::Device { link: Uuid::new_v4(), source: src };
+    let mut expected = 0u64;
+    let mut lat = Vec::with_capacity(n);
+    let warmup = 500;
+    for i in 0..(n + warmup) {
+        let key = keys[(i / 2) % keys.len()];
+        let ev = key.to_input_ev(if i % 2 == 0 { 1 } else { 0 });
+        let t0 = sink.base.elapsed().as_nanos() as u64;
+        first.send_from(InputEvent::Raw(ev), src, origin).unwrap();
+        first.send_from(InputEvent::Raw(syn.clone()), src, origin).unwrap();
+        expected += 2;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while sink.count.load(Ordering::SeqCst) < expected {
+            std::hint::spin_loop();
+            assert!(Instant::now() < deadline, "{label}: event lost");
+        }
+        if i >= warmup {
+            lat.push((sink.last_key_ns.load(Ordering::SeqCst) - t0) as f64 / 1000.0);
+        }
+    }
+    // throughput: the whole stream at once
+    let t0 = Instant::now();
+    for i in 0..n {
+        let key = keys[(i / 2) % keys.len()];
+        first.send_from(InputEvent::Raw(key.to_input_ev(if i % 2 == 0 { 1 } else { 0 })), src, origin).unwrap();
+        first.send_from(InputEvent::Raw(syn.clone()), src, origin).unwrap();
+    }
+    expected += 2 * n as u64;
+    while sink.count.load(Ordering::SeqCst) < expected {
+        std::hint::spin_loop();
+    }
+    let eps = n as f64 / t0.elapsed().as_secs_f64();
+
+    lat.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "BENCH {label:12} p50 {:7.2} us  p90 {:7.2} us  p99 {:7.2} us  max {:8.1} us  {:9.0} events/s",
+        percentile(&lat, 0.5),
+        percentile(&lat, 0.9),
+        percentile(&lat, 0.99),
+        lat.last().unwrap(),
+        eps
+    );
+    nodes.clear();
+}
+
+#[test]
+#[ignore]
+fn event_path_latency() {
+    // the interpreter is initialized with the GIL released (like a map2 script idling in map2.wait())
+    pyo3::prepare_freethreaded_python();
+    let n = std::env::var("MAP2_BENCH_EVENTS").ok().and_then(|s| s.parse().ok()).unwrap_or(20000);
+    run("direct", 0, Letters::Unmapped, n);
+    run("mapper1", 1, Letters::Unmapped, n);
+    run("mapper1-all", 1, Letters::Remapped, n);
+    run("mapper3", 3, Letters::Unmapped, n);
+    run("mapper3-all", 3, Letters::Remapped, n);
+    run("callback", 1, Letters::Callback, n / 4);
+    run("fallback", 1, Letters::Fallback, n / 4);
+}

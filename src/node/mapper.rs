@@ -48,8 +48,8 @@ pub struct Mapper {
     pub link: Arc<MapperLink>,
 }
 
-struct MapperCore {
-    engine: KeyEngine,
+pub(crate) struct MapperCore {
+    pub(crate) engine: KeyEngine,
 }
 
 impl MapperCore {
