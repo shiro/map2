@@ -33,20 +33,27 @@ jobs:
         run: cargo clippy --all-targets --no-default-features -- -D warnings
 
   test:
-    name: Tests (cargo, pytest, stubs)
+    name: Tests (cargo, pytest, stubs; Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest supported, the one the wheels are built with, newest
+        python: [ '3.10', '3.12', '3.13' ]
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Install system dependencies
         run: ./ci/prepare-ci-test.sh
       - name: Rust tests
+        if: matrix.python == '3.12'
         run: cargo test --no-default-features --lib
       - name: evdev-rs tests
+        if: matrix.python == '3.12'
         run: cargo test --manifest-path evdev-rs/Cargo.toml
       - name: Build extension
         run: |
@@ -59,6 +66,7 @@ jobs:
       - name: stubtest
         run: source .env/bin/activate && python -m mypy.stubtest map2 --allowlist python/stubtest-allowlist.txt
       - name: pyright (examples)
+        if: matrix.python == '3.12'
         run: source .env/bin/activate && pyright examples/
 
   uinput:
@@ -78,7 +86,7 @@ jobs:
           sudo modprobe uinput
           sudo chmod 0666 /dev/uinput
           # the smoke tests read back the devices they create
-          sudo setfacl -m u:$USER:rw /dev/input/event* || true
+          sudo setfacl -m "u:$USER:rw" /dev/input/event* || true
       - name: Build extension
         run: |
           python -m venv .env
@@ -117,6 +125,25 @@ jobs:
           name: wheels-${{ matrix.target }}
           path: dist
 
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Upload sdist
+        uses: actions/upload-artifact@v4
+        with:
+          # matches the wheels-* pattern of the deploy job, so PyPI gets it too
+          name: wheels-sdist
+          path: dist
+
   changelog:
     name: Changelog
     runs-on: ubuntu-latest
@@ -128,9 +155,9 @@ jobs:
         id: changelog_version
         run: |
           if [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            echo "version=Unreleased" >> $GITHUB_OUTPUT
+            echo "version=Unreleased" >> "$GITHUB_OUTPUT"
           fi
       - name: Get changelog entry
         id: changelog
@@ -146,7 +173,7 @@ jobs:
     permissions:
       contents: write
     if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [ lint, test, uinput, wheels, changelog ]
+    needs: [ lint, test, uinput, wheels, sdist, changelog ]
     steps:
       - uses: actions/download-artifact@v4
         with:
