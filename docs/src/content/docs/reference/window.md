@@ -70,7 +70,7 @@ Returns a subscription object for [`off()`](#offsubscription) (opaque; its runti
 Raises:
 
 - `ValueError`: unknown `event`.
-- `TypeError`: `callback` is not callable.
+- `TypeError`: `callback` is not callable, or is an `async` function.
 - `NodeClosed`: the window watcher was closed.
 
 ```python

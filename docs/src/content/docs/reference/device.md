@@ -232,7 +232,7 @@ Calls `callback(device)` once the device disconnects (after its keys were releas
 
 Raises:
 
-- `TypeError`: `callback` is neither callable nor `None`.
+- `TypeError`: `callback` is neither callable nor `None`, or is an `async` function.
 
 #### `send(val)`
 

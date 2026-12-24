@@ -4,7 +4,9 @@
 //! `map2.shutdown()` and the end of `wait()` on `exit()`:
 //! 1. run `on_shutdown` hooks (writers still alive, hooks may send),
 //! 2. close every Reader: devices send synthetic key-ups through the still-linked graph, ungrab,
-//! 3. wait (bounded) until the mappers processed those releases,
+//! 3. wait (bounded) until the mappers processed those releases (and running `async def` callbacks finished), then
+//!    cancel the async callbacks still running and stop their event loop (async callbacks of later events aren't
+//!    run),
 //! 4. close every Writer: flush, release everything still held, short settle, destroy uinput.
 //!
 //! A second Ctrl+C while shutting down skips the waiting: releases are queued without waiting
@@ -107,6 +109,8 @@ fn run_shutdown(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         return Ok(());
     }
     let result = shutdown_steps(py, timeout, held);
+    // async callbacks were refused since step 3b; the next one starts a new loop
+    crate::node::async_loop::resume(py);
     STATE.store(RUNNING, Ordering::SeqCst);
     result
 }
@@ -166,6 +170,11 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
             emergency_exit();
         }
 
+        // 3b. async callbacks: cancel what's still running and stop their event loop (they may have sent keys
+        // during 3, so the writers are still alive)
+        let loop_timeout = deadline.saturating_duration_since(Instant::now()).min(timeout / 4);
+        crate::node::async_loop::stop(py, loop_timeout);
+
         // 4. writers: flush, release_all, destroy
         let writer_deadline = deadline.max(Instant::now() + Duration::from_millis(100));
         let closed = run_bounded(py, "map2-shutdown-writers", writer_deadline + Duration::from_millis(50), move || {
@@ -197,6 +206,7 @@ pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
             crate::conversions::get_py_type(callback.bind(py))
         )));
     }
+    crate::node::callback::reject_async(callback.bind(py), "on_shutdown()")?;
     lock(&HOOKS).push(callback.clone_ref(py));
     Ok(callback)
 }

@@ -91,7 +91,13 @@ node-specific entries.
 Return value: ``None`` (or ``False``) emits nothing and drops the event, a ``str`` is a key
 sequence emitted on the node's output, ``True`` forwards the original event. Any other value, an
 unparsable string or an exception is reported (see :func:`on_error`) and the event is dropped.
-``async def`` functions are rejected with ``TypeError`` when mapped.
+
+``async def`` callbacks are called the same way; the coroutine runs on an asyncio event loop that
+map2 runs in a daemon thread, and its return value is used like a regular callback's. The node
+handles its next event only after the coroutine finished, so key order is preserved but a slow
+coroutine delays that node (other nodes keep running). Coroutines still running at shutdown are
+cancelled (their events are dropped). ``map2.testing.settle()`` waits for running coroutines
+(``asyncio.sleep`` is real time). Async generator functions are rejected with ``TypeError``.
 """
 
 AxisCallback: TypeAlias = Callable[..., str | bool | None]
@@ -399,7 +405,7 @@ def on_shutdown(callback: _F) -> _F:
     other background errors.
 
     Raises:
-        TypeError: ``callback`` is not callable.
+        TypeError: ``callback`` is not callable, or is an ``async`` function.
     """
 
 def session(*, timeout: float = 1.0) -> Session:
@@ -423,7 +429,7 @@ def on_error(handler: ErrorHandler | None) -> ErrorHandler | None:
         The previous handler (or None).
 
     Raises:
-        TypeError: ``handler`` is neither callable nor None.
+        TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
     """
 
 def reset_all(timeout: float = 1.0) -> None:
@@ -627,7 +633,7 @@ class Device:
         """Calls ``callback(device)`` once the device disconnects (after its keys were released). None removes it.
 
         Raises:
-            TypeError: ``callback`` is neither callable nor None.
+            TypeError: ``callback`` is neither callable nor None, or is an ``async`` function.
         """
     def send(self, val: str) -> None:
         """Injects a key sequence as if this device sent it.
@@ -719,7 +725,7 @@ class Reader:
         back until it returns. ``None`` removes it.
 
         Raises:
-            TypeError: ``handler`` is neither callable nor None.
+            TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
         """
     def on_disconnect(self, handler: Callable[[Device], object] | None) -> None:
         """Sets the callback for devices that disconnect.
@@ -727,7 +733,7 @@ class Reader:
         Releases for keys held on the device have already been sent when it runs. ``None`` removes it.
 
         Raises:
-            TypeError: ``handler`` is neither callable nor None.
+            TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
         """
     def link_to(self, target: DestinationNode) -> None:
         """Link this reader's output to ``target``.
@@ -825,13 +831,13 @@ class Watcher:
         ``None`` removes it.
 
         Raises:
-            TypeError: ``handler`` is neither callable nor None.
+            TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
         """
     def on_disconnect(self, handler: Callable[[DeviceInfo], object] | None) -> None:
         """Sets the callback ``handler(info)`` for devices that disconnect. ``None`` removes it.
 
         Raises:
-            TypeError: ``handler`` is neither callable nor None.
+            TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
         """
     def close(self) -> None:
         """Stops watching. Idempotent."""
@@ -1098,7 +1104,7 @@ class Mapper(_MapperBase):
 
         Raises:
             ParseError: Invalid ``src`` or ``dst`` key sequence.
-            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+            TypeError: ``dst`` is neither a string nor a callable, or is an async generator function.
         """
     def map_key(self, src: str, dst: str) -> None:
         """Map a key to a single key action (``map_key("a", "b")``, ``map_key("a down", "{b down}")``).
@@ -1112,7 +1118,7 @@ class Mapper(_MapperBase):
         Return values as for ``map()`` (``True`` forwards the event, ``None`` drops it).
 
         Raises:
-            TypeError: ``handler`` is not callable, or is an ``async`` function.
+            TypeError: ``handler`` is not callable, or is an async generator function.
         """
     def map_relative(self, handler: AxisCallback) -> None:
         """Call ``handler(axis, value)`` for relative events (``"rel_x"``, 5).
@@ -1120,7 +1126,7 @@ class Mapper(_MapperBase):
         Return ``True`` to forward the event, a key sequence string to emit it, ``None`` to drop the event.
 
         Raises:
-            TypeError: ``handler`` is not callable, or is an ``async`` function.
+            TypeError: ``handler`` is not callable, or is an async generator function.
         """
     def map_absolute(self, handler: AxisCallback) -> None:
         """Call ``handler(axis, value)`` for absolute events.
@@ -1128,7 +1134,7 @@ class Mapper(_MapperBase):
         Return ``True`` to forward the event, a key sequence string to emit it, ``None`` to drop the event.
 
         Raises:
-            TypeError: ``handler`` is not callable, or is an ``async`` function.
+            TypeError: ``handler`` is not callable, or is an async generator function.
         """
     def nop(self, src: str) -> None:
         """Make ``src`` do nothing.
@@ -1183,7 +1189,7 @@ class ModifierMapper(_MapperBase):
 
         Raises:
             ParseError: Invalid ``src`` or ``dst`` key sequence.
-            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+            TypeError: ``dst`` is neither a string nor a callable, or is an async generator function.
         """
     def map_key(self, src: str, dst: str) -> None:
         """Map a key to a single key action while the trigger key is held (see ``Mapper.map_key``).
@@ -1199,13 +1205,13 @@ class ModifierMapper(_MapperBase):
 
         Raises:
             ParseError: Invalid key sequence.
-            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+            TypeError: ``dst`` is neither a string nor a callable, or is an async generator function.
         """
     def map_fallback(self, handler: KeyCallback) -> None:
         """Call ``handler(key, state)`` for keys pressed while the trigger is held that have no mapping.
 
         Raises:
-            TypeError: ``handler`` is not callable, or is an ``async`` function.
+            TypeError: ``handler`` is not callable, or is an async generator function.
         """
     def nop(self, src: str) -> None:
         """Make ``src`` do nothing while the trigger key is held.
@@ -1258,7 +1264,7 @@ class ChordMapper(_MapperBase):
         Raises:
             ParseError: Invalid key name or key sequence.
             ValueError: Fewer than 2 different keys, or a modifier key in the chord.
-            TypeError: ``to`` is neither a string nor a callable, or is an ``async`` function.
+            TypeError: ``to`` is neither a string nor a callable, or is an async generator function.
         """
     @overload
     def snapshot(self, existing: None = None) -> _ChordMapperSnapshot:
@@ -1308,7 +1314,7 @@ class TextMapper(_MapperBase):
             ValueError: ``text`` is empty.
             ParseError: ``text`` is too long or contains a character the layout can't type, or
                 ``to`` is an invalid key sequence.
-            TypeError: ``to`` is neither a string nor a callable, or is an ``async`` function.
+            TypeError: ``to`` is neither a string nor a callable, or is an async generator function.
         """
     @overload
     def snapshot(self, existing: None = None) -> _TextMapperSnapshot:
@@ -1480,7 +1486,7 @@ class Window:
 
         Raises:
             ValueError: Unknown ``event``.
-            TypeError: ``callback`` is not callable.
+            TypeError: ``callback`` is not callable, or is an ``async`` function.
             NodeClosed: The window watcher was closed.
         """
     def off(self, subscription: _WindowSubscription) -> None:

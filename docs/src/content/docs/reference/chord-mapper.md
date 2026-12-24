@@ -82,7 +82,7 @@ Raises:
 
 - `ParseError`: invalid key name or key sequence.
 - `ValueError`: fewer than 2 different keys, or a modifier key in the chord.
-- `TypeError`: `to` is neither a string nor a callable, or is an `async` function.
+- `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 ### `snapshot(existing=None)`
 

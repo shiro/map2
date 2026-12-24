@@ -92,7 +92,7 @@ Maps `src` to `dst` while the trigger key is held (same syntax and semantics as
 Raises:
 
 - `ParseError`: invalid `src` or `dst` key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an `async` function.
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 ### `map_key(src, dst)`
 
@@ -111,7 +111,7 @@ What tapping the trigger alone does: a key sequence string or a callable. The ca
 Raises:
 
 - `ParseError`: invalid key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an `async` function.
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 ```python
 import map2
@@ -127,7 +127,7 @@ Calls `handler(key, state)` for keys pressed while the trigger is held that have
 
 Raises:
 
-- `TypeError`: `handler` is not callable, or is an `async` function.
+- `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
 ```python
 import map2

@@ -200,7 +200,7 @@ reported like other background errors.
 
 Raises:
 
-- `TypeError`: `callback` is not callable.
+- `TypeError`: `callback` is not callable, or is an `async` function.
 
 ```python
 import map2
@@ -242,7 +242,7 @@ Returns the previous handler (or `None`).
 
 Raises:
 
-- `TypeError`: `handler` is neither callable nor `None`.
+- `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
 ```python
 import map2

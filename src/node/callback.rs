@@ -11,7 +11,11 @@
 //! original event). Any other value, an unparsable string or a raised exception is reported through the background
 //! error policy (`map2.on_error`, logging) and the event is dropped; the process keeps running.
 //!
-//! The callable is classified once, when it is mapped; `async def` callbacks are rejected with `TypeError`.
+//! The callable is classified once, when it is mapped; async generator functions are rejected with `TypeError`.
+//!
+//! `async def` callbacks (anything that returns a coroutine) are called the same way; the coroutine runs on map2's
+//! asyncio loop and the node awaits it, then uses its return value like a regular callback's (see
+//! [`super::async_loop`]). The node handles its next event only after the coroutine finished.
 
 use std::sync::Arc;
 
@@ -30,6 +34,20 @@ pub struct Callback {
     pub wants_ctx: bool,
 }
 
+/// Raises `TypeError` for `async def` and async generator functions, for callbacks that must be synchronous
+/// (hotplug, window, filter, `on_shutdown` and `on_error` callbacks). `what` names the API, e.g. "on_shutdown()".
+pub fn reject_async(obj: &Bound<PyAny>, what: &str) -> PyResult<()> {
+    let inspect = obj.py().import("inspect")?;
+    if inspect.call_method1("iscoroutinefunction", (obj,))?.is_truthy()?
+        || inspect.call_method1("isasyncgenfunction", (obj,))?.is_truthy()?
+    {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "{what} doesn't accept async functions; use a regular function (only mapping callbacks may be async)"
+        )));
+    }
+    Ok(())
+}
+
 impl std::fmt::Debug for Callback {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Callback(nargs={}, ctx={})", self.nargs, self.wants_ctx)
@@ -37,7 +55,8 @@ impl std::fmt::Debug for Callback {
 }
 
 impl Callback {
-    /// Validates and classifies a Python callable. Raises `TypeError` for non-callables and `async def` functions.
+    /// Validates and classifies a Python callable. Raises `TypeError` for non-callables and async generator
+    /// functions (`async def` with `yield`).
     pub fn new(obj: &Bound<PyAny>) -> PyResult<Arc<Self>> {
         let py = obj.py();
         if !obj.is_callable() {
@@ -47,11 +66,10 @@ impl Callback {
             )));
         }
         let inspect = py.import("inspect")?;
-        let is_async = inspect.call_method1("iscoroutinefunction", (obj,))?.is_truthy()?
-            || inspect.call_method1("isasyncgenfunction", (obj,))?.is_truthy()?;
-        if is_async {
+        if inspect.call_method1("isasyncgenfunction", (obj,))?.is_truthy()? {
             return Err(pyo3::exceptions::PyTypeError::new_err(
-                "async callbacks are not supported; use a regular function (it may start work on your own event loop)",
+                "async generator functions (async def with yield) can't be callbacks; use async def without yield or \
+                 a regular function",
             ));
         }
 
@@ -145,7 +163,7 @@ pub fn parse_anyhow_to_py(err: anyhow::Error) -> PyErr {
 }
 
 /// Parses a callback's return value.
-fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransformer) -> PyResult<CallbackReturn> {
+pub(super) fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransformer) -> PyResult<CallbackReturn> {
     let ret = ret.bind(py);
     if ret.is_none() {
         return Ok(CallbackReturn::Nothing);
@@ -163,12 +181,20 @@ fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransformer) -> PyRe
     )))
 }
 
+/// The outcome of [`call_blocking`].
+pub enum Called {
+    Ready(CallbackReturn),
+    /// an `async def` callback: its coroutine is running on the asyncio loop
+    Pending(tokio::sync::oneshot::Receiver<CallbackReturn>),
+}
+
 /// Calls the callback synchronously (the caller must not hold locks). Errors are reported, never propagated.
-/// Runs as user code: map2 calls made by the callback don't wait (see [`crate::user_code`]).
-pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &XKBTransformer) -> CallbackReturn {
+/// Runs as user code: map2 calls made by the callback don't wait (see [`crate::user_code`]). A returned coroutine is
+/// scheduled on the asyncio loop: await the receiver for its result.
+pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &Arc<XKBTransformer>) -> Called {
     let _scope = crate::user_code::enter(|| info.describe());
     Python::with_gil(|py| {
-        let result = (|| -> PyResult<CallbackReturn> {
+        let result = (|| -> PyResult<Called> {
             let all: [PyObject; 2] = [
                 info.key.clone().into_pyobject(py)?.into_any().unbind(),
                 match info.value {
@@ -185,13 +211,19 @@ pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &XKBTransforme
                 None
             };
             let ret = cb.obj.call(py, args, kwargs.as_ref())?;
-            parse_return(py, ret, transformer)
+            if super::async_loop::is_coroutine(ret.bind(py))? {
+                return Ok(match super::async_loop::schedule(py, ret.bind(py), info, transformer)? {
+                    Some(rx) => Called::Pending(rx),
+                    None => Called::Ready(CallbackReturn::Nothing),
+                });
+            }
+            parse_return(py, ret, transformer).map(Called::Ready)
         })();
         match result {
             Ok(r) => r,
             Err(err) => {
                 report_error(py, err, info);
-                CallbackReturn::Nothing
+                Called::Ready(CallbackReturn::Nothing)
             }
         }
     })
@@ -203,11 +235,14 @@ pub fn report_error(py: Python, err: PyErr, info: &CallInfo) {
     crate::error::report_callback_error_ctx(py, err, &info.describe(), ctx);
 }
 
-/// Runs the callback on the blocking pool and waits for it.
+/// Runs the callback on the blocking pool and waits for it; for an `async def` callback, also awaits its coroutine
+/// (without occupying a thread or holding the GIL).
 pub async fn call(cb: Arc<Callback>, info: CallInfo, transformer: Arc<XKBTransformer>) -> CallbackReturn {
     let describe = info.describe();
     match tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer)).await {
-        Ok(r) => r,
+        Ok(Called::Ready(r)) => r,
+        // a dropped sender (the loop went away) counts as "nothing"
+        Ok(Called::Pending(rx)) => rx.await.unwrap_or_default(),
         Err(err) => {
             crate::testing::stats::record_panic_global();
             crate::logging::warn(format!("{describe} panicked: {err}"));

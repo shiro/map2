@@ -233,6 +233,7 @@ fn parse_one(item: &Bound<PyAny>) -> PyResult<DeviceFilter> {
         }));
     }
     if item.is_callable() {
+        crate::node::callback::reject_async(item, "a device filter")?;
         return Ok(DeviceFilter::Callable(item.clone().unbind()));
     }
     Err(PyTypeError::new_err(format!(

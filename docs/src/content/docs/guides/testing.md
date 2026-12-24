@@ -177,7 +177,8 @@ assert t.drain(writer) == "+esc -esc"
 Threads that your own code starts (like the timer threads in the
 [mouse guide](/map2/guides/mouse-and-gamepads/#continuous-movement-with-a-timer)) are not covered by
 `settle()` or the virtual clock. Test what they do directly, or only check the part that happens
-right away.
+right away. Coroutines of [`async def` callbacks](/map2/guides/callbacks/#async-def-callbacks) are
+covered: `settle()` waits until they finish, but `asyncio.sleep` in them takes real time.
 
 ## Errors from callbacks
 

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `async def` mapping callbacks (`Mapper.map`, `map_fallback`, `map_relative`, `map_absolute`,
+  `ModifierMapper`, `ChordMapper`, `TextMapper`) are supported again, as first-class callbacks:
+  the callback is called like a regular one (same arguments, arity adaptation and `ctx`), its
+  coroutine runs on an asyncio event loop that map2 runs in a daemon thread, and the node awaits
+  it and uses its return value like a regular callback's (`None`/`False` drop, a string is typed,
+  `True` forwards). The node handles its next event only after the coroutine finished, so key
+  order is kept and a slow coroutine delays that node (unlike 2.x, which didn't wait). Coroutines
+  still running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
+  Async generator functions are still rejected with `TypeError`.
+
+### Changed
+
+- Hotplug (`on_connect`, `on_disconnect`), window and `on_shutdown` callbacks, `on_error` handlers
+  and device filter callables raise `TypeError` for `async def` functions when registered (before,
+  the coroutine was silently never run).
+
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.

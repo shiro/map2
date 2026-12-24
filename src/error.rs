@@ -463,6 +463,9 @@ pub fn on_error(py: Python, handler: Option<PyObject>) -> PyResult<Option<PyObje
     {
         return Err(pyo3::exceptions::PyTypeError::new_err("on_error expects a callable handler(exc, ctx) or None"));
     }
+    if let Some(h) = &handler {
+        crate::node::callback::reject_async(h.bind(py), "on_error()")?;
+    }
     let previous = std::mem::replace(&mut *ERROR_HANDLER.lock().unwrap_or_else(|e| e.into_inner()), handler);
     Ok(previous)
 }

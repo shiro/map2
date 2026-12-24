@@ -150,9 +150,9 @@ def test_map_wrong_types():
         m.map("a", 5)
 
     async def cb(key, state):
-        pass
+        yield
 
-    with pytest.raises(TypeError, match="async"):
+    with pytest.raises(TypeError, match="async generator"):
         m.map("a", cb)
 
 

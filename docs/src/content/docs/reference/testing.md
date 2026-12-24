@@ -8,7 +8,8 @@ sidebar:
 `map2.testing` runs map2 scripts without hardware. Inside `with map2.testing.session():` every Reader,
 Writer, Device and Watcher uses in-memory backends (no devices are opened or grabbed, no uinput devices
 are created), time is virtual, and errors raised in the background (callbacks, timers, device tasks) are
-collected and re-raised from [`settle()`](#settletimeout50)/[`advance()`](#advancems--timeout50). Untracked
+collected and re-raised from [`settle()`](#settletimeout50)/[`advance()`](#advancems--timeout50).
+`settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time). Untracked
 concurrency (threads or asyncio tasks started by your code) is not covered by `settle()`. See
 [Testing](/map2/guides/testing/).
 

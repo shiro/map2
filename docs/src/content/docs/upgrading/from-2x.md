@@ -19,8 +19,9 @@ Most scripts need these edits:
 3. **Key callbacks run on every key state** (`"down"`, `"repeat"`, `"up"`) as `callback(key, state)`.
    Add `if state == "down":` where you want to act once per press.
    [Details](#callbacks-run-on-every-key-state)
-4. **`async def` callbacks are rejected.** Use plain functions.
-   [Details](#no-async-callbacks)
+4. **`async def` callbacks run on every key state and the node waits for them.** Add the same
+   `if state == "down":` check, and move long-running work into a task.
+   [Details](#async-callbacks)
 5. **Code after `map2.wait()` now runs** when you press Ctrl+C.
    [Details](#map2wait-returns)
 
@@ -120,32 +121,45 @@ hotstring callbacks (`ChordMapper`, `TextMapper`) are still called once.
 
 See [Callbacks](/map2/guides/callbacks/).
 
-## No async callbacks
+## Async callbacks
 
-2.x ran `async def` callbacks on a hidden event loop. 3.x raises `TypeError` when you map one. Use a
-plain function; for slow work, start a thread from it:
+`async def` callbacks still run on an event loop map2 runs in its own thread, with two changes:
+
+- Like regular callbacks, they are called on every key state as `callback(key, state)`; check
+  `state` to act once per press.
+- 2.x started the coroutine and moved on. 3.x waits for it before the node handles the next key,
+  and uses its return value like a regular callback's (return a string to type it, `True` to
+  forward the key). A coroutine that sleeps for two seconds now holds up the keys behind it for
+  two seconds, so start long-running work as a task:
 
 ```python
-import threading
-import time
+import asyncio
 
 import map2
 
 mapper = map2.Mapper()
+tasks = set()
 
 
-def slow_task():
-    time.sleep(2)
+async def slow_task():
+    await asyncio.sleep(2)
     print("done")
 
 
-def on_f2(key, state):
+async def on_f2(key, state):
     if state == "down":
-        threading.Thread(target=slow_task, daemon=True).start()
+        task = asyncio.create_task(slow_task())  # runs on after on_f2 returns
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
 
 mapper.map("f2", on_f2)
 ```
+
+Exceptions raised in the coroutine are reported like other callback errors (see `map2.on_error`)
+instead of ending the process, and coroutines still running at shutdown are cancelled. Only
+mapping callbacks may be `async`: hotplug, window and `on_shutdown` callbacks raise `TypeError`.
+See [`async def` callbacks](/map2/guides/callbacks/#async-def-callbacks).
 
 ## `map2.wait()` returns
 

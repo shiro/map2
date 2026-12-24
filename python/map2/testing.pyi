@@ -141,8 +141,8 @@ def peek(writer: Any, *, frames: bool = False) -> Events:
 def settle(timeout: float = 5.0) -> None:
     """Block until every event pushed or sent so far has been fully processed.
 
-    That includes transitive effects and Python callbacks, but not work parked on the virtual clock (use
-    advance()/run_timers() for that).
+    That includes transitive effects and Python callbacks (also the coroutines of ``async def`` callbacks,
+    which run in real time), but not work parked on the virtual clock (use advance()/run_timers() for that).
 
     Raises:
         Exception: the first background error (e.g. the exception a callback raised), re-raised as-is with a

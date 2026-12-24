@@ -157,9 +157,50 @@ A callback that never returns (for example one that waits for something only its
 do) freezes its node for good. If a callback runs longer than 2 seconds, map2 reports it as an
 [error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running.
 
-`async def` functions are rejected with `TypeError` when you map them. If your script runs an
-asyncio loop, use a regular function and hand the work to the loop with
-`asyncio.run_coroutine_threadsafe(coro, loop)`.
+### `async def` callbacks
+
+An `async def` function can be mapped like any other callback: it is called with the same
+arguments, and its return value works the same way (`None` drops the event, a string is typed,
+`True` forwards the event). The coroutine runs on an asyncio event loop that map2 starts in a
+daemon thread the first time it's needed, so you can `await` asyncio APIs:
+
+```python
+import asyncio
+import map2
+
+reader = map2.Reader()
+mapper = map2.Mapper()
+writer = map2.Writer()
+map2.link([reader, mapper, writer])
+
+async def lookup(key, state):
+    if state == "down":
+        await asyncio.sleep(0.1)  # e.g. ask a local service what to type
+        return "hello"
+
+mapper.map("f5", lookup)
+```
+
+- **The node waits for the coroutine.** It handles its next event only after the coroutine
+  finished, so the order of keys through it is kept, but a coroutine that takes 100 ms delays
+  every key behind it by 100 ms, like a slow regular callback. Other nodes keep running. For
+  long work, start a task with `asyncio.create_task(...)` and return right away (the task isn't
+  awaited by the node; keep a reference to it).
+- All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)
+  holds up every coroutine. Use `await asyncio.to_thread(...)` for those.
+- Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is
+  dropped, as for regular callbacks.
+- Calls such as `mapper.map(...)` made from a coroutine are applied in order with the node's
+  events, but return without waiting for the node (it may be waiting for this very coroutine).
+- At shutdown, coroutines that are still running get a short grace period, then they are
+  cancelled (`asyncio.CancelledError`; their events are dropped) and the loop is stopped.
+- In tests, [`settle()`](/map2/reference/testing/) waits until running coroutines have finished.
+  `asyncio.sleep` uses real time (the virtual clock doesn't apply to it), so keep the sleeps in
+  tested coroutines short.
+
+Async generator functions (`async def` with `yield`) are rejected with `TypeError`. Other
+callbacks (`on_connect`, `on_disconnect`, window and `on_shutdown` callbacks, `on_error`
+handlers and device filters) must be regular functions.
 
 ## Calling map2 from a callback
 

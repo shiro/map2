@@ -16,6 +16,7 @@ Typical use::
         t.settle()
         assert t.drain(w) == "+b -b"
 
+``settle()`` also waits for the coroutines of ``async def`` callbacks (``asyncio.sleep`` there is real time).
 Untracked concurrency (threads or asyncio tasks started by user code) is not covered by ``settle()``.
 """
 

@@ -245,6 +245,7 @@ impl Window {
                 crate::conversions::get_py_type(callback.bind(py))
             )));
         }
+        crate::node::callback::reject_async(callback.bind(py), "Window.on()")?;
         let id = {
             let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
             *next += 1;

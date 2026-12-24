@@ -83,7 +83,7 @@ Raises:
 - `ValueError`: `text` is empty.
 - `ParseError`: `text` is too long or contains a character the layout can't type, or `to` is an invalid
   key sequence.
-- `TypeError`: `to` is neither a string nor a callable, or is an `async` function.
+- `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 The replacement must be typeable on the layout too. For characters outside it, call a
 [VirtualWriter](/map2/reference/virtual-writer/) from a callback:

@@ -555,6 +555,7 @@ impl DevicePy {
         let callback = if callback.bind(py).is_none() {
             None
         } else if callback.bind(py).is_callable() {
+            crate::node::callback::reject_async(callback.bind(py), "Device.on_disconnect()")?;
             Some(Arc::new(callback))
         } else {
             return Err(PyTypeError::new_err("on_disconnect expects a callable(device) or None"));

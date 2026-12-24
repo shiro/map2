@@ -160,7 +160,7 @@ a key sequence string (emit) or `True` (forward the event).
 Raises:
 
 - `ParseError`: invalid `src` or `dst` key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an `async` function.
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 ```python
 import map2
@@ -194,7 +194,7 @@ Calls `handler(key, state)` for every key event that has no mapping. Return valu
 
 Raises:
 
-- `TypeError`: `handler` is not callable, or is an `async` function.
+- `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
 ```python
 import map2
@@ -217,7 +217,7 @@ key sequence string to emit it, `None` to drop the event. See
 
 Raises:
 
-- `TypeError`: `handler` is not callable, or is an `async` function.
+- `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
 ```python
 import map2
@@ -242,7 +242,7 @@ event, a key sequence string to emit it, `None` to drop the event.
 
 Raises:
 
-- `TypeError`: `handler` is not callable, or is an `async` function.
+- `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
 ### `nop(src)`
 

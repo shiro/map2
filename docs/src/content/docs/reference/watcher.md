@@ -89,7 +89,7 @@ present. `None` removes it.
 
 Raises:
 
-- `TypeError`: `handler` is neither callable nor `None`.
+- `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
 ### `on_disconnect(handler)`
 
@@ -97,7 +97,7 @@ Sets the callback `handler(info)` for devices that disconnect. `None` removes it
 
 Raises:
 
-- `TypeError`: `handler` is neither callable nor `None`.
+- `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
 ### `close()`
 

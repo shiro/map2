@@ -193,7 +193,7 @@ are already connected. Device events are held back until it returns, so you can 
 
 Raises:
 
-- `TypeError`: `handler` is neither callable nor `None`.
+- `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
 ```python
 import map2
@@ -221,7 +221,7 @@ have already been sent when it runs. `None` removes it.
 
 Raises:
 
-- `TypeError`: `handler` is neither callable nor `None`.
+- `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
 ```python
 import map2

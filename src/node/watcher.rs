@@ -167,6 +167,7 @@ impl Watcher {
         if !handler.bind(py).is_callable() {
             return Err(ApplicationError::NotCallable.into());
         }
+        crate::node::callback::reject_async(handler.bind(py), "Watcher.on_connect()")?;
         let handler = Arc::new(handler);
         let (present, old): (Vec<DeviceInfo>, _) = {
             let _g = lock(&self.inner.connect_lock);
@@ -185,6 +186,7 @@ impl Watcher {
         let handler = if handler.bind(py).is_none() {
             None
         } else if handler.bind(py).is_callable() {
+            crate::node::callback::reject_async(handler.bind(py), "Watcher.on_disconnect()")?;
             Some(Arc::new(handler))
         } else {
             return Err(ApplicationError::NotCallable.into());

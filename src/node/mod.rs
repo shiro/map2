@@ -9,6 +9,7 @@ mod text_mapper;
 pub mod watcher;
 pub mod writer;
 
+pub mod async_loop;
 pub mod callback;
 pub mod routing;
 pub mod shell;
