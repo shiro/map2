@@ -5,8 +5,13 @@
 //! trailing SYN (synthesised by mappers or `send()`) get one when the queue runs empty, and a
 //! frame is also ended before a second event for the same key, so a tap is never a press and a
 //! release in one frame. There is no pacing sleep.
+//!
+//! Key holds are counted per [`Origin`] (upstream node, device connection, or the writer's own `send()`), the
+//! way a desktop counts key presses across the keyboards of a seat: a key goes down with its first holder and
+//! up with its last, so two devices (or a device and `send()`) holding the same key don't release it for each
+//! other. Each origin's own events are balanced by construction; unmatched ones are dropped.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
@@ -14,6 +19,7 @@ use std::time::Duration;
 use evdev_rs::enums::{EV_SYN, EventCode, EventType};
 use pythonize::depythonize;
 
+use super::state::SourceId;
 use super::*;
 use crate::conversions::{check_kwargs, extract_with_error};
 use crate::device::backend::{self, OutputDevice};
@@ -66,7 +72,11 @@ pub fn emergency_release_all() {
 const CLOSE_SETTLE: Duration = Duration::from_millis(20);
 
 pub(crate) enum WriterMsg {
-    Event(InputEvent),
+    Event(InputEvent, Origin),
+    /// A device connection ended upstream (its releases were sent before this): drop its holds.
+    SourceGone(SourceId),
+    /// The upstream link `id` was removed: release what only it held.
+    Unlinked(Uuid),
     /// Key-up for every key this writer holds, then SYN.
     ReleaseAll,
     /// Acknowledged once everything queued before it has been written.
@@ -102,6 +112,10 @@ struct FrameWriter {
     dirty: bool,
     /// Keys written in the current frame.
     frame_keys: BTreeSet<u16>,
+    /// A key event was dropped (not the first down / last up) since the last SYN_REPORT.
+    swallowed: bool,
+    /// Who holds each `EV_KEY` code that is down on the output device (never empty).
+    holders: BTreeMap<u16, Vec<Origin>>,
     write_error_logged: bool,
 }
 
@@ -118,6 +132,7 @@ impl FrameWriter {
     fn syn(&mut self) {
         self.raw_write(&syn_report());
         self.dirty = false;
+        self.swallowed = false;
         self.frame_keys.clear();
     }
 
@@ -126,13 +141,17 @@ impl FrameWriter {
         if self.dirty {
             self.syn();
         }
+        self.swallowed = false;
     }
 
-    fn write(&mut self, ev: &EvdevInputEvent) {
+    fn write(&mut self, ev: &EvdevInputEvent, origin: Origin) {
         match ev.event_code {
+            // a frame that is empty because its key events were dropped isn't written
+            EventCode::EV_SYN(EV_SYN::SYN_REPORT) if !self.dirty && self.swallowed => self.swallowed = false,
             EventCode::EV_SYN(EV_SYN::SYN_REPORT) => {
                 self.raw_write(ev);
                 self.dirty = false;
+                self.swallowed = false;
                 self.frame_keys.clear();
             }
             // pass multitouch protocol A separators through; SYN_DROPPED/SYN_CONFIG mean nothing
@@ -146,21 +165,10 @@ impl FrameWriter {
             code if crate::modifier::is_virtual_event(&code) => {}
             EventCode::EV_KEY(key) => {
                 let code = key as u16;
-                if self.frame_keys.contains(&code) {
-                    self.syn();
-                }
-                self.raw_write(ev);
-                self.dirty = true;
-                self.frame_keys.insert(code);
-                let mut pressed = lock(&self.shared.pressed);
-                match ev.value {
-                    1 => {
-                        pressed.insert(code);
-                    }
-                    0 => {
-                        pressed.remove(&code);
-                    }
-                    _ => {}
+                if self.hold(code, ev.value, origin) {
+                    self.write_key(ev, code);
+                } else {
+                    self.swallowed = true;
                 }
             }
             _ => {
@@ -170,20 +178,84 @@ impl FrameWriter {
         }
     }
 
-    /// Returns whether anything was released.
-    fn release_all(&mut self) -> bool {
-        let pressed: Vec<u16> = std::mem::take(&mut *lock(&self.shared.pressed)).into_iter().collect();
-        if pressed.is_empty() {
+    /// Updates the holders of `code` for a key event from `origin`; returns whether it changes the output
+    /// device and must be written: the first down, the last up, a repeat from a holder.
+    fn hold(&mut self, code: u16, value: i32, origin: Origin) -> bool {
+        match value {
+            1 => {
+                let holders = self.holders.entry(code).or_default();
+                if holders.contains(&origin) {
+                    return false;
+                }
+                holders.push(origin);
+                holders.len() == 1
+            }
+            0 => {
+                let Some(holders) = self.holders.get_mut(&code) else { return false };
+                let Some(i) = holders.iter().position(|o| *o == origin) else { return false };
+                holders.remove(i);
+                if holders.is_empty() {
+                    self.holders.remove(&code);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => self.holders.get(&code).is_some_and(|h| h.contains(&origin)),
+        }
+    }
+
+    fn write_key(&mut self, ev: &EvdevInputEvent, code: u16) {
+        if self.frame_keys.contains(&code) {
+            self.syn();
+        }
+        self.raw_write(ev);
+        self.dirty = true;
+        self.frame_keys.insert(code);
+        let mut pressed = lock(&self.shared.pressed);
+        match ev.value {
+            1 => {
+                pressed.insert(code);
+            }
+            0 => {
+                pressed.remove(&code);
+            }
+            _ => {}
+        }
+    }
+
+    /// Drops every hold of the origins matching `pred` and writes key-ups (then SYN) for the keys nobody
+    /// holds any more. Returns whether anything was released.
+    fn release_where(&mut self, pred: impl Fn(&Origin) -> bool) -> bool {
+        let mut released = vec![];
+        self.holders.retain(|code, holders| {
+            holders.retain(|o| !pred(o));
+            if holders.is_empty() {
+                released.push(*code);
+            }
+            !holders.is_empty()
+        });
+        if released.is_empty() {
             return false;
         }
         self.end_frame();
-        for code in pressed {
+        let mut pressed = lock(&self.shared.pressed);
+        for &code in &released {
+            pressed.remove(&code);
+        }
+        drop(pressed);
+        for code in released {
             let code = evdev_rs::util::int_to_event_code(EventType::EV_KEY as u32, code as u32);
             self.raw_write(&EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &code, 0));
             self.dirty = true;
         }
         self.syn();
         true
+    }
+
+    /// Releases every held key and forgets all holders. Returns whether anything was released.
+    fn release_all(&mut self) -> bool {
+        self.release_where(|_| true)
     }
 }
 
@@ -207,9 +279,15 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
                 continue;
             }
             match msg {
-                WriterMsg::Event(InputEvent::Raw(ev)) => fw.write(&ev),
+                WriterMsg::Event(InputEvent::Raw(ev), origin) => fw.write(&ev, origin),
                 #[allow(unreachable_patterns)]
-                WriterMsg::Event(_) => {}
+                WriterMsg::Event(..) => {}
+                WriterMsg::SourceGone(gone) => {
+                    fw.release_where(|o| matches!(o, Origin::Device { source, .. } if *source == gone));
+                }
+                WriterMsg::Unlinked(id) => {
+                    fw.release_where(|o| o.link() == Some(&id));
+                }
                 WriterMsg::ReleaseAll => {
                     fw.release_all();
                 }
@@ -480,6 +558,8 @@ impl Writer {
             shared: shared.clone(),
             dirty: false,
             frame_keys: BTreeSet::new(),
+            swallowed: false,
+            holders: BTreeMap::new(),
             write_error_logged: false,
         };
         get_runtime().spawn(writer_task(fw, rx));
@@ -492,7 +572,7 @@ impl Writer {
         Writer::get_link(this).py_link_from(target)
     }
 
-    /// Removes the link from `node`; returns whether it existed.
+    /// Removes the link from `node`; returns whether it existed. Keys only `node` held are released.
     pub fn unlink_from(this: Bound<'_, Self>, target: &PyBound<PyAny>) -> PyResult<bool> {
         Writer::get_link(this).py_unlink_from(target)
     }
@@ -521,15 +601,15 @@ impl Writer {
         prev.into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
     }
 
-    /// Writes a key sequence. Raises `map2.ParseError` for an invalid sequence and `map2.NodeClosed`
-    /// after `close()`.
+    /// Writes a key sequence. `send()` holds keys on its own, next to the linked sources. Raises
+    /// `map2.ParseError` for an invalid sequence and `map2.NodeClosed` after `close()`.
     pub fn send(&self, val: String) -> PyResult<()> {
         let actions = parse_key_sequence(val.as_str(), Some(&self.transformer))
             .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();
 
         for action in actions {
-            self.enqueue(WriterMsg::Event(InputEvent::Raw(action.to_input_ev())))?;
+            self.enqueue(WriterMsg::Event(InputEvent::Raw(action.to_input_ev()), Origin::Local))?;
         }
         Ok(())
     }
@@ -547,9 +627,9 @@ impl Writer {
         self.shared.closed.load(Ordering::SeqCst)
     }
 
-    /// Releases every key this writer holds (after the events already queued). Returns once
-    /// the releases are written; raises `map2.Timeout` after `timeout` seconds. In a callback it queues the
-    /// releases and returns at once.
+    /// Releases every key this writer holds, whoever holds it (after the events already queued), and
+    /// forgets the holds. Returns once the releases are written; raises `map2.Timeout` after `timeout`
+    /// seconds. In a callback it queues the releases and returns at once.
     #[pyo3(signature = (timeout=1.0))]
     pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<()> {
         self.enqueue(WriterMsg::ReleaseAll)?;
@@ -602,6 +682,14 @@ pub struct WriterLink {
     py_object: Arc<PyObject>,
 }
 
+impl WriterLink {
+    /// Queues the release of what only upstream `id` held (in order with the events it already sent).
+    fn unlinked(&self, id: Uuid) {
+        // [T] quiet: a closed writer has nothing left to release
+        let _ = self.shared.tx.send_quiet(WriterMsg::Unlinked(id));
+    }
+}
+
 impl LinkDst for WriterLink {
     fn id(&self) -> &Uuid {
         &self.id
@@ -611,16 +699,36 @@ impl LinkDst for WriterLink {
         Ok(())
     }
     fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(lock(&self.shared.prev).remove(id).is_some())
+        let removed = lock(&self.shared.prev).remove(id).is_some();
+        if removed {
+            self.unlinked(*id);
+        }
+        Ok(removed)
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
-        self.shared.tx.send(WriterMsg::Event(ev)).map_err(|_| anyhow!("Writer '{}' is closed", self.shared.name))
+        self.send_from(ev, SourceId::UPSTREAM, Origin::Local)
+    }
+    fn send_from(&self, ev: InputEvent, _source: SourceId, origin: Origin) -> Result<()> {
+        self.shared
+            .tx
+            .send(WriterMsg::Event(ev, origin))
+            .map_err(|_| anyhow!("Writer '{}' is closed", self.shared.name))
+    }
+    fn source_gone(&self, source: SourceId) {
+        // [T] quiet: a closed writer has nothing left to release
+        let _ = self.shared.tx.send_quiet(WriterMsg::SourceGone(source));
     }
     fn py_object(&self) -> Arc<PyObject> {
         self.py_object.clone()
     }
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        lock(&self.shared.prev).drain().filter_map(|(_, v)| v.upgrade()).collect()
+        let prev: Vec<_> = lock(&self.shared.prev).drain().collect();
+        prev.into_iter()
+            .filter_map(|(id, v)| {
+                self.unlinked(id);
+                v.upgrade()
+            })
+            .collect()
     }
     fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
         lock(&self.shared.prev).values().filter_map(|v| v.upgrade()).collect()
@@ -658,6 +766,8 @@ mod tests {
             shared,
             dirty: false,
             frame_keys: BTreeSet::new(),
+            swallowed: false,
+            holders: BTreeMap::new(),
             write_error_logged: false,
         };
         (fw, rec)
@@ -675,7 +785,7 @@ mod tests {
         let x = EventCode::EV_REL(EV_REL::REL_X);
         let y = EventCode::EV_REL(EV_REL::REL_Y);
         for e in [ev(x, 1), ev(y, 2), ev(SYN, 0)] {
-            w.write(&e);
+            w.write(&e, Origin::Local);
         }
         w.end_frame();
         assert_eq!(*rec.lock().unwrap(), vec![(x, 1), (y, 2), (SYN, 0)], "no extra SYN, no split frame");
@@ -684,8 +794,8 @@ mod tests {
     #[test]
     fn synthetic_events_get_a_syn_and_taps_are_split() {
         let (mut w, rec) = fw();
-        w.write(&ev(A, 1));
-        w.write(&ev(A, 0));
+        w.write(&ev(A, 1), Origin::Local);
+        w.write(&ev(A, 0), Origin::Local);
         w.end_frame();
         w.end_frame();
         assert_eq!(*rec.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
@@ -696,7 +806,7 @@ mod tests {
         let (mut w, rec) = fw();
         let ctrl = EventCode::EV_KEY(EV_KEY::KEY_LEFTCTRL);
         for e in [ev(ctrl, 1), ev(A, 1), ev(SYN, 0), ev(A, 2), ev(SYN, 0)] {
-            w.write(&e);
+            w.write(&e, Origin::Local);
         }
         rec.lock().unwrap().clear();
         assert!(w.release_all());
@@ -705,10 +815,100 @@ mod tests {
         assert!(lock(&w.shared.pressed).is_empty());
     }
 
+    const B: EventCode = EventCode::EV_KEY(EV_KEY::KEY_B);
+
+    fn dev(n: u32) -> Origin {
+        Origin::Device { link: Uuid::from_u128(n as u128), source: SourceId(SourceId::FIRST_DEVICE + n) }
+    }
+
+    fn take(rec: &Recorded) -> Vec<(EventCode, i32)> {
+        std::mem::take(&mut *rec.lock().unwrap())
+    }
+
+    fn pressed(w: &FrameWriter) -> Vec<u16> {
+        lock(&w.shared.pressed).iter().copied().collect()
+    }
+
+    #[test]
+    fn key_is_released_by_its_last_holder() {
+        let (mut w, rec) = fw();
+        let (d1, d2) = (dev(1), dev(2));
+        for (e, o) in [(ev(A, 1), d1), (ev(SYN, 0), d1), (ev(A, 1), d2), (ev(SYN, 0), d2)] {
+            w.write(&e, o);
+        }
+        assert_eq!(take(&rec), vec![(A, 1), (SYN, 0)], "second down and its now empty frame are dropped");
+        for (e, o) in [(ev(A, 2), d2), (ev(SYN, 0), d2), (ev(A, 0), d1), (ev(SYN, 0), d1)] {
+            w.write(&e, o);
+        }
+        assert_eq!(take(&rec), vec![(A, 2), (SYN, 0)], "repeats of a holder pass, d2 still holds a");
+        assert_eq!(pressed(&w), vec![EV_KEY::KEY_A as u16]);
+        w.write(&ev(A, 0), d2);
+        w.end_frame();
+        assert_eq!(take(&rec), vec![(A, 0), (SYN, 0)]);
+        assert!(pressed(&w).is_empty());
+    }
+
+    #[test]
+    fn unmatched_events_are_dropped() {
+        let (mut w, rec) = fw();
+        let (d1, d2) = (dev(1), dev(2));
+        w.write(&ev(A, 0), d1);
+        w.write(&ev(A, 2), d1);
+        w.write(&ev(A, 1), d1);
+        w.write(&ev(A, 1), d1);
+        w.write(&ev(A, 2), d2);
+        w.write(&ev(A, 0), d2);
+        w.end_frame();
+        assert_eq!(take(&rec), vec![(A, 1), (SYN, 0)], "only d1's first down is written");
+        w.write(&ev(A, 0), d1);
+        w.end_frame();
+        assert_eq!(take(&rec), vec![(A, 0), (SYN, 0)], "a double down from one holder isn't counted twice");
+    }
+
+    #[test]
+    fn script_and_node_are_holders_of_their_own() {
+        let (mut w, rec) = fw();
+        let mapper = Origin::Node(Uuid::from_u128(7));
+        w.write(&ev(A, 1), dev(1));
+        // a mapper releases with another source's tag: still one holder
+        w.write(&ev(A, 1), mapper);
+        w.write(&ev(A, 1), Origin::Local);
+        w.write(&ev(A, 0), Origin::Local);
+        w.write(&ev(A, 0), dev(1));
+        w.end_frame();
+        assert_eq!(take(&rec), vec![(A, 1), (SYN, 0)]);
+        w.write(&ev(A, 0), mapper);
+        w.end_frame();
+        assert_eq!(take(&rec), vec![(A, 0), (SYN, 0)]);
+    }
+
+    #[test]
+    fn release_where_drops_one_upstream() {
+        let (mut w, rec) = fw();
+        let (d1, d2) = (dev(1), dev(2));
+        for (e, o) in [(ev(A, 1), d1), (ev(B, 1), d1), (ev(A, 1), d2)] {
+            w.write(&e, o);
+        }
+        w.end_frame();
+        take(&rec);
+        assert!(w.release_where(|o| o.link() == d1.link()));
+        assert_eq!(take(&rec), vec![(B, 0), (SYN, 0)], "a is still held by d2");
+        assert!(!w.release_where(|o| o.link() == d1.link()), "nothing left for d1");
+        assert_eq!(pressed(&w), vec![EV_KEY::KEY_A as u16]);
+        w.write(&ev(A, 0), d1);
+        w.end_frame();
+        assert!(take(&rec).is_empty(), "d1's late release is unmatched");
+        assert!(w.release_all());
+        assert_eq!(take(&rec), vec![(A, 0), (SYN, 0)]);
+        w.write(&ev(A, 0), d2);
+        w.end_frame();
+        assert!(take(&rec).is_empty(), "release_all() forgot d2's hold");
+    }
+
     #[test]
     fn syn_dropped_is_not_written() {
         let (mut w, rec) = fw();
-        w.write(&ev(EventCode::EV_SYN(EV_SYN::SYN_DROPPED), 0));
+        w.write(&ev(EventCode::EV_SYN(EV_SYN::SYN_DROPPED), 0), Origin::Local);
         w.end_frame();
         assert!(rec.lock().unwrap().is_empty());
     }
@@ -721,11 +921,12 @@ mod tests {
         let launch = VirtualId::register(VirtualKind::Key, "writer_launch").unwrap().key().event_code;
         let bogus = EventCode::EV_UNK { event_type: crate::modifier::VIRTUAL_EVENT_TYPE, event_code: 1000 };
         for e in [ev(nav, 1), ev(A, 1), ev(nav, 2), ev(launch, 1), ev(bogus, 1), ev(launch, 0), ev(nav, 0), ev(A, 0)] {
-            w.write(&e);
+            w.write(&e, Origin::Local);
         }
         w.end_frame();
         assert_eq!(*rec.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
         assert!(lock(&w.shared.pressed).is_empty());
+        assert!(w.holders.is_empty(), "virtual keys must not be counted as holds");
     }
 
     #[test]

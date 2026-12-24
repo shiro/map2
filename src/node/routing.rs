@@ -153,6 +153,31 @@ impl LinkSrcExt for Arc<dyn LinkSrc> {
     }
 }
 
+/// Who sent an event, for a node that merges several upstreams into one output and counts key holds per sender
+/// (the Writer). Each origin keeps its own key events balanced: no key-up without its key-down, no second key-down.
+///
+/// `SourceId` can't serve here: mappers dedupe holds across their sources and tag each output event with the
+/// source of the input that caused it, so a key pressed "by" one source may be released "by" another.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum Origin {
+    /// A node that keeps its output balanced itself (mappers, `Reader.send()`), by its link id.
+    Node(Uuid),
+    /// A device connection, delivered over the links of `link` (the Device's own or its Reader's link id).
+    Device { link: Uuid, source: crate::node::state::SourceId },
+    /// The receiving node itself (`send()`), or an event without a sender (`LinkDst::send`).
+    Local,
+}
+
+impl Origin {
+    /// The upstream link this origin arrives over, if any.
+    pub fn link(&self) -> Option<&Uuid> {
+        match self {
+            Origin::Node(id) | Origin::Device { link: id, .. } => Some(id),
+            Origin::Local => None,
+        }
+    }
+}
+
 pub trait LinkDst: Send + Sync {
     fn id(&self) -> &Uuid;
     fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()>;
@@ -161,10 +186,10 @@ pub trait LinkDst: Send + Sync {
     fn py_object(&self) -> Arc<PyObject>;
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>>;
     fn prev(&self) -> Vec<Arc<dyn LinkSrc>>;
-    /// Sends an event on behalf of `source` (a device connection, see `crate::device::sources`).
-    /// Nodes that track per-source state override this; the default ignores the source.
-    fn send_from(&self, ev: InputEvent, source: crate::node::state::SourceId) -> Result<()> {
-        let _ = source;
+    /// Sends an event on behalf of `source` (a device connection, see `crate::device::sources`), sent by
+    /// `origin`. Nodes that track per-source or per-sender state override this; the default ignores both.
+    fn send_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) -> Result<()> {
+        let _ = (source, origin);
         self.send(ev)
     }
     /// `source` is gone; its synthetic releases were already sent. Default: nothing to forget.
@@ -234,7 +259,7 @@ impl LinkDstExt for Arc<dyn LinkDst> {
 
 pub trait SubscriberHashmapExt {
     fn send_all(&self, ev: InputEvent);
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId);
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin);
 }
 
 impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
@@ -243,16 +268,16 @@ impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
             let _ = link.send(ev.clone());
         });
     }
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId) {
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) {
         self.values().for_each(|link| {
-            let _ = link.send_from(ev.clone(), source);
+            let _ = link.send_from(ev.clone(), source, origin);
         });
     }
 }
 
 pub trait SubscriberVecExt {
     fn send_all(&self, ev: InputEvent);
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId);
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin);
 }
 
 impl SubscriberVecExt for Vec<Arc<dyn LinkDst>> {
@@ -261,9 +286,9 @@ impl SubscriberVecExt for Vec<Arc<dyn LinkDst>> {
             let _ = link.send(ev.clone());
         });
     }
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId) {
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) {
         self.iter().for_each(|link| {
-            let _ = link.send_from(ev.clone(), source);
+            let _ = link.send_from(ev.clone(), source, origin);
         });
     }
 }

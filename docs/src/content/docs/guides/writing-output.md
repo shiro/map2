@@ -86,6 +86,12 @@ map2.wait()
 `send()` is safe to call from callbacks and from other threads. It raises `ParseError` for an
 invalid sequence and `NodeClosed` after `close()`.
 
+`send()` holds keys on its own, next to the nodes linked into the Writer (see
+[several sources](#several-sources-into-one-writer) below). If you hold ctrl on the keyboard while a
+callback sends `"{ctrl down}c{ctrl up}"`, ctrl stays held: the Writer only releases it when you let go.
+A `{key up}` for a key that `send()` didn't press is ignored; `release_all()` releases keys no matter
+who holds them.
+
 Sending to the Writer bypasses the mappers. To feed events *through* the mappings, send to a source
 node instead: `reader.send(...)` acts as if a device had produced them, and `mapper.send(...)` feeds
 that mapper's input. See [routing](/map2/guides/routing/).
@@ -96,7 +102,7 @@ that mapper's input. See [routing](/map2/guides/routing/).
 | --- | --- |
 | `pressed_keys` | the keys the virtual device currently holds (canonical names such as `"left_ctrl"`) |
 | `flush(timeout=1.0)` | waits until everything queued so far is written; `False` on timeout |
-| `release_all(timeout=1.0)` | releases every held key (after what is already queued) and waits for it |
+| `release_all(timeout=1.0)` | releases every held key, whoever holds it (after what is already queued), and waits for it |
 | `close(timeout=1.0)` | writes what is queued, releases every held key and removes the device; idempotent |
 | `closed` | whether `close()` was called |
 
@@ -158,9 +164,21 @@ kbd_mapper.map("f12", lambda key, state: mouse_out.send("{btn_middle}") if state
 map2.wait()
 ```
 
+### Several sources into one Writer
+
 Several sources may also link into one Writer, which writes their events in the order they arrive.
-The Writer doesn't count holds per source. If two sources hold the same key and one releases it, the
-key is released on the device.
+Like a desktop with two keyboards, the Writer counts who holds each key: the key goes down when the
+first source presses it and up when the last one releases it. Hold shift on both keyboards, release it
+on one, and shift stays held.
+
+- Each device of a Reader counts on its own, and so does a Device linked directly.
+- A mapper counts as one source: it already merges the keys of everything linked into it.
+- The Writer's own `send()` counts as one more source.
+
+When a device is unplugged, or a link into the Writer is removed (`unlink_from()`, `unlink_to()`,
+`insert_before()` and the like), the keys that only that source held are released. After
+`release_all()` the Writer forgets every hold: the sources' own releases of those keys aren't written
+again.
 
 ## VirtualWriter: typing any text
 

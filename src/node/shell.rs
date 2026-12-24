@@ -20,7 +20,7 @@ use futures::future::BoxFuture;
 use pyo3::prelude::*;
 use uuid::Uuid;
 
-use super::routing::{LinkDst, LinkSrc};
+use super::routing::{LinkDst, LinkSrc, Origin};
 use super::state::{Control, NodeMsg, NodeSnapshot, Reply, SharedSnapshot, SourceId, new_shared_snapshot};
 use crate::event::InputEvent;
 use crate::testing::channel::{Receiver, Sender};
@@ -132,9 +132,11 @@ impl<M: MappingTable> NodeShared<M> {
             return;
         }
         let next = self.next_links();
+        // the emitter keeps this node's output balanced across all its sources: one origin for all of it
+        let origin = Origin::Node(self.id);
         for (ev, src) in out {
             for n in &next {
-                if n.send_from(InputEvent::Raw(ev.clone()), src).is_err() {
+                if n.send_from(InputEvent::Raw(ev.clone()), src, origin).is_err() {
                     self.stats.record_drop();
                 }
             }
@@ -217,9 +219,9 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
         Ok(lock(&self.links).prev.remove(id).is_some())
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
-        self.send_from(ev, SourceId::UPSTREAM)
+        self.send_from(ev, SourceId::UPSTREAM, Origin::Local)
     }
-    fn send_from(&self, ev: InputEvent, source: SourceId) -> Result<()> {
+    fn send_from(&self, ev: InputEvent, source: SourceId, _origin: Origin) -> Result<()> {
         self.tx.send(NodeMsg::Event(ev, source)).map_err(|_| anyhow!("node '{}' is closed", self.name))
     }
     fn source_gone(&self, source: SourceId) {

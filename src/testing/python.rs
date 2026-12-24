@@ -160,8 +160,9 @@ fn push(py: Python, node: &Bound<PyAny>, events: &Bound<PyAny>) -> PyResult<()> 
     if let Some(src) = node_to_link_src(node) {
         let next = src.next();
         let _ = py;
+        let origin = crate::node::Origin::Node(*src.id());
         for ev in evs {
-            next.send_all(InputEvent::Raw(ev));
+            next.send_all_from(InputEvent::Raw(ev), crate::node::state::SourceId::UPSTREAM, origin);
         }
         return Ok(());
     }

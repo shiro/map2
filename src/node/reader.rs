@@ -107,8 +107,9 @@ fn call_handler(py: Python, handler: &Arc<PyObject>, device: &Py<DevicePy>, cont
 }
 
 impl ReaderInner {
+    /// `Reader.send()`: the reader is the sender, as if it were one more device.
     fn send_all(&self, ev: InputEvent) {
-        self.next.load().send_all(ev);
+        self.next.load().send_all_from(ev, super::state::SourceId::UPSTREAM, Origin::Node(self.id));
     }
 
     fn device_objects(&self, py: Python) -> Vec<Py<DevicePy>> {
@@ -181,7 +182,7 @@ fn control_loop(
                         scan.opened += 1;
                     }
                     let conn = CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
-                    let shared = DeviceShared::new(info.clone(), Some(inner.next.clone()));
+                    let shared = DeviceShared::new(info.clone(), Some((inner.id, inner.next.clone())));
                     let ended_tx = ctl_tx.clone();
                     let sys_path = info.sys_path.clone();
                     let on_end = Box::new(move |reason| {

@@ -50,6 +50,9 @@ These changes can break 2.x scripts:
   `pc105`/`us` when unset).
 - Unplugging a device or closing a Reader releases every key it was holding.
 - Writer: events are written in the frames they arrive in, without the 1 ms delay after every key.
+- Writer: key holds are counted per upstream (each device, each linked node, `send()`), like a desktop
+  counts presses across a seat's keyboards: a key held on two keyboards stays down until both release
+  it. Unlinking an upstream releases the keys only it held.
 - `Writer(name=...)` is the node's own name, as on every node; the virtual device's name is
   `device_name=` (in 2.x `name=` named the device).
 - Diagnostics go through Python's `logging` module (logger `"map2"`) instead of being printed.

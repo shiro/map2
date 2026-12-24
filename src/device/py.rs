@@ -207,14 +207,13 @@ impl DeviceInfoPy {
 
 /// Link source of one device: its own links.
 pub struct DeviceLink {
-    id: uuid::Uuid,
     pub shared: Arc<DeviceShared>,
     py_weak: std::sync::OnceLock<Py<pyo3::types::PyWeakrefReference>>,
 }
 
 impl LinkSrc for DeviceLink {
     fn id(&self) -> &uuid::Uuid {
-        &self.id
+        &self.shared.link_id
     }
     fn link_to(&self, node: Arc<dyn LinkDst>) -> anyhow::Result<()> {
         self.shared.next.rcu(|next| {
@@ -258,7 +257,7 @@ pub struct DevicePy {
 
 impl DevicePy {
     pub fn new_py(py: Python, shared: Arc<DeviceShared>) -> PyResult<Py<DevicePy>> {
-        let link = Arc::new(DeviceLink { id: uuid::Uuid::new_v4(), shared, py_weak: std::sync::OnceLock::new() });
+        let link = Arc::new(DeviceLink { shared, py_weak: std::sync::OnceLock::new() });
         let obj = Py::new(py, DevicePy { link: link.clone() })?;
         let weak = pyo3::types::PyWeakrefReference::new(obj.bind(py))?;
         let _ = link.py_weak.set(weak.unbind());

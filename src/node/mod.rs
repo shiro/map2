@@ -17,7 +17,7 @@ pub mod state;
 pub mod state_py;
 
 use routing::*;
-pub use routing::{LinkDst, LinkSrc};
+pub use routing::{LinkDst, LinkSrc, Origin};
 
 pub use chord_mapper::ChordMapper;
 pub use mapper::{KeyMapperSnapshot, Mapper, MapperLink};

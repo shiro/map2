@@ -130,6 +130,9 @@ XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
 - Type: `frozenset[str]`
 
 Keys currently held on the output device (canonical names), e.g. `frozenset({"left_ctrl", "a"})`.
+A key held by several sources (two keyboards, or a keyboard and [`send()`](#sendval)) is held until the
+last one releases it, see
+[several sources](/map2/guides/writing-output/#several-sources-into-one-writer).
 
 ### `closed`
 
@@ -154,7 +157,9 @@ The nodes linked to this writer (a new list; change links with [`link_from`](#li
 
 ### `send(val)`
 
-Writes a [key sequence](/map2/guides/keys-and-sequences/) to the virtual device.
+Writes a [key sequence](/map2/guides/keys-and-sequences/) to the virtual device. `send()` holds keys
+on its own: releasing a key that a linked source also holds doesn't release it on the device, and a
+`{key up}` for a key `send()` didn't press is ignored.
 
 Raises:
 
@@ -170,8 +175,9 @@ writer.send("{ctrl down}s{ctrl up}")
 
 ### `release_all(timeout=1.0)`
 
-Releases every key this writer holds (after the events already queued). Returns `None` once the releases are
-written. In a callback it queues them and returns at once.
+Releases every key this writer holds, whoever holds it (after the events already queued), and forgets
+the holds: later releases of those keys from linked sources aren't written. Returns `None` once the
+releases are written. In a callback it queues them and returns at once.
 
 Raises:
 
@@ -204,7 +210,7 @@ Raises:
 
 ### `unlink_from(target)`
 
-Removes the link from `target`; returns whether it existed.
+Removes the link from `target`; returns whether it existed. Keys that only `target` held are released.
 
 Raises:
 

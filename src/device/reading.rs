@@ -202,9 +202,9 @@ impl KeyTracker {
 
 type Next = std::collections::HashMap<uuid::Uuid, Arc<dyn crate::node::LinkDst>>;
 
-/// Sends an event downstream on behalf of `source`.
-fn send_from(dst: &Arc<dyn crate::node::LinkDst>, ev: crate::event::InputEvent, source: SourceId) {
-    let _ = dst.send_from(ev, source);
+/// Sends an event downstream on behalf of `source`, over the links of `link`.
+fn send_from(dst: &Arc<dyn crate::node::LinkDst>, ev: crate::event::InputEvent, source: SourceId, link: uuid::Uuid) {
+    let _ = dst.send_from(ev, source, crate::node::Origin::Device { link, source });
 }
 
 /// Tells a downstream node that `source` is gone (after its releases were sent).
@@ -262,10 +262,12 @@ pub struct DeviceShared {
     pub pressed: Mutex<BTreeSet<u16>>,
     /// Last value of each absolute axis.
     pub abs: Mutex<std::collections::BTreeMap<u16, i32>>,
+    /// Link id of the device's own links (the `Device` object's link source id).
+    pub link_id: uuid::Uuid,
     /// The device's own links.
     pub next: Arc<ArcSwap<Next>>,
-    /// The owning Reader's links (events go to both, without duplicates).
-    pub group_next: Option<Arc<ArcSwap<Next>>>,
+    /// The owning Reader's link id and links (events go to both, without duplicates).
+    pub group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>,
     pub on_disconnect: Mutex<Option<Arc<PyObject>>>,
     ctl: Mutex<Option<tokio::sync::mpsc::UnboundedSender<DevCtl>>>,
     stopper: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
@@ -276,7 +278,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl DeviceShared {
-    pub fn new(info: DeviceInfo, group_next: Option<Arc<ArcSwap<Next>>>) -> Arc<Self> {
+    pub fn new(info: DeviceInfo, group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>) -> Arc<Self> {
         let source = crate::device::sources::allocate(&info.physical_id);
         Arc::new(DeviceShared {
             info,
@@ -285,6 +287,7 @@ impl DeviceShared {
             grabbed: AtomicBool::new(false),
             pressed: Mutex::new(BTreeSet::new()),
             abs: Mutex::new(Default::default()),
+            link_id: uuid::Uuid::new_v4(),
             next: Arc::new(ArcSwap::from_pointee(Default::default())),
             group_next,
             on_disconnect: Mutex::new(None),
@@ -293,15 +296,16 @@ impl DeviceShared {
         })
     }
 
-    fn for_each_dst(&self, mut f: impl FnMut(&Arc<dyn crate::node::LinkDst>)) {
+    /// Calls `f` with every destination and the id of the link it is reached over (own links win).
+    fn for_each_dst(&self, mut f: impl FnMut(&Arc<dyn crate::node::LinkDst>, uuid::Uuid)) {
         let own = self.next.load();
         for dst in own.values() {
-            f(dst);
+            f(dst, self.link_id);
         }
-        if let Some(group) = &self.group_next {
+        if let Some((group_id, group)) = &self.group_next {
             for (id, dst) in group.load().iter() {
                 if !own.contains_key(id) {
-                    f(dst);
+                    f(dst, *group_id);
                 }
             }
         }
@@ -310,12 +314,12 @@ impl DeviceShared {
     /// Sends an event to the device's links and the group's links.
     pub fn emit(&self, ev: EvdevInputEvent) {
         let source = self.source;
-        self.for_each_dst(|dst| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source));
+        self.for_each_dst(|dst, link| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source, link));
     }
 
     fn emit_source_gone(&self) {
         let source = self.source;
-        self.for_each_dst(|dst| source_gone(dst, source));
+        self.for_each_dst(|dst, _| source_gone(dst, source));
     }
 
     fn not_connected(&self) -> PyErr {
@@ -767,7 +771,7 @@ mod tests {
         });
         // linking the same node to the device too must not duplicate events
         shared_link(&group, &rec);
-        let shared = DeviceShared::new(info(), Some(group.clone()));
+        let shared = DeviceShared::new(info(), Some((uuid::Uuid::new_v4(), group.clone())));
         shared.next.rcu(|m| {
             let mut m = (**m).clone();
             m.insert(*rec.id(), rec.clone());

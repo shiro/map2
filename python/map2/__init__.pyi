@@ -1382,7 +1382,11 @@ class Writer:
         """
     @property
     def pressed_keys(self) -> frozenset[str]:
-        """Keys currently held on the output device (canonical names), e.g. ``frozenset({"left_ctrl", "a"})``."""
+        """Keys currently held on the output device (canonical names), e.g. ``frozenset({"left_ctrl", "a"})``.
+
+        Holds are counted per source (each device, each linked node, :meth:`send`): a key stays held until
+        the last source holding it releases it.
+        """
     @property
     def closed(self) -> bool:
         """Whether the writer was closed."""
@@ -1400,7 +1404,7 @@ class Writer:
             ValueError: The link would create a cycle.
         """
     def unlink_from(self, target: SourceNode) -> bool:
-        """Remove the link from ``target``; returns whether it existed.
+        """Remove the link from ``target``; returns whether it existed. Keys only ``target`` held are released.
 
         Raises:
             TypeError: ``target`` is not a source node.
@@ -1412,13 +1416,17 @@ class Writer:
     def send(self, val: str) -> None:
         """Write a key sequence to the virtual device.
 
+        ``send()`` holds keys on its own: releasing a key that a linked source also holds doesn't release
+        it on the device, and a key-up for a key ``send()`` didn't press is ignored.
+
         Raises:
             ParseError: Invalid key sequence.
             NodeClosed: The writer was closed.
         """
     def release_all(self, timeout: float = 1.0) -> None:
-        """Releases every key this writer holds (after the events already queued).
+        """Releases every key this writer holds, whoever holds it (after the events already queued).
 
+        The holds are forgotten: later releases of those keys from linked sources aren't written.
         Returns once the releases are written. In a callback it queues the releases and returns at once.
 
         Raises:
