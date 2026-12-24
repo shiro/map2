@@ -1,0 +1,327 @@
+---
+title: map2 (module)
+description: Module-level functions, the Session context manager and the typing-only aliases of the map2 package.
+sidebar:
+  order: 1
+---
+
+The `map2` module holds the node classes (documented on their own pages) and a handful of functions that
+work on the whole script: linking nodes, waiting for a signal, shutting down cleanly and handling errors
+raised in the background. See [How it works](/map2/getting-started/how-it-works/) for the overall model.
+
+```python
+import map2
+
+# the default XKB layout for nodes created afterwards
+map2.default(layout="us")
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper()
+writer = map2.Writer(clone_from=reader)
+
+# reader -> mapper -> writer
+map2.link([reader, mapper, writer])
+
+mapper.map("capslock", "{esc}")
+
+# run until Ctrl+C / SIGTERM / SIGHUP; cleanup happens automatically
+map2.wait()
+```
+
+```py
+def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ...) -> None
+def link(chain: Sequence[Node]) -> None
+def unlink(chain: Sequence[Node]) -> None
+def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
+def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, raise_errors: bool = False) -> str | None
+def exit(code: int | None = None) -> None
+def shutdown(timeout: float = 1.0) -> None
+def on_shutdown(callback: F) -> F
+def session(*, timeout: float = 1.0) -> Session
+def on_error(handler: ErrorHandler | None) -> ErrorHandler | None
+def reset_all(timeout: float = 1.0) -> bool
+```
+
+## Functions
+
+### `default(*, model, layout, variant, options)`
+
+Sets the default XKB keyboard layout used by nodes created afterwards without explicit layout options.
+Without it, nodes use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS` environment variables, or
+`us`. Nodes that already exist keep their layout.
+
+- `model`: XKB model, e.g. `"pc105"`.
+- `layout`: XKB layout, e.g. `"us"` or `"de"`.
+- `variant`: XKB variant, e.g. `"dvorak"`, or `None`.
+- `options`: XKB options, e.g. `"caps:escape"`, or `None`.
+
+Raises:
+
+- `TypeError`: unknown keyword argument or a value that isn't a `str`.
+- `ValueError`: the resulting layout doesn't exist (checked right away).
+
+```python
+import map2
+
+map2.default(layout="de")
+# nodes created from now on type and parse keys with the German layout
+mapper = map2.Mapper()
+```
+
+### `link(chain)`
+
+Links nodes in order: `link([a, b, c])` is `a.link_to(b)`, then `b.link_to(c)`. Fewer than 2 nodes do
+nothing. See [Routing](/map2/guides/routing/).
+
+- `chain`: the first node must be a source ([Reader](/map2/reference/reader/),
+  [Device](/map2/reference/device/) or a mapper), the last a destination (a mapper or a
+  [Writer](/map2/reference/writer/)), the ones in between mappers.
+
+Raises:
+
+- `TypeError`: a node can't be used at its position.
+- `ValueError`: a link would create a cycle.
+
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+first, second = map2.Mapper(), map2.Mapper()
+writer = map2.Writer(clone_from=reader)
+
+map2.link([reader, first, second, writer])
+```
+
+### `unlink(chain)`
+
+Undoes [`link`](#linkchain): calls `a.unlink_to(b)` for each consecutive pair.
+
+Raises:
+
+- `TypeError`: a node can't be used at its position.
+
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+# take the mapper out again
+map2.unlink([reader, mapper, writer])
+```
+
+### `list_devices(filter=None)`
+
+Lists input devices without opening them, optionally filtered like
+[`Reader(filter=...)`](/map2/reference/reader/#filter). Returns a list of
+[DeviceInfo](/map2/reference/device/#deviceinfo). See [Device](/map2/reference/device/#list_devicesfilternone).
+
+Raises:
+
+- `TypeError`: invalid filter or unknown keyword argument (there are no `name=`/`kind=`/`vendor=`/
+  `product=`/`path=` shortcuts; use `filter`).
+- `ValueError`: unknown device `kind` in a dict filter.
+- `BackendUnavailable`: input devices can't be listed.
+
+```python
+import map2
+
+for info in map2.list_devices({"kind": "keyboard"}):
+    print(info.path, info.name)
+```
+
+### `wait(*, signals=None, timeout=None, raise_errors=False)`
+
+Blocks until one of `signals` arrives, [`map2.exit()`](#exitcodenone) is called from a callback, or
+`timeout` seconds pass. Code after `wait()` runs normally; cleanup (see [`shutdown`](#shutdowntimeout10))
+happens when the script ends. Inside `map2.testing.session()` it returns `None` immediately.
+
+- `signals`: signal names to wait for; default `("SIGINT", "SIGTERM", "SIGHUP")`. Their handlers are
+  replaced while waiting (main thread only) and restored afterwards.
+- `timeout`: seconds to wait, or `None` for no limit.
+- `raise_errors`: re-raise the first error raised by a callback in the background (the others are in its
+  `errors` attribute). See [Errors](/map2/guides/errors/).
+
+Returns the signal name (e.g. `"SIGINT"`), or `None` on timeout.
+
+Raises:
+
+- `SystemExit`: after `map2.exit(code)` from a callback (map2 is shut down first).
+- `ValueError`: unknown signal name.
+- `BaseException`: with `raise_errors=True`, the first unhandled background exception.
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper()
+map2.link([reader, mapper, map2.Writer(clone_from=reader)])
+
+sig = map2.wait(signals=["SIGINT", "SIGUSR1"], raise_errors=True)
+print("stopped by", sig)
+```
+
+### `exit(code=None)`
+
+Exits the script cleanly with `code` (default 0). From the main thread, shuts down and raises
+`SystemExit(code)`; from a callback, makes `wait()` (or the main thread) do that. Inside
+`map2.testing.session()` the exit is only recorded.
+
+Raises:
+
+- `SystemExit`: when called from the main thread.
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper()
+map2.link([reader, mapper, map2.Writer(clone_from=reader)])
+
+# ctrl+alt+q stops the script with exit status 0
+mapper.map("^!q", lambda: map2.exit())
+map2.wait()
+```
+
+### `shutdown(timeout=1.0)`
+
+Releases every key map2 pressed, ungrabs all devices and destroys all virtual devices. Runs the
+[`on_shutdown`](#on_shutdowncallback) hooks, closes every Reader (held keys are released through the
+graph), waits for the mappers, then closes every Writer. Idempotent. Runs automatically at interpreter
+exit, so you rarely call it yourself. See [Shutdown](/map2/guides/shutdown/).
+
+- `timeout`: upper bound in seconds for the whole sequence.
+
+### `on_shutdown(callback)`
+
+Registers `callback()` to run at the start of shutdown, while devices are still grabbed and writers
+alive (it may still send keys). Returns `callback`, so it can be used as a decorator. Errors it raises are
+reported like other background errors.
+
+Raises:
+
+- `TypeError`: `callback` is not callable.
+
+```python
+import map2
+
+@map2.on_shutdown
+def bye():
+    print("map2 stopping")
+```
+
+### `session(*, timeout=1.0)`
+
+Returns a [`Session`](#session): `with map2.session(): ...` shuts map2 down (see
+[`shutdown`](#shutdowntimeout10)) when the block ends, whatever the cause.
+
+- `timeout`: passed to `shutdown()`.
+
+```python
+import map2
+
+with map2.session():
+    reader = map2.Reader(filter={"kind": "keyboard"})
+    mapper = map2.Mapper()
+    map2.link([reader, mapper, map2.Writer(clone_from=reader)])
+    map2.wait()
+# here: keys released, devices ungrabbed, virtual devices removed
+```
+
+### `on_error(handler)`
+
+Installs a handler for errors raised in background callbacks: mapping callbacks, hotplug and window
+callbacks, device filters and `on_shutdown` hooks. The handler is called as `handler(exc, ctx)`, where
+`ctx` is a dict with `context` (a description) and, depending on the source, `node`, `key`, `state`.
+
+If the handler returns normally the error is considered handled; if it raises, that exception is logged
+and kept for `map2.wait(raise_errors=True)`. `None` restores the default (log the traceback through the
+`logging` logger `"map2"`). See [Errors](/map2/guides/errors/).
+
+Returns the previous handler (or `None`).
+
+Raises:
+
+- `TypeError`: `handler` is neither callable nor `None`.
+
+```python
+import map2
+
+def report(exc, ctx):
+    print("callback failed:", ctx["context"], exc)
+
+map2.on_error(report)
+```
+
+### `reset_all(timeout=1.0)`
+
+Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout10) on every live node (mappers first,
+writers last) and waits for them. Returns `False` if some node didn't finish within `timeout`.
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper()
+map2.link([reader, mapper, map2.Writer(clone_from=reader)])
+
+# ctrl+alt+r: panic button, release everything map2 holds
+def panic():
+    map2.reset_all()
+
+mapper.map("^!r", panic)
+map2.wait()
+```
+
+## `Session`
+
+```py
+class Session:
+    def __enter__(self) -> Session
+    def __exit__(self, exc_type, exc, tb, /) -> Literal[False]
+```
+
+The context manager returned by [`map2.session()`](#session-timeout10). Leaving the block runs
+`shutdown()`, whatever the cause (normal end, exception, `SystemExit`). `__exit__` never suppresses the
+exception. Create it with `map2.session()`, not directly.
+
+## Type aliases
+
+The stubs define aliases for type annotations. They don't exist at runtime, so import them under
+`if TYPE_CHECKING:`:
+
+```python
+from typing import TYPE_CHECKING
+
+import map2
+
+if TYPE_CHECKING:
+    from map2 import KeyCallback, KeyState
+
+def on_key(key: str, state: "KeyState") -> str | None:
+    return "x" if state == "down" else None
+
+handler: "KeyCallback" = on_key
+mapper = map2.Mapper()
+mapper.map("a", handler)
+```
+
+| Alias | Definition |
+| --- | --- |
+| `KeyState` | `Literal["down", "repeat", "up"]`: the state passed to key callbacks. |
+| `KeyCallback` | `Callable[..., str \| bool \| None]`: a callback mapped to a key, chord or hotstring, or a fallback handler, see [Callbacks](/map2/guides/callbacks/). |
+| `AxisCallback` | `Callable[..., str \| bool \| None]`: a relative/absolute axis handler `handler(axis, value)`, e.g. `("rel_x", 5)`. |
+| `DeviceKind` | `Literal["keyboard", "key", "mouse", "touchpad", "touchscreen", "tablet", "tablet_pad", "joystick", "pointingstick", "trackball", "switch", "accelerometer"]`, derived from the udev `ID_INPUT_*` properties. |
+| `StrMatcher` | `str \| re.Pattern[str]`: an exact string or a compiled regex (matched with `re.search`). |
+| `DeviceMatcher` | `TypedDict` with the optional keys `path`, `name`, `phys`, `uniq` (`StrMatcher`), `vendor`, `product`, `bustype` (`int`), `kind` (`DeviceKind`), `properties` (`Mapping[str, StrMatcher]`). Every given key must match; an empty dict raises `TypeError`. |
+| `DeviceFilter` | `str`, `re.Pattern`, `DeviceMatcher`, `Callable[[DeviceInfo], object]`, or a list/tuple of those, see [`Reader(filter=...)`](/map2/reference/reader/#filter) and [Devices](/map2/guides/devices/#filter). |
+| `AbsSpec` | `TypedDict` with the optional `int` keys `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (each defaults to 0): the range of one absolute axis. |
+| `Capabilities` | `TypedDict` with the optional keys `keys`, `buttons`, `rel` (`bool`) and `abs` (`bool \| Mapping[str, bool \| AbsSpec]`), see [`Writer(capabilities=...)`](/map2/reference/writer/#capabilities). |
+| `DeviceCapabilities` | `TypedDict` with `keys`, `rel`, `abs`, `sw` (each `list[str]`): `DeviceInfo.capabilities`. |
+| `WindowInfo` | `TypedDict` with `class`, `instance`, `title` (each `str`): passed to [`Window.on`](/map2/reference/window/) callbacks. |
+| `ActiveKey` | `TypedDict`: one entry of [`NodeState.active`](/map2/reference/node-state/#activekey). |
+| `ErrorHandler` | `Callable[[BaseException, dict[str, Any]], object]`: `handler(exc, ctx)` for [`on_error`](#on_errorhandler). |
+| `AnyMapper` | `Mapper \| ModifierMapper \| ChordMapper \| TextMapper` |
+| `SourceNode` | `Reader \| Device \| AnyMapper`: nodes that produce events (can be linked *from*). |
+| `DestinationNode` | `AnyMapper \| Writer`: nodes that receive events (can be linked *to*). |
+| `Node` | `Reader \| Device \| AnyMapper \| Writer` |

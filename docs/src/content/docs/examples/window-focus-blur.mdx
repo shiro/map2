@@ -1,0 +1,32 @@
+---
+title: Window focus and blur
+description: Track the focused window with focus and blur events and unsubscribe on exit.
+sidebar:
+  order: 11
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/window_focus_blur.py?raw';
+
+A more detailed version of [active window](/map2/examples/active-window/). It prints class, instance
+and title on every focus change, keeps the focused window in a variable, and unsubscribes
+explicitly. It shows the full [Window](/map2/guides/windows/) API.
+
+<Code code={source} lang="python" title="examples/window_focus_blur.py" />
+
+## How it works
+
+- `on_focus` stores the window dict in `current_focused`. Other code, a key callback for example,
+  could use it to decide what to do.
+- `on_blur` clears it when the focus moves to no window, e.g. when you switch to an empty workspace.
+- `window.on()` returns a subscription, and `window.off(subscription)` removes that callback again.
+- `instance` is only filled on X11. On Hyprland it is an empty string.
+- Window callbacks run one at a time on a map2 thread, never at the same time as each other.
+- `map2.wait()` handles Ctrl+C itself and returns `"SIGINT"`, so the `except KeyboardInterrupt`
+  branch normally doesn't run. That doesn't matter: map2 removes the subscriptions at exit anyway.
+
+## Try it
+
+There is no device filter to change. Run the script and switch windows, or switch to an empty
+workspace to see a blur event. It needs Hyprland or an X11 session (see
+[supported desktops](/map2/guides/windows/#supported-desktops)).

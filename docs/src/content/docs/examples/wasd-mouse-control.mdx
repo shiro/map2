@@ -1,0 +1,35 @@
+---
+title: WASD mouse control
+description: Move the mouse pointer with the w, a, s and d keys.
+sidebar:
+  order: 8
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/wasd_mouse_control.py?raw';
+
+Holding w, a, s or d moves the mouse pointer smoothly in that direction. It shows how to emit
+[mouse motion](/map2/guides/mouse-and-gamepads/#emitting-motion), how to use a second Writer for
+the mouse, and a [timer thread](/map2/guides/mouse-and-gamepads/#continuous-movement-with-a-timer)
+for continuous movement.
+
+<Code code={source} lang="python" title="examples/wasd_mouse_control.py" />
+
+## How it works
+
+- The keyboard goes through a Mapper into a cloned keyboard Writer as usual.
+- `reader_mouse = map2.Reader()` has no device. It is a source the script sends motion into, linked
+  to `writer_mouse`, a virtual mouse with relative axes and buttons.
+- `mapper_kbd.map("w down", ...)` and `map("w up", ...)` map single key states, and
+  `nop("w repeat")` drops auto-repeats. So w itself is never typed.
+- On key down, `send()` moves the pointer by 15 units right away (`{relative Y -15}`). A
+  `setInterval` thread then repeats that every 20 ms. On key up the interval is cancelled.
+- The interval runs on a daemon thread, so it never keeps the script alive.
+
+## Try it
+
+Replace `"/dev/input/by-id/example-keyboard"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Change the `15` in `send()` or the `20` ms interval to tune the
+speed. While the script runs, w, a, s and d can't type. To keep typing, map a modifier combination
+instead, e.g. `"#w down"` for meta+w.

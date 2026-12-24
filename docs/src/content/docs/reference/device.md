@@ -1,0 +1,266 @@
+---
+title: Device
+description: Device (one open input device), DeviceInfo (a device description) and list_devices().
+sidebar:
+  order: 3
+---
+
+A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get their
+devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
+[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse) opens a single device directly. A
+Device is a link source: linking it routes only this device's events. A `DeviceInfo` describes a device
+without opening it. See [Devices](/map2/guides/devices/).
+
+Use your own device in the filters below.
+
+```python
+import re
+import map2
+
+# list devices without opening them
+for info in map2.list_devices({"kind": "keyboard"}):
+    print(info.path, info.name, hex(info.vendor), hex(info.product))
+
+# open exactly one device (raises if none or several match)
+keyboard = map2.Device.open(re.compile("My Keyboard"))
+map2.link([keyboard, map2.Mapper(), map2.Writer(clone_from=keyboard)])
+
+print(keyboard.pressed_keys)
+map2.wait()
+```
+
+## `list_devices(filter=None)`
+
+```py
+map2.list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
+```
+
+Lists the input devices present right now as [DeviceInfo](#deviceinfo) objects, without opening them,
+optionally filtered like [`Reader(filter=...)`](/map2/reference/reader/#filter). Also listed with the
+other [module functions](/map2/reference/map2/#list_devicesfilternone).
+
+Raises:
+
+- `TypeError`: invalid filter or unknown keyword argument (there are no `name=`/`kind=`/`vendor=`/
+  `product=`/`path=` shortcuts; use `filter`).
+- `ValueError`: unknown device `kind` in a dict filter.
+- `BackendUnavailable`: input devices can't be listed.
+
+```python
+import map2
+
+print(map2.list_devices())
+mice = map2.list_devices({"kind": "mouse"})
+```
+
+## `DeviceInfo`
+
+```py
+class DeviceInfo: ...  # not constructible from Python
+```
+
+Read-only description of an input device node; no need to open it. Returned by `list_devices()`,
+[`Watcher.devices`](/map2/reference/watcher/#devices) and [`Device.info`](#info), and passed to filter
+callables and Watcher callbacks. Hashable and comparable. `info["path"]` works like the 2.x info dicts
+(an unknown field raises `KeyError`).
+
+```python
+import map2
+
+info = map2.list_devices("/dev/input/by-id/my-keyboard")[0]
+print(info.name, info.kind, info["vendor"])
+```
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `path` | `str` | Device node, e.g. `"/dev/input/event3"`. |
+| `sys_path` | `str` | sysfs path of the event node. |
+| `name` | `str \| None` | Device name, e.g. `"Keychron K2"`. |
+| `phys` | `str \| None` | Physical location reported by the kernel, e.g. `"usb-0000:00:14.0-1/input0"`. |
+| `uniq` | `str \| None` | Unique identifier (e.g. a serial or Bluetooth address), if any. |
+| `vendor` | `int` | USB/Bluetooth vendor id. |
+| `product` | `int` | Product id. |
+| `bustype` | `int` | Bus type (e.g. 3 = USB, 5 = Bluetooth). |
+| `version` | `int` | Device version. |
+| `kind` | `frozenset[str]` | Device kinds, e.g. `frozenset({"keyboard", "key"})`. |
+| `physical_id` | `str` | Groups the nodes of one physical device. |
+| `properties` | `dict[str, str]` | udev properties of the node and its parents. |
+| `capabilities` | `DeviceCapabilities` | Supported event codes: `{"keys": [...], "rel": [...], "abs": [...], "sw": [...]}`. |
+
+## `Device`
+
+```py
+class Device: ...  # not constructible from Python
+```
+
+Obtained from [`Reader.devices`](/map2/reference/reader/#devices),
+[`Reader.on_connect`](/map2/reference/reader/#on_connecthandler) callbacks or `Device.open()`.
+
+### `Device.open(filter, *, grab=True, grab_immediately=False)`
+
+```py
+@staticmethod
+Device.open(
+    filter: DeviceFilter | None = None,
+    *,
+    grab: bool = True,
+    grab_immediately: bool = False,
+) -> Device
+```
+
+Opens exactly one device matching `filter`. Not hotplug-aware: the Device ends when the device is
+unplugged; use a Reader to follow re-plugs.
+
+- `filter`: which device to open (required), same forms as
+  [`Reader(filter=...)`](/map2/reference/reader/#filter) (see [Devices](/map2/guides/devices/#filter)).
+- `grab`: grab the device (default). `False`: read-only, its events still reach other programs.
+- `grab_immediately`: grab right away instead of waiting until no key is held (at most 2 s).
+
+Raises:
+
+- `TypeError`: no filter given, invalid filter, unknown keyword argument, or `grab`/`grab_immediately`
+  not a bool (e.g. a grab mode string such as `"immediate"`).
+- `DeviceNotFound`: no device matches.
+- `ValueError`: several devices match (the message lists them), unknown `kind` in a dict filter, or
+  `grab=False, grab_immediately=True`.
+- `DeviceError`: opening or grabbing failed (subclass by errno).
+- `BackendUnavailable`: input devices can't be listed.
+
+```python
+import map2
+
+mouse = map2.Device.open("/dev/input/by-id/my-mouse", grab=False)
+print(mouse.name, mouse.grabbed)
+```
+
+### Properties
+
+All [DeviceInfo properties](#properties) (`path`, `sys_path`, `name`, `phys`, `uniq`, `vendor`,
+`product`, `bustype`, `version`, `kind`, `physical_id`, `properties`, `capabilities`), plus:
+
+#### `info`
+
+- Type: `DeviceInfo`
+
+The device's DeviceInfo.
+
+#### `connected`
+
+- Type: `bool`
+
+`False` once the device was unplugged or closed (final).
+
+#### `grabbed`
+
+- Type: `bool`
+
+Whether map2 currently holds an exclusive grab on the device.
+
+#### `source_id`
+
+- Type: `int`
+
+Id of this connection, as seen by mappers.
+
+#### `pressed_keys`
+
+- Type: `frozenset[str]`
+
+Keys currently held on the device (forwarded or not), canonical names, e.g.
+`frozenset({"left_ctrl", "a"})`.
+
+#### `next`
+
+- Type: `list[DestinationNode]`
+
+The nodes this device is linked to (a new list; change links with [`link_to`](#link_totarget)/
+[`unlink_to`](#unlink_totarget)).
+
+### Methods
+
+#### `is_pressed(key)`
+
+Whether `key` is held on the device.
+
+Raises:
+
+- `ParseError`: unknown key name.
+- `ValueError`: `key` is not a key or button.
+
+#### `abs_value(axis)`
+
+Last value of an absolute axis (e.g. `"X"`, `"HAT0X"`), or `None` if the device has no such axis.
+
+Raises:
+
+- `ValueError`: unknown axis name.
+
+```python
+import map2
+
+pad = map2.Device.open("/dev/input/by-id/my-gamepad", grab=False)
+print(pad.abs_value("X"))  # None if the device has no X axis
+```
+
+#### `grab(*, immediately=False)`
+
+Grabs the device (other programs stop receiving its events). By default the grab waits until no key is
+held on the device (at most 2 s; events keep being forwarded meanwhile, so keys held now still release
+correctly); `immediately=True` grabs right away. Does nothing if the device is already grabbed.
+
+Raises:
+
+- `DeviceError`: grabbing failed, e.g. `DeviceBusy`.
+
+#### `ungrab(release=True)`
+
+Ungrabs the device. With `release=True`, keys map2 forwarded as held are released first. Events keep
+being read and forwarded (like `grab=False`).
+
+Raises:
+
+- `DeviceError`: ungrabbing failed.
+
+#### `close()`
+
+Stops reading: releases held keys, ungrabs and closes the device. Idempotent.
+
+#### `on_disconnect(callback)`
+
+Calls `callback(device)` once the device disconnects (after its keys were released). `None` removes it.
+
+Raises:
+
+- `TypeError`: `callback` is neither callable nor `None`.
+
+#### `send(val)`
+
+Injects a [key sequence](/map2/guides/keys-and-sequences/) as if this device sent it.
+
+Raises:
+
+- `ParseError`: invalid key sequence.
+
+#### `link_to(target)`
+
+Links this device's output to `target` (a mapper or Writer). Only this device's events take that route;
+nodes linked to its Reader still get them too. See [Routing](/map2/guides/routing/).
+
+Raises:
+
+- `TypeError`: `target` is not a destination node.
+- `ValueError`: the link would create a cycle.
+
+#### `unlink_to(target)`
+
+Removes the link to `target`; returns whether it existed.
+
+Raises:
+
+- `TypeError`: `target` is not a destination node.
+
+#### `unlink_to_all()`
+
+Removes all outgoing links.

@@ -1,34 +1,75 @@
 ---
 title: map2
-description: Linux input remapping - remap your keyboard, mouse, controller and more!
+description: Remap keyboards, mice, gamepads and other input devices on Linux with Python scripts.
 template: splash
 hero:
-  tagline: Linux input remapping. Remap your keyboard, mouse, controller and more!
+  tagline: Remap keyboards, mice and gamepads on Linux with plain Python scripts. A Rust core does the event handling.
   actions:
     - text: Get started
-      link: /map2/basics/introduction/
+      link: /map2/getting-started/installation/
       icon: right-arrow
+    - text: Examples
+      link: /map2/examples/hello-world/
+      variant: minimal
     - text: GitHub
       link: https://github.com/shiro/map2
       icon: external
       variant: minimal
 ---
 
-:::note
-These are the docs for map2 2.x. The latest version is 3.x.
-:::
+import { Card, CardGrid } from '@astrojs/starlight/components';
 
-Want to remap your input devices like keyboards, mice, controllers and more?
-There's nothing you can't remap with **map2**!
+A map2 script reads events from your devices, changes them and writes them to a virtual device:
 
-- 🖱️ **Remap keys, mouse events, controllers, pedals, and more!**
-- 🔧 **Highly configurable**, using Python
-- 🚀 **Blazingly fast**, written in Rust
-- 📦 **Tiny install size** (around 5Mb), almost no dependencies
-- ❤️ **Open source**, made with love
+```python title="remap.py"
+import map2
 
-The easiest way to install is to use `pip`:
+reader = map2.Reader(filter={"kind": "keyboard"})  # your keyboards
+mapper = map2.Mapper()
+writer = map2.Writer(clone_from=reader)  # a virtual copy of the first keyboard
+map2.link([reader, mapper, writer])
 
-```bash
-pip install map2
+mapper.map("capslock", "{esc}")  # capslock now acts as esc
+mapper.map_key("^!u", "#+w")  # ctrl+alt+u acts as meta+shift+w
+mapper.map("f12", "hello world!")  # f12 types a sentence
+
+
+def toggle_mute(key, state):
+    if state == "down":  # called on down, repeat and up
+        return "{mute}"
+
+
+mapper.map("pause", toggle_mute)
+
+map2.wait()  # run until Ctrl+C; held keys are released on exit
 ```
+
+<CardGrid stagger>
+	<Card title="Remap keys and combos" icon="pencil">
+		Map a key to a key, a combo such as `^!u` to another combo, or a key to a whole key sequence.
+	</Card>
+	<Card title="Custom modifiers, chords and hotstrings" icon="puzzle">
+		Turn capslock into a modifier with its own layer, fire actions when keys are pressed together,
+		replace typed words.
+	</Card>
+	<Card title="Mice and gamepads" icon="laptop">
+		Read and emit mouse movement, buttons and gamepad axes. Move the mouse with WASD or turn a
+		keyboard into a controller.
+	</Card>
+	<Card title="Per-app mappings" icon="seti:config">
+		React to the focused window (Hyprland, X11) and switch mappings per application.
+	</Card>
+	<Card title="No stuck keys" icon="approve-check">
+		Releases always follow presses, even when mappings change, devices are unplugged or the script
+		exits. Devices are picked up again when they're plugged back in.
+	</Card>
+	<Card title="Testable scripts" icon="setting">
+		`map2.testing` runs your mappings against fake devices in memory, so you can unit-test a script
+		without touching real input.
+	</Card>
+</CardGrid>
+
+## Coming from map2 2.x?
+
+3.0 is a breaking release, but most scripts need only a few edits. See
+[Upgrading from 2.x](/map2/upgrading/from-2x/) for a checklist.

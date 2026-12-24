@@ -1,0 +1,34 @@
+---
+title: Text mapping
+description: Replace typed words with other text, or run a function when you type them.
+sidebar:
+  order: 7
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/text_mapping.py?raw';
+
+Typing "hello" replaces it with "bye", "LaSeRs" becomes "lAsErS", and typing "Something" calls a
+function that counts how often you typed it. It shows the [TextMapper](/map2/guides/text-mapping/).
+
+<Code code={source} lang="python" title="examples/text_mapping.py" />
+
+## How it works
+
+- `map2.TextMapper()` lets every key through and remembers what you typed.
+- `mapper.map("hello", "bye")`: when the typed text ends with "hello", map2 sends five backspaces and
+  types "bye".
+- Matching is case-sensitive, and characters typed with shift count, so "LaSeRs" only matches with
+  exactly that capitalisation.
+- The `increment` callback runs once per match as `callback(text, state)`, after the typed word was
+  erased. It returns `None`, so the word is simply gone.
+- Shortcuts (keys typed with ctrl, meta or left alt), Enter, Tab, Escape, the arrow keys and mouse
+  clicks reset what the TextMapper remembers.
+
+## Try it
+
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Open a text editor and type "hello". If your desktop doesn't use
+a US layout, call `map2.default(layout="...")` before creating the nodes (see
+[keyboard layouts](/map2/guides/text-mapping/#keyboard-layouts-and-non-ascii-text)).

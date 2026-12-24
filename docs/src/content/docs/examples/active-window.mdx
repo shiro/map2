@@ -1,0 +1,30 @@
+---
+title: Active window
+description: Print the window that gets or loses the focus.
+sidebar:
+  order: 10
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/active_window.py?raw';
+
+This script prints the class and title of every window that gets the focus. When the focus moves
+to no window, it prints the window that lost it. It is the quickest way to find the class names for
+[per-application mappings](/map2/guides/windows/).
+
+<Code code={source} lang="python" title="examples/active_window.py" />
+
+## How it works
+
+- `map2.Window()` connects to the desktop (Hyprland or X11). On other desktops it raises
+  `map2.BackendUnavailable`.
+- `window.on("focus", on_focus)` calls `on_focus` with a dict with `class`, `instance` and `title`.
+  It is also called right away with the window that has the focus now.
+- `window.on("blur", on_blur)` runs when the focus moves to no window, with the window that lost it.
+- `map2.wait()` keeps the script running until Ctrl+C. The subscriptions end with the script, so the
+  `off()` calls at the end are optional.
+
+## Try it
+
+There is no device filter to change. Run the script and switch between windows. Use the printed
+class in a [focus callback](/map2/guides/windows/#switching-mappings-per-application).

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0] - 2026-12-25
 
-3.0 is a breaking release; most scripts need small edits. See the "Migrating to 3.0" docs page.
+3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.
 Python 3.10 or newer is required.
 
 ### Changed

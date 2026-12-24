@@ -1,0 +1,218 @@
+---
+title: Callbacks
+description: Run Python functions on key events, decide what they emit, and handle errors and slow work.
+sidebar:
+  order: 4
+---
+
+Anywhere a mapping takes a destination, it also takes a Python function. The function decides what
+happens to the event: emit nothing, emit other keys, or let the original event through.
+
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+mapper = map2.Mapper()
+writer = map2.Writer(clone_from=reader)
+map2.link([reader, mapper, writer])
+
+def on_f1(key, state):
+    print(key, state)       # f1 down, f1 repeat, ..., f1 up
+    if state == "down":
+        return "hello"      # type "hello" once
+
+mapper.map("f1", on_f1)
+map2.wait()
+```
+
+## Called on every state
+
+A key callback runs for **every** event of its key: once with `"down"`, once per autorepeat with
+`"repeat"`, and once with `"up"`. Check `state` when you want to act once per press:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+count = 0
+
+def counter(key, state):
+    global count
+    if state == "down":
+        count += 1
+        print("pressed", count, "times")
+
+mapper.map("f2", counter)
+```
+
+A callback that ignores `state` and returns a sequence types it on the press **and** on the
+release.
+
+The arguments are `(key, state)`: `key` is the canonical key name (`"a"`, `"tab"`, `"left_ctrl"`),
+`state` is `"down"`, `"repeat"` or `"up"`.
+
+## Fewer parameters
+
+map2 passes as many positional arguments as your function accepts, so all of these work:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("f3", lambda: print("f3"))                # no arguments
+mapper.map("f4", lambda key: print(key))             # just the key
+mapper.map("f5", lambda key, state: print(key, state))
+```
+
+## The `ctx` parameter
+
+A keyword-only parameter named `ctx` (or a `**kwargs` parameter) receives a dict with more details:
+
+```python
+import map2
+
+mapper = map2.Mapper(name="main")
+
+def show(key, state, *, ctx):
+    print(ctx)  # {'node': 'main', 'key': 'f6', 'state': 'down'}
+
+mapper.map("f6", show)
+```
+
+`ctx` always has `node` (the node's name), `key` and `state`, plus node-specific entries, e.g.
+`chord` for [ChordMapper](/map2/guides/chords/) callbacks. Name your nodes with `name=` when one
+function serves several mappers.
+
+## Return values
+
+| Return | Effect |
+|---|---|
+| `None` or `False` | nothing is emitted, the event is dropped |
+| a `str` | the [key sequence](/map2/guides/keys-and-sequences/) is emitted instead |
+| `True` | the original event is forwarded unchanged |
+
+```python
+import map2
+
+mapper = map2.Mapper()
+caps_on = False
+
+def toggle_caps(key, state):
+    global caps_on
+    if state == "down":
+        caps_on = not caps_on
+
+def letter_a(key, state):
+    if caps_on and state == "down":
+        return "A"     # emit shift+a
+    if not caps_on:
+        return True    # behave like a normal "a" key, repeats included
+    # otherwise None: drop the repeat/release
+
+mapper.map("capslock", toggle_caps)
+mapper.map("a", letter_a)
+```
+
+Returning `True` on the press and `True` on the release forwards a complete keystroke. If you
+forward a press, forward its release too, or the key stays held downstream.
+
+Any other return value (a number, a list), an unparsable string or an exception is
+[reported as an error](#errors-in-callbacks) and the event is dropped.
+
+## Axis, chord and text callbacks
+
+- `mapper.map_relative(handler)` and `mapper.map_absolute(handler)` call `handler(axis, value)`
+  for mouse movement, scroll wheels, sticks and touch input, e.g. `("rel_x", 5)`. Same arity rules,
+  `ctx` and return values; return `True` to forward the movement. See
+  [Mouse and gamepads](/map2/guides/mouse-and-gamepads/).
+- [ChordMapper](/map2/guides/chords/) and [TextMapper](/map2/guides/text-mapping/) callbacks run
+  **once** per chord or hotstring, with state `"down"`: `callback("j+k", "down")`,
+  `callback("btw", "down")`.
+
+## Slow work and `async`
+
+Callbacks run in the background, one at a time per node. While a callback
+runs, its node processes no other events: a callback that sleeps for a second freezes your keyboard
+for a second. Keep callbacks short and start anything slow in a thread:
+
+```python
+import subprocess
+import threading
+import map2
+
+mapper = map2.Mapper()
+
+def open_terminal(key, state):
+    if state == "down":
+        threading.Thread(target=subprocess.run, args=(["kitty"],), daemon=True).start()
+
+mapper.map("#enter", open_terminal)
+```
+
+`subprocess.Popen(["kitty"])` also works: it returns without waiting for the program.
+
+`async def` functions are rejected with `TypeError` when you map them. If your script runs an
+asyncio loop, use a regular function and hand the work to the loop with
+`asyncio.run_coroutine_threadsafe(coro, loop)`.
+
+## Calling map2 from a callback
+
+Callbacks may call any map2 method: change mappings, send keys, switch
+[snapshots](/map2/guides/mapping-keys/#swapping-mapping-sets), reset nodes or
+[exit](/map2/guides/shutdown/#exiting-from-a-callback).
+
+```python
+import map2
+
+reader = map2.Reader()
+mapper = map2.Mapper()
+writer = map2.Writer()
+map2.link([reader, mapper, writer])
+
+def gaming_mode(key, state):
+    if state == "down":
+        mapper.map("w", "{up}")
+        mapper.map("s", "{down}")
+        writer.send("{volumeup}")
+    return None
+
+mapper.map("f9", gaming_mode)
+```
+
+Inside a callback, the node's [state](/map2/guides/state-and-control/) describes things as they
+were before the current event: `mapper.pressed_keys` doesn't contain the key that is being pressed
+yet. Use the callback's own `key` and `state` for the current event.
+
+## Errors in callbacks
+
+An exception in a callback can't be raised at your call site: the callback runs later, in the
+background. By default map2:
+
+1. logs the traceback through the `logging` logger `"map2"`,
+2. drops the event that caused it,
+3. keeps running.
+
+```text
+ERROR:map2:error in callback of 'mapper 1' for 'a' (down)
+Traceback (most recent call last):
+  ...
+ZeroDivisionError: division by zero
+```
+
+To handle such errors yourself, install a handler with `map2.on_error()`; to stop the script on
+the first one, use `map2.wait(raise_errors=True)`:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("f10", lambda key, state: 1 / 0)
+
+def report(exc, ctx):
+    print("callback failed:", ctx["context"], repr(exc))
+
+map2.on_error(report)
+map2.wait()
+```
+
+Both are described in [Errors](/map2/guides/errors/#errors-in-callbacks).

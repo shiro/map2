@@ -1,0 +1,215 @@
+---
+title: Writer
+description: Writes events into a virtual output device (uinput) that the desktop sees as a real device.
+sidebar:
+  order: 10
+---
+
+A `Writer` creates a virtual input device (through `/dev/uinput`) and writes the events it receives into
+it. The desktop sees it as one more keyboard, mouse or gamepad. Events are written in frames;
+`pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#closetimeout10)
+and at shutdown. Writing to `/dev/uinput` needs permission, see
+[Secure setup](/map2/guides/secure-setup/) and [Writing output](/map2/guides/writing-output/).
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper()
+
+# a copy of the keyboard (same name, keys and other capabilities)
+writer = map2.Writer(clone_from=reader)
+map2.link([reader, mapper, writer])
+
+# a virtual keyboard + mouse (the default capabilities)
+extra = map2.Writer(device_name="map2 macros")
+extra.send("hello{enter}")
+
+map2.wait()
+```
+
+```py
+map2.Writer(
+    *,
+    name: str = ...,
+    device_name: str = ...,
+    capabilities: Capabilities = ...,
+    clone_from: str | Device | Reader = ...,
+    model: str = ...,
+    layout: str = ...,
+    variant: str = ...,
+    options: str = ...,
+) -> Writer
+```
+
+All arguments are keyword-only.
+
+Raises:
+
+- `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
+  `capabilities`.
+- `ValueError`: invalid axis in `capabilities`.
+- `DeviceNotFound`: `clone_from` is a Reader without an open device.
+- `RuntimeError`: the virtual device can't be created, or invalid keyboard layout.
+
+## Options
+
+### `capabilities`
+
+- Type: `Capabilities` (`{"keys": bool, "buttons": bool, "rel": bool, "abs": bool | dict[str, bool | AbsSpec]}`, every key optional)
+- Default: keys, buttons and relative axes
+
+Which events the virtual device can emit.
+
+- `keys`: all keyboard keys.
+- `buttons`: mouse and gamepad buttons (`btn_left`, `btn_south`, ...).
+- `rel`: relative axes (mouse motion, wheels).
+- `abs`: absolute axes (gamepad sticks and triggers, tablets). `True` enables every non-multitouch axis
+  with the range 0-255. A dict enables specific axes (`"X"`, `"HAT0X"`, ...), `True` for the default range
+  or an `AbsSpec` with the keys `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (all `int`, default
+  0). Multitouch axes need an explicit range.
+
+Can't be combined with [`clone_from`](#clone_from). See
+[Mouse and gamepads](/map2/guides/mouse-and-gamepads/).
+
+```python
+import map2
+
+mouse = map2.Writer(capabilities={"rel": True, "buttons": True})
+
+pad = map2.Writer(capabilities={
+    "buttons": True,
+    "abs": {
+        "X": {"min": -32768, "max": 32767, "flat": 128},
+        "Y": {"min": -32768, "max": 32767, "flat": 128},
+        "HAT0X": True,  # range 0-255
+    },
+})
+```
+
+### `clone_from`
+
+- Type: `str | Device | Reader`
+
+Copies the name and capabilities of a device: a device path, a [Device](/map2/reference/device/) or a
+[Reader](/map2/reference/reader/) (its first open device). Can't be combined with
+[`capabilities`](#capabilities).
+
+```python
+import map2
+
+writer = map2.Writer(clone_from="/dev/input/by-id/my-gamepad")
+```
+
+### `device_name`
+
+- Type: `str`
+- Default: `"Virtual map2 output"`, or the cloned device's name
+
+Name of the virtual device, as shown to the desktop (e.g. in `libinput list-devices`).
+
+### `name`
+
+- Type: `str`
+- Default: an automatic name (`"Writer 1"`, ...)
+
+Node name used in error messages.
+
+### `model`, `layout`, `variant`, `options`
+
+- Type: `str`
+- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options) values
+
+XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
+
+## Properties
+
+### `pressed_keys`
+
+- Type: `frozenset[str]`
+
+Keys currently held on the output device (canonical names), e.g. `frozenset({"left_ctrl", "a"})`.
+
+### `closed`
+
+- Type: `bool`
+
+Whether the writer was closed.
+
+### `name`
+
+- Type: `str`
+
+The node name (`name=`, or an automatic one).
+
+### `prev`
+
+- Type: `list[SourceNode]`
+
+The nodes linked to this writer (a new list; change links with [`link_from`](#link_fromtarget)/
+[`unlink_from`](#unlink_fromtarget)).
+
+## Methods
+
+### `send(val)`
+
+Writes a [key sequence](/map2/guides/keys-and-sequences/) to the virtual device.
+
+Raises:
+
+- `ParseError`: invalid key sequence.
+- `NodeClosed`: the writer was closed.
+
+```python
+import map2
+
+writer = map2.Writer()
+writer.send("{ctrl down}s{ctrl up}")
+```
+
+### `release_all(timeout=1.0)`
+
+Releases every key this writer holds (after the events already queued). Returns once the releases are
+written (`True`), or `False` after `timeout` seconds.
+
+Raises:
+
+- `NodeClosed`: the writer was closed.
+
+### `flush(timeout=1.0)`
+
+Waits until every event queued so far is written. Returns `False` on timeout.
+
+Raises:
+
+- `NodeClosed`: the writer was closed.
+
+### `close(timeout=1.0)`
+
+Writes what is queued, releases every held key and destroys the virtual device. Idempotent; afterwards
+`send()` raises `NodeClosed`.
+
+### `link_from(target)`
+
+Links `target`'s output to this writer.
+
+Raises:
+
+- `TypeError`: `target` is not a source node.
+- `ValueError`: the link would create a cycle.
+
+### `unlink_from(target)`
+
+Removes the link from `target`; returns whether it existed.
+
+Raises:
+
+- `TypeError`: `target` is not a source node.
+
+### `unlink_from_all()`
+
+Removes all incoming links.
+
+### `unlink_all()`
+
+Removes all links (same as [`unlink_from_all`](#unlink_from_all)).

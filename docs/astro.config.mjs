@@ -3,9 +3,58 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightVersions from 'starlight-versions';
 
+/**
+ * Redirects for pages that moved: each old path is served both as /map2/<old> and /map2/en/<old>
+ * (the pre-Starlight site had a language prefix). Example pages kept their names, so only their
+ * /en/ form redirects.
+ * @param {Record<string, string>} moved old path -> new path (relative to the base)
+ */
+function oldPages(moved) {
+	/** @type {Record<string, string>} */
+	const out = {};
+	for (const [from, to] of Object.entries(moved)) {
+		out[`/${from}`] = `/map2/${to}`;
+		out[`/en/${from}`] = `/map2/${to}`;
+	}
+	for (const page of ['hello-world', 'chords', 'text-mapping', 'wasd-mouse-control', 'keyboard-to-controller']) {
+		out[`/en/examples/${page}`] = `/map2/examples/${page}/`;
+	}
+	return out;
+}
+
 export default defineConfig({
 	site: 'https://shiro.github.io',
 	base: '/map2',
+	// the examples pages embed ../examples/*.py and the changelog page ../CHANGELOG.md
+	vite: { server: { fs: { allow: ['..'] } } },
+	// pages of the 2.x docs and of the old site (/en/...) that moved; also what the version picker
+	// links to when switching from a 2.x page to the latest docs
+	redirects: oldPages({
+		'basics/introduction': '',
+		'basics/install': 'getting-started/installation/',
+		'basics/getting-started': 'getting-started/first-script/',
+		'basics/keys-and-key-sequences': 'guides/keys-and-sequences/',
+		'basics/routing': 'guides/routing/',
+		'advanced/secure-setup': 'guides/secure-setup/',
+		'advanced/autostart': 'guides/autostart/',
+		'advanced/migrating-to-3': 'upgrading/from-2x/',
+		...Object.fromEntries(
+			[
+				'map2',
+				'reader',
+				'device',
+				'watcher',
+				'mapper',
+				'modifier-mapper',
+				'chord-mapper',
+				'text-mapper',
+				'writer',
+				'virtual-writer',
+				'window',
+				'errors',
+			].map((page) => [`api/${page}`, `reference/${page}/`]),
+		),
+	}),
 	integrations: [
 		starlight({
 			title: 'map2',
@@ -25,10 +74,13 @@ export default defineConfig({
 				}),
 			],
 			sidebar: [
-				{ label: 'Basics', items: [{ autogenerate: { directory: 'basics' } }] },
-				{ label: 'Advanced', items: [{ autogenerate: { directory: 'advanced' } }] },
-				{ label: 'API', items: [{ autogenerate: { directory: 'api' } }] },
+				{ label: 'Getting started', items: [{ autogenerate: { directory: 'getting-started' } }] },
+				{ label: 'Guides', items: [{ autogenerate: { directory: 'guides' } }] },
 				{ label: 'Examples', items: [{ autogenerate: { directory: 'examples' } }] },
+				{ label: 'Reference', items: [{ autogenerate: { directory: 'reference' } }] },
+				{ label: 'Upgrading', items: [{ autogenerate: { directory: 'upgrading' } }] },
+				{ label: 'Troubleshooting', slug: 'troubleshooting' },
+				{ label: 'Releases', items: [{ autogenerate: { directory: 'releases' } }] },
 			],
 		}),
 	],

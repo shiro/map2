@@ -1,0 +1,157 @@
+---
+title: ModifierMapper
+description: Turns a key into a custom modifier with its own mappings and a tap action.
+sidebar:
+  order: 6
+---
+
+A `ModifierMapper` turns a key into a modifier of its own. While the trigger key is held, other keys use
+this node's mappings; keys pressed while it is up pass through. Tapping the trigger alone runs the click
+action (by default it types the trigger key itself). Regular modifiers always pass through and don't
+cancel the tap. See [Modifier mapper](/map2/guides/modifier-mapper/).
+
+```python
+import map2
+
+# capslock as an extra modifier: capslock + h/j/k/l = arrow keys
+nav = map2.ModifierMapper("capslock")
+nav.map("h", "{left}")
+nav.map("j", "{down}")
+nav.map("k", "{up}")
+nav.map("l", "{right}")
+
+# tapping capslock alone sends escape
+nav.map_click("{esc}")
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+map2.link([reader, nav, map2.Writer(clone_from=reader)])
+map2.wait()
+```
+
+```py
+map2.ModifierMapper(
+    key: str,
+    *,
+    name: str | None = None,
+    model: str | None = None,
+    layout: str | None = None,
+    variant: str | None = None,
+    options: str | None = None,
+    modifier_scope: Literal["shared", "physical", "node"] = "shared",
+) -> ModifierMapper
+```
+
+Raises:
+
+- `ParseError`: invalid trigger `key`.
+- `ValueError`: invalid `modifier_scope` or keyboard layout.
+
+## Options
+
+### `key`
+
+- Type: `str`
+
+The trigger key (positional): a plain key such as `"tab"` or `"capslock"`, without modifier flags or
+state.
+
+### `name`
+
+- Type: `str | None`
+- Default: `None` (an automatic name)
+
+Node name used in error messages and `ctx["node"]`.
+
+### `model`, `layout`, `variant`, `options`
+
+- Type: `str | None`
+- Default: `None`
+
+XKB keyboard layout, as for [Mapper](/map2/reference/mapper/#model-layout-variant-options).
+
+### `modifier_scope`
+
+- Type: `"shared" | "physical" | "node"`
+- Default: `"shared"`
+
+See [Mapper](/map2/reference/mapper/#modifier_scope).
+
+## Properties
+
+`modifiers`, `pressed_keys`, `output_keys`, `name`, `next` and `prev`, as for
+[Mapper](/map2/reference/mapper/#properties). Its [`state()`](/map2/reference/node-state/) also reports
+`trigger_down` and `tap_pending`.
+
+## Methods
+
+### `map(src, dst)`
+
+Maps `src` to `dst` while the trigger key is held (same syntax and semantics as
+[`Mapper.map`](/map2/reference/mapper/#mapsrc-dst)).
+
+Raises:
+
+- `ParseError`: invalid `src` or `dst` key sequence.
+- `TypeError`: `dst` is neither a string nor a callable, or is an `async` function.
+
+### `map_key(src, dst)`
+
+Maps a key to a single key action while the trigger key is held (see
+[`Mapper.map_key`](/map2/reference/mapper/#map_keysrc-dst)).
+
+Raises:
+
+- `ParseError`: invalid `src` or `dst`.
+
+### `map_click(dst)`
+
+What tapping the trigger alone does: a key sequence string or a callable. The callable is called as
+`callback(key, state)` with state `"up"`. Default: tap the trigger key.
+
+Raises:
+
+- `ParseError`: invalid key sequence.
+- `TypeError`: `dst` is neither a string nor a callable, or is an `async` function.
+
+```python
+import map2
+
+space = map2.ModifierMapper("space")
+space.map("j", "{down}")
+space.map_click(lambda: print("space tapped") or "{space}")
+```
+
+### `map_fallback(handler)`
+
+Calls `handler(key, state)` for keys pressed while the trigger is held that have no mapping.
+
+Raises:
+
+- `TypeError`: `handler` is not callable, or is an `async` function.
+
+```python
+import map2
+
+tab = map2.ModifierMapper("tab")
+tab.map("1", "{f1}")
+tab.map_fallback(lambda key, state: None)  # other keys do nothing while tab is held
+```
+
+### `nop(src)`
+
+Makes `src` do nothing while the trigger key is held.
+
+Raises:
+
+- `ParseError`: invalid `src`.
+
+### `snapshot(existing=None)`
+
+Without an argument, returns an opaque snapshot of the mappings and handlers; with a snapshot, restores
+it (see [`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
+
+### Shared methods
+
+`send()`, `send_after()`, `state()`, `is_held()`, `reset()`, `release_all()`, `press()`, `release()`,
+`tap()`, `sync()`, `clear_mappings()` and the routing methods (`link_to()`, `link_from()`,
+`insert_before()`, ...) work as for [Mapper](/map2/reference/mapper/#sending-and-control-methods).

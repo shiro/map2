@@ -1,0 +1,106 @@
+---
+title: TextMapper
+description: Hotstrings, typed text that is replaced by a key sequence or runs a callback.
+sidebar:
+  order: 8
+---
+
+A `TextMapper` maps hotstrings: when the typed text ends with a mapped string, the text is erased with
+backspaces and replaced by the mapping (a key sequence), or a callback `callback(text, "down")` runs. All
+input passes through unchanged. Typing with ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation
+keys and mouse buttons reset the buffer. See [Text mapping](/map2/guides/text-mapping/).
+
+```python
+import map2
+
+text = map2.TextMapper()
+
+# typing "btw" replaces it with "by the way"
+text.map("btw", "by the way")
+
+# capitals and punctuation are fine
+text.map("LaSeRs?", "lAsErS!")
+
+# callbacks get the matched text
+def greet(matched, state):
+    print("typed", matched)
+
+text.map("greet", greet)
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+map2.link([reader, text, map2.Writer(clone_from=reader)])
+map2.wait()
+```
+
+```py
+map2.TextMapper(
+    *,
+    name: str | None = None,
+    model: str | None = None,
+    layout: str | None = None,
+    variant: str | None = None,
+    options: str | None = None,
+) -> TextMapper
+```
+
+Raises:
+
+- `ValueError`: invalid keyboard layout.
+
+## Options
+
+### `name`
+
+- Type: `str | None`
+- Default: `None` (an automatic name)
+
+Node name used in error messages and `ctx["node"]`.
+
+### `model`, `layout`, `variant`, `options`
+
+- Type: `str | None`
+- Default: `None`
+
+XKB keyboard layout, used to know which characters keys type. Defaults as for
+[Mapper](/map2/reference/mapper/#model-layout-variant-options).
+
+## Properties
+
+`modifiers`, `pressed_keys`, `output_keys`, `name`, `next` and `prev`, as for
+[Mapper](/map2/reference/mapper/#properties). Its [`state()`](/map2/reference/node-state/) also reports
+the typed-text `buffer`.
+
+## Methods
+
+### `map(text, to, /)`
+
+Maps typed text to a key sequence string or a callable `callback(text, "down")`. `text` is plain text,
+taken literally, at most 32 characters, each typeable on the node's layout. Both parameters are
+positional-only.
+
+Raises:
+
+- `ValueError`: `text` is empty.
+- `ParseError`: `text` is too long or contains a character the layout can't type, or `to` is an invalid
+  key sequence.
+- `TypeError`: `to` is neither a string nor a callable, or is an `async` function.
+
+The replacement must be typeable on the layout too. For characters outside it, call a
+[VirtualWriter](/map2/reference/virtual-writer/) from a callback:
+
+```py
+writer = map2.VirtualWriter()   # needs a wlroots-based Wayland compositor
+text.map("usagi", lambda: writer.send("兎"))
+```
+
+### `snapshot(existing=None)`
+
+Without an argument, returns an opaque snapshot of the mappings; with a snapshot, restores it (see
+[`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
+
+### Shared methods
+
+`send()`, `send_after()`, `state()`, `is_held()`, `reset()`, `release_all()`, `press()`, `release()`,
+`tap()`, `sync()`, `clear_mappings()` and the routing methods (`link_to()`, `link_from()`,
+`insert_before()`, ...) work as for [Mapper](/map2/reference/mapper/#sending-and-control-methods).
+`reset()` also clears the text buffer.

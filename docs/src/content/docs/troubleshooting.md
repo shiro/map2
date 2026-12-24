@@ -1,0 +1,193 @@
+---
+title: Troubleshooting
+description: Fixes for common problems with map2 scripts.
+---
+
+Most problems come down to permissions, the wrong device, or a missing link. When in doubt, turn
+on debug logging first (see [Logging and debugging](#logging-and-debugging)).
+
+## Permission denied
+
+```text
+map2.DevicePermissionError: failed to open '/dev/input/event3': Permission denied (os error 13); add
+your user to the 'input' group or set up a udev rule ...
+```
+
+Your user can't read the input device, or can't write to `/dev/uinput` (needed by `Writer`).
+
+- Check that `groups` lists `input`. After `usermod -aG input`, log out and back in (or reboot).
+- Check that `/dev/uinput` is writable for that group: `ls -l /dev/uinput` should show group
+  `input` and mode `crw-rw----`. If not, add the udev rule from
+  [Installation](/map2/getting-started/installation/).
+- If `/dev/uinput` doesn't exist at all, load the module: `sudo modprobe uinput`.
+
+For a setup that doesn't give every program access to your keystrokes, see
+[Secure setup](/map2/guides/secure-setup/). `DevicePermissionError` is also a `PermissionError`,
+so `except PermissionError:` catches it.
+
+## The device isn't found
+
+A `Reader` whose filter matches nothing is not an error: it opens no devices and waits for a
+matching device to be plugged in. So the script runs, but nothing is remapped. You notice it at the
+next step:
+
+```text
+map2.DeviceNotFound: clone_from: the Reader has no open device to clone
+```
+
+Print what the filter matches, and what's there:
+
+```python
+import map2
+
+print(map2.list_devices("/dev/input/by-id/my-keyboard"))  # what your filter matches
+print(map2.list_devices({"kind": "keyboard"}))  # all keyboards
+```
+
+- A `str` filter is a path; it must be exact (symlinks are resolved). Use `re.compile(...)` to
+  search the device name.
+- Many keyboards show up as several devices (one for keys, one for media keys, ...). A name or
+  `{"kind": "keyboard"}` filter picks up all of them.
+- Unknown keys in a dict filter, or a typo in a keyword argument, raise `TypeError` right away.
+
+See [Devices](/map2/guides/devices/#filter).
+
+## Nothing happens
+
+The script runs without errors but your mappings have no effect:
+
+- **Not linked.** Every node must be on a chain from the reader to a writer:
+  `map2.link([reader, mapper, writer])`. Check `reader.next` and `mapper.next`.
+- **Wrong device.** Print `reader.devices`: is your keyboard in it? Laptops often have an internal
+  keyboard and external ones.
+- **Not grabbed yet.** The grab waits until no key is held on the device (at most 2 seconds).
+  `reader.devices[0].grabbed` tells you whether it happened.
+- **Mapping doesn't match.** Matching is exact: `map("a", ...)` doesn't fire while shift is held,
+  use `map("+a", ...)` for that. A callback that returns `None` drops the key.
+- **The script ended.** Without `map2.wait()` at the end, the script exits and map2 cleans up.
+
+## Keys are typed twice
+
+You see both the original and the mapped key. The reader isn't grabbing the device, so your
+desktop still gets the original events while the writer adds the mapped ones. This happens with
+`grab=False`, or when another program (or a second map2 script or `Reader`) grabbed the device
+first. map2 then can't grab it: creating the Reader raises `map2.DeviceBusy`, or, if the grab had to
+wait for held keys, a warning saying another program has grabbed it is logged. Use the default
+`grab=True` and stop the other program.
+
+## A key is stuck
+
+This shouldn't happen: map2 releases a key exactly as it pressed it, also when modifiers change, a
+device is unplugged or the script exits. If a key is held down anyway:
+
+- Press and release it on the keyboard; that usually clears it.
+- From your script, `map2.reset_all()` releases everything every node holds (mappings are kept).
+- Stopping the script releases everything its writers hold.
+
+Please [open an issue](https://github.com/shiro/map2/issues) with a script that reproduces it.
+
+## Wrong characters on non-US layouts
+
+map2 turns characters in key sequences (`"hello"`, `"ä"`) into key presses using a keyboard layout,
+US by default. If your desktop uses another layout, mapped text comes out wrong (`z` and `y`
+swapped on German, for example). Tell map2 your layout before creating nodes:
+
+```python
+import map2
+
+map2.default(layout="de")  # also model=, variant=, options=
+```
+
+Or set it for every script through the environment, e.g. `XKB_DEFAULT_LAYOUT=de`
+(`XKB_DEFAULT_MODEL`, `XKB_DEFAULT_VARIANT` and `XKB_DEFAULT_OPTIONS` work too). Each node also
+accepts `layout=` etc. A layout name that doesn't exist raises `ValueError`.
+
+## `Window()` raises `BackendUnavailable`
+
+```text
+map2.BackendUnavailable: map2.Window has no backend for this session (...); supported: Hyprland
+(HYPRLAND_INSTANCE_SIGNATURE) and X11 (DISPLAY)
+```
+
+`map2.Window` currently supports Hyprland and X11. GNOME and KDE on Wayland don't offer a way for
+other programs to see the focused window, so per-app mappings aren't available there. Catch the
+error if your script should also run without window support:
+
+```python
+import map2
+
+try:
+    window = map2.Window()
+except map2.BackendUnavailable:
+    window = None  # no per-app mappings on this desktop
+```
+
+## `VirtualWriter()` raises `BackendUnavailable`
+
+`VirtualWriter` types through the Wayland virtual-keyboard protocol (`zwp_virtual_keyboard_v1`),
+which wlroots-based compositors (Sway, Hyprland, ...) offer and GNOME and KDE don't. Use a regular
+`Writer` there, which works everywhere `/dev/uinput` is available. See
+[Writing output](/map2/guides/writing-output/).
+
+## A callback runs three times
+
+Key callbacks run on every key state: `"down"`, then `"repeat"` while held, then `"up"`. (In 2.x
+they ran once, on down.) Check the state:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+
+
+def hello(key, state):
+    if state == "down":
+        print("hello")
+
+
+mapper.map("f1", hello)
+```
+
+Chord and hotstring callbacks run once. See [Callbacks](/map2/guides/callbacks/).
+
+## Logging and debugging
+
+map2 reports problems (a device that couldn't be grabbed, an exception in a callback with its
+traceback) through Python's `logging` module, logger `"map2"`. map2 itself only logs warnings and
+errors, and Python prints those to stderr even without any setup. Configure logging to get
+timestamps and to see your own debug messages next to map2's:
+
+```python
+import logging
+
+import map2
+
+logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+log = logging.getLogger("remap")
+log.debug("starting")
+```
+
+To hide map2's warnings, raise its level: `logging.getLogger("map2").setLevel(logging.ERROR)`.
+
+While developing, make errors in callbacks stop the script instead of only being logged:
+
+```python
+import map2
+
+map2.wait(raise_errors=True)  # re-raises the first exception from a callback
+```
+
+To handle them yourself, install a handler with `map2.on_error(handler)`. See
+[Errors](/map2/guides/errors/).
+
+Other useful checks:
+
+- `reader.devices`, `reader.pressed_keys`, `mapper.state()`: what map2 sees right now.
+- `print()` inside a callback: is it called at all, and with which `key` and `state`?
+- `map2.testing` runs your mappings against fake devices, see [Testing](/map2/guides/testing/).
+
+## Still stuck?
+
+Ask on [Discord](https://discord.gg/brKgH43XQN) or
+[open an issue](https://github.com/shiro/map2/issues) with your script, the output with debug
+logging, your distribution and desktop.

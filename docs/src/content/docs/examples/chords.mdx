@@ -1,0 +1,32 @@
+---
+title: Chords
+description: Trigger mappings by pressing several keys at the same time.
+sidebar:
+  order: 3
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/chords.py?raw';
+
+Pressing a+b together types c, a+d types e, i+j types o, and c+d calls a Python function that
+counts the presses. It shows the [ChordMapper](/map2/guides/chords/) with key sequences and a
+[callback](/map2/guides/callbacks/).
+
+<Code code={source} lang="python" title="examples/chords.py" />
+
+## How it works
+
+- `map2.ChordMapper()` sits between the Reader and the Writer like any mapper. Keys that aren't part
+  of a chord pass through.
+- `mapper.map(["a", "b"], "c")` fires when a and b go down within 50 ms of each other, in any order.
+- Keys that are part of some chord (a, b, c, d, i, j here) are held back for up to 50 ms while the
+  mapper waits for the rest of a chord. If none follows, they are typed normally.
+- The `increment` callback runs once per chord as `callback(chord, state)`, here with `"c+d"` and
+  `"down"`. It returns `None`, so nothing is typed.
+
+## Try it
+
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Press a and b together and you get c. Press them one after the
+other and you get "ab".

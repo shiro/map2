@@ -1,0 +1,31 @@
+---
+title: Custom modifier
+description: Turn capslock into an extra modifier key.
+sidebar:
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/custom_modifier.py?raw';
+
+Capslock becomes a modifier of its own: capslock+a types b, and capslock+meta+q types w. A tap of
+capslock alone still toggles caps lock. It shows the [ModifierMapper](/map2/guides/modifier-mapper/).
+
+<Code code={source} lang="python" title="examples/custom_modifier.py" />
+
+## How it works
+
+- `map2.ModifierMapper("capslock")` makes capslock the trigger. While it is held, keys use this
+  mapper's mappings. Keys without a mapping, and all keys while capslock is up, pass through.
+- `mapper.map("a", "b")` only applies while capslock is held.
+- `mapper.map("#q", "w")` matches capslock+meta+q. Regular modifiers pass through the
+  ModifierMapper, so meta still counts for the mappings.
+- Releasing capslock without pressing another key in between is a tap. By default a tap types the
+  trigger key, so caps lock still works. Change that with `map_click()`, e.g.
+  `mapper.map_click("{esc}")`.
+
+## Try it
+
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Hold capslock and press a.

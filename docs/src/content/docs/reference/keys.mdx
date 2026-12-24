@@ -1,0 +1,27 @@
+---
+title: Key names
+description: Every key and button name map2 accepts, with aliases and evdev codes.
+sidebar:
+  order: 15
+---
+
+import KeyTable from '../../../components/KeyTable.astro';
+
+These are the names you can use for keys and buttons in mappings, key sequences (`{name}`),
+`press()`/`tap()`, `is_held()` and `is_pressed()`. Names are case-insensitive, `_` and `-` are
+interchangeable, and many keys have aliases (`esc` and `escape` are the same key). Modifiers have sided
+names (`left_ctrl`, `right_alt`) and kind names that match either side (`ctrl`, `alt`, `shift`, `meta`).
+An unknown name raises `ParseError` with a "did you mean" hint. See
+[Keys and sequences](/map2/guides/keys-and-sequences/) for the sequence syntax.
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("CapsLock", "{Escape}")      # same as map("capslock", "{esc}")
+mapper.map("{left-ctrl}j", "{down}")    # same as {left_ctrl}
+```
+
+Properties such as `pressed_keys` report canonical names (the first column), e.g. `left_ctrl`.
+
+<KeyTable />

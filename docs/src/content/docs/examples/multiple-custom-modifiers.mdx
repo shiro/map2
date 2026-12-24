@@ -1,0 +1,32 @@
+---
+title: Multiple custom modifiers
+description: Chain two custom modifiers, a and b, in one script.
+sidebar:
+  order: 5
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/multiple_custom_modifiers.py?raw';
+
+Two letters become custom modifiers: a+z types 1, b+z types 2 and b+a types y. Tapping a or b alone
+still types the letter. It shows how to chain
+[ModifierMappers](/map2/guides/modifier-mapper/#several-custom-modifiers).
+
+<Code code={source} lang="python" title="examples/multiple_custom_modifiers.py" />
+
+## How it works
+
+- `mod1` (trigger a) comes first in the chain and sees the raw keys. `mod2` (trigger b) only sees
+  what `mod1` passes on.
+- a+z: `mod1` maps z to 1.
+- b+z: `mod1` lets b and z through (a isn't held), and `mod2` maps z to 2.
+- b+a: `mod1` treats a as its trigger. Releasing a without pressing another key is a tap, so `mod1`
+  emits a. `mod2` sees that a while b is held and maps it to y. So y appears when you *release* a.
+- Letters as triggers are typed on release instead of on press. Fast typing that overlaps a with
+  the next key counts as a+key, so this setup is better as a demo than for everyday typing.
+
+## Try it
+
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Hold a and press z.

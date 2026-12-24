@@ -1,0 +1,33 @@
+---
+title: Hello world
+description: Create a virtual keyboard and type "Hello world!" on it.
+sidebar:
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/hello_world.py?raw';
+
+This script creates a virtual keyboard, types "Hello world!" and exits. It uses no real device, so
+it is a good first check that map2 can create virtual devices on your system. It shows
+[Writers](/map2/guides/writing-output/), sending key sequences and `map2.session()`.
+
+<Code code={source} lang="python" title="examples/hello_world.py" />
+
+## How it works
+
+- `map2.default(layout="us")` sets the keyboard layout used to turn characters into key presses.
+- `map2.Reader()` without a filter opens no device. It is a source you only feed with `send()`.
+- `map2.Writer(capabilities={"keys": True})` creates a virtual keyboard that can only emit keys.
+- `reader.send("Hello world!")` emits the text as key presses (with shift for the capitals and `!`).
+  They flow through the link into the Writer. Sending to the Writer directly would work too; going
+  through a Reader shows how events travel through a [chain](/map2/guides/routing/).
+- Leaving `with map2.session():` flushes the Writer, releases every key and removes the virtual
+  keyboard (see [shutdown](/map2/guides/shutdown/)).
+
+## Try it
+
+Focus a text editor and run `python examples/hello_world.py`. There is no device filter to change.
+If you get a `PermissionError`, or a `RuntimeError` about `/dev/uinput`, see
+[running without root](/map2/guides/secure-setup/). If your desktop doesn't use a US layout, change
+`layout="us"` to yours, otherwise some characters come out wrong.

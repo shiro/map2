@@ -1,0 +1,129 @@
+---
+title: Installation
+description: Install map2, give it access to your input devices and find the device to remap.
+sidebar:
+  order: 1
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+map2 runs on Linux and needs Python 3.10 or newer. It reads events from the kernel's input devices
+(`/dev/input/event*`) and writes to a virtual device it creates through `/dev/uinput`, so it works
+under X11, Wayland and on the console alike.
+
+<Steps>
+
+1. Install the package.
+
+   <Tabs syncKey="install">
+   <TabItem label="pip">
+   ```bash
+   pip install map2
+   ```
+   Works globally or in a virtual environment. Wheels contain the compiled Rust core, no Rust
+   toolchain needed.
+   </TabItem>
+   <TabItem label="AUR">
+   On Arch Linux and derivatives, install the `python-map2` package from the AUR with your AUR
+   helper:
+   ```bash
+   yay -S python-map2
+   ```
+   </TabItem>
+   <TabItem label="From source">
+   You need Rust (`cargo`) and Python installed.
+   ```bash
+   git clone https://github.com/shiro/map2.git
+   cd map2
+   python -m venv .env
+   source .env/bin/activate
+   pip install maturin
+   maturin develop
+   ```
+   Scripts run from this shell (with the virtual environment active) use the version you built.
+   </TabItem>
+   </Tabs>
+
+2. Give your user access to the input devices.
+
+   A regular user can't read `/dev/input/event*` or write to `/dev/uinput` by default. The quick
+   setup is to join the `input` group and let that group use `/dev/uinput`:
+
+   ```bash
+   sudo usermod -aG input "$USER"
+   echo 'SUBSYSTEM=="misc", KERNEL=="uinput", MODE="0660", GROUP="input"' \
+     | sudo tee /etc/udev/rules.d/99-map2.rules
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+   Log out and back in so the group change takes effect.
+
+   :::caution[Any program of yours can now read your keystrokes]
+   Members of the `input` group can read every input device, so a keylogger running as your user
+   could too. [Secure setup](/map2/guides/secure-setup/) shows how to run map2 as a dedicated user
+   that only has access to the devices it needs.
+   :::
+
+   Running scripts with `sudo -E python script.py` also works, but gives the script full root
+   access. Only do that for code you wrote or read.
+
+3. Check that map2 can see your devices.
+
+   ```bash
+   python -c "import map2; print(map2.list_devices())"
+   ```
+
+   You should see a list of `DeviceInfo(...)` entries. Listing doesn't open the devices, so it
+   works without permissions too. To check the permissions themselves:
+
+   ```bash
+   groups                                  # should include "input"
+   test -w /dev/uinput && echo "uinput ok"
+   ```
+
+   If something is missing, log out and back in, then see
+   [Troubleshooting](/map2/troubleshooting/#permission-denied).
+
+4. Find the device you want to remap.
+
+   `list_devices()` takes the same `filter` as `Reader`, so you can narrow the list down:
+
+   ```python
+   import map2
+
+   for info in map2.list_devices({"kind": "keyboard"}):
+       print(info.path, info.name, hex(info.vendor), hex(info.product))
+   ```
+
+   Note the name, or one of the stable paths in `/dev/input/by-id/`: the `/dev/input/eventN`
+   numbers can change between boots and replugs.
+
+   ```bash
+   ls -l /dev/input/by-id/
+   ```
+
+</Steps>
+
+In the docs the example device is "My Keyboard" at `/dev/input/by-id/my-keyboard`. Replace it with
+your own device, for example:
+
+```python
+import re
+
+import map2
+
+my_keyboard = "/dev/input/by-id/my-keyboard"  # a path
+my_keyboard = re.compile("My Keyboard")  # or: searched in the device name
+my_keyboard = {"kind": "keyboard"}  # or: every keyboard
+
+reader = map2.Reader(filter=my_keyboard)
+```
+
+All filter forms (dicts, callables, lists) are described in
+[Devices](/map2/guides/devices/#filter).
+
+## Next steps
+
+1. [Your first script](/map2/getting-started/first-script/): write and run a remapping script.
+2. [How it works](/map2/getting-started/how-it-works/): readers, mappers, writers and links.
+3. [Autostart](/map2/guides/autostart/): run your script when you log in.

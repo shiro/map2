@@ -1,0 +1,40 @@
+---
+title: Shift tab
+description: Use tab as a hyper key that adds alt+meta+shift to other keys.
+sidebar:
+  order: 6
+---
+
+import { Code } from '@astrojs/starlight/components';
+import source from '../../../../../examples/shift_tab.py?raw';
+
+Tab becomes a modifier: tab+key sends alt+meta+shift+key. No application uses that combination,
+so you can bind it to whatever you like in your window manager. A tap of tab still types tab. It
+shows `map_fallback()` on a
+[ModifierMapper](/map2/guides/modifier-mapper/#handling-every-key-with-map_fallback).
+
+<Code code={source} lang="python" title="examples/shift_tab.py" />
+
+## How it works
+
+- `map2.ModifierMapper("tab")` makes tab the trigger.
+- `mapper.map_fallback(fn)` calls `fn(key, state)` for every key pressed while tab is held that has
+  no explicit mapping (here: all of them).
+- [Callbacks](/map2/guides/callbacks/) run on every key state. `fn` returns `None` for `"repeat"`
+  and `"up"`, which drops those events. On `"down"` it returns a key sequence that holds the three
+  modifiers, types the key and releases them.
+
+:::caution[Only for keys that type a character]
+`key` is the character for keys that type one (`"a"`, `"["`), but the key name for the others
+(`"f1"`, `"space"`). Inserted into a sequence as is, tab+f1 types the letters f and 1. To support
+every key, wrap names in braces, as the
+[modifier mapper guide](/map2/guides/modifier-mapper/#handling-every-key-with-map_fallback) does:
+`k = key if len(key) == 1 else "{" + key + "}"`.
+:::
+
+## Try it
+
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
+`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
+[devices](/map2/guides/devices/)). Then bind, say, alt+meta+shift+t in your window manager and press
+tab+t.
