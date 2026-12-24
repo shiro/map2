@@ -278,14 +278,14 @@ impl ModifierMapper {
 
     /// Map `src` to `dst` while the trigger key is held (same syntax and semantics as `Mapper.map`).
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         let dst = parse_destination(dst, &self.link.transformer)?;
         edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
     }
 
     /// Map a key to a single key action while the trigger is held (see `Mapper.map_key`).
     pub fn map_key(&self, src: &str, dst: &str) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         let dst = parse_key_action_with_mods(dst, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, Destination::Seq(vec![dst]))).map(drop)
     }
@@ -310,7 +310,7 @@ impl ModifierMapper {
 
     /// Make `src` do nothing while the trigger is held.
     pub fn nop(&self, src: &str) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         edit(&self.link.table, |t| insert_nop(&mut t.mappings, src)).map(drop)
     }
 

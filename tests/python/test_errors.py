@@ -316,3 +316,80 @@ def test_wait_raise_errors_reraises_first_background_error(default_errors):
             map2.wait(timeout=0.5, raise_errors=True, signals=())
     finally:
         t._session_enter(errors="default")
+
+
+# --- mapping-time validation ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("node", [map2.Mapper, map2.ModifierMapper], ids=["Mapper", "ModifierMapper"])
+@pytest.mark.parametrize(
+    "src", ["{relative X 5}", "{relative Y -3}", "{absolute X 5}"]
+)
+def test_motion_as_mapping_source_is_a_parse_error(node, src):
+    m = node("capslock") if node is map2.ModifierMapper else node()
+    for call in (lambda: m.map(src, "b"), lambda: m.map_key(src, "b"), lambda: m.nop(src)):
+        with pytest.raises((map2.ParseError, ValueError)) as ei:
+            call()
+        assert isinstance(ei.value, map2.ParseError) and isinstance(ei.value, ValueError)
+        assert ei.value.input == src
+        assert "map_relative" in ei.value.hint
+
+
+def test_motion_as_destination_is_still_allowed():
+    map2.Mapper().map("a", "{relative X 5}")
+
+
+def test_callback_with_too_many_required_parameters_is_rejected_at_map_time():
+    m = map2.Mapper()
+    with pytest.raises(TypeError, match="3 required positional"):
+        m.map("a", lambda key, state, extra: None)
+    with pytest.raises(TypeError, match="3 required positional"):
+        m.map_fallback(lambda a, b, c: None)
+    with pytest.raises(TypeError, match="required keyword-only.*extra"):
+        m.map("a", lambda key, state, *, extra: None)
+
+
+def test_callback_arities_that_map2_can_call_are_accepted():
+    m = map2.Mapper()
+
+    def kw(key, state, *, ctx):
+        pass
+
+    for cb in (
+        lambda: None,
+        lambda key: None,
+        lambda key, state: None,
+        lambda key, state, extra=1: None,
+        lambda key, state, ctx: None,
+        lambda *args: None,
+        lambda *args, **kwargs: None,
+        lambda key, state, *, other=1: None,
+        kw,
+        print,
+        len,
+        str.upper,
+    ):
+        m.map("a", cb)
+
+
+def test_modified_motion_as_mapping_source_is_a_parse_error():
+    with pytest.raises(map2.ParseError):
+        map2.Mapper().map("ctrl+{relative X 5}", "b")
+
+
+def test_validation_with_virtual_and_wildcard_sources():
+    m = map2.Mapper()
+    for src in ("{&nav}h", "%launch", "*{&nav}h", "*capslock"):
+        m.map(src, lambda key, state: None)
+        with pytest.raises(TypeError, match="3 required positional"):
+            m.map(src, lambda key, state, extra: None)
+    with pytest.raises(map2.ParseError):
+        m.map("*{relative X 5}", "b")
+
+
+def test_async_callback_with_too_many_required_parameters_is_rejected():
+    async def cb(key, state, extra):
+        pass
+
+    with pytest.raises(TypeError, match="3 required positional"):
+        map2.Mapper().map("a", cb)

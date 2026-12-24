@@ -82,23 +82,45 @@ impl Callback {
             let var_positional = parameter.getattr("VAR_POSITIONAL")?;
             let keyword_only = parameter.getattr("KEYWORD_ONLY")?;
             let var_keyword = parameter.getattr("VAR_KEYWORD")?;
+            let empty = parameter.getattr("empty")?;
             let mut count = 0u32;
+            let mut required = 0u32;
             let mut varargs = false;
+            let mut required_kw: Vec<String> = Vec::new();
             for p in params.try_iter()? {
                 let p = p?;
                 let kind = p.getattr("kind")?;
                 let name: String = p.getattr("name")?.extract()?;
+                let has_default = !p.getattr("default")?.is(&empty);
                 if kind.eq(&positional_only)? || kind.eq(&positional_or_kw)? {
                     if name == "ctx" {
                         wants_ctx = true;
                     } else {
                         count += 1;
+                        if !has_default {
+                            required += 1;
+                        }
                     }
                 } else if kind.eq(&var_positional)? {
                     varargs = true;
-                } else if (kind.eq(&keyword_only)? && name == "ctx") || kind.eq(&var_keyword)? {
+                } else if kind.eq(&keyword_only)? && name == "ctx" || kind.eq(&var_keyword)? {
                     wants_ctx = true;
+                } else if kind.eq(&keyword_only)? && !has_default {
+                    required_kw.push(name);
                 }
+            }
+            if required > 2 {
+                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                    "callback takes {required} required positional parameters, but map2 passes at most 2 \
+                     (key, state); give the extra parameters defaults or remove them"
+                )));
+            }
+            if !required_kw.is_empty() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                    "callback has required keyword-only parameter(s) {}, but map2 only passes 'ctx' as a keyword; \
+                     give them defaults or remove them",
+                    required_kw.join(", ")
+                )));
             }
             nargs = if varargs { 2 } else { count.min(2) as u8 };
         }

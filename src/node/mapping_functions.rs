@@ -28,10 +28,21 @@ pub enum Destination {
     Callback(Arc<Callback>),
 }
 
-fn non_button() -> PyErr {
-    pyo3::exceptions::PyValueError::new_err(
+fn non_button(input: &str) -> PyErr {
+    crate::error::parse_error(
         "a mapping source must be a key (optionally with modifiers and a state), not a relative/absolute motion",
+        input,
+        Some(0),
+        Some("to react to motion, use map_relative() / map_absolute() with a handler".to_string()),
     )
+}
+
+/// Parses the source of `map()` / `map_key()` / `nop()` (a leading `*` is allowed); motions like `{relative X 5}` raise `ParseError`.
+pub fn parse_source(src: &str, transformer: &crate::xkb::XKBTransformer) -> PyResult<ParsedKeyAction> {
+    match crate::parsing::parse_mapping_source(src, Some(transformer)).map_err(super::callback::parse_anyhow_to_py)? {
+        ParsedKeyAction::Action(_) => Err(non_button(src)),
+        other => Ok(other),
+    }
 }
 
 /// Inserts a parsed mapping. A key without state (`"a"`) maps all of down/repeat/up:
@@ -43,7 +54,7 @@ fn non_button() -> PyErr {
 pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destination) -> PyResult<Replaced> {
     let mut replaced = Replaced::new();
     match src {
-        ParsedKeyAction::Action(_) => return Err(non_button()),
+        ParsedKeyAction::Action(_) => return Err(non_button("")),
         ParsedKeyAction::KeyAction(src) => {
             let action = match dst {
                 Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
@@ -78,7 +89,7 @@ pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destin
 pub fn insert_nop(mappings: &mut Mappings, src: ParsedKeyAction) -> PyResult<Replaced> {
     let mut replaced = Replaced::new();
     match src {
-        ParsedKeyAction::Action(_) => return Err(non_button()),
+        ParsedKeyAction::Action(_) => return Err(non_button("")),
         ParsedKeyAction::KeyAction(src) => {
             replaced.extend(mappings.insert(src, RuntimeAction::NOP));
         }

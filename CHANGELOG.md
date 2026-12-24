@@ -40,6 +40,9 @@ These changes can break 2.x scripts:
   errors are `map2.ParseError` (a `ValueError`) instead of `RuntimeError`.
 - Unknown keyword arguments, unknown filter keys and empty filters raise `TypeError` (in 2.x a typo
   was silently ignored).
+- `map()` raises `TypeError` for a callback map2 can't call (more than two required positional
+  parameters, or a required keyword-only parameter other than `ctx`) instead of failing on the first
+  key press, and `map2.ParseError` for a motion (`{relative X 5}`) used as a mapping source.
 - `Window.on_window_change(cb)` is replaced by `Window.on("focus", cb)`, and
   `remove_on_window_change(s)` by `Window.off(s)`. The callback gets a dict with `class`, `instance`
   and `title` instead of the class string, so `cls == "firefox"` becomes `win["class"] == "firefox"`.

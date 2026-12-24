@@ -184,14 +184,14 @@ impl Mapper {
     /// Callables are called on every state as `callback(key, state)` (see the module docs for return values);
     /// `async def` callables run on map2's asyncio loop and the node waits for them before handling its next event.
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         let dst = parse_destination(dst, &self.link.transformer)?;
         edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
     }
 
     /// Map a key to a single key action (`map_key("a", "b")`, `map_key("a down", "{b down}")`).
     pub fn map_key(&self, src: &str, dst: &str) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         let dst = parse_key_action_with_mods(dst, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, Destination::Seq(vec![dst]))).map(drop)
     }
@@ -220,7 +220,7 @@ impl Mapper {
 
     /// Make `src` do nothing.
     pub fn nop(&self, src: &str) -> PyResult<()> {
-        let src = parse_mapping_source(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let src = parse_source(src, &self.link.transformer)?;
         edit(&self.link.table, |t| insert_nop(&mut t.mappings, src)).map(drop)
     }
 
