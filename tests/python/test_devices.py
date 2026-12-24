@@ -384,3 +384,39 @@ def test_modifier_scope_physical_keeps_devices_apart():
     assert t.Event("+x") not in out
     k1.write("-left_ctrl")
     t.settle()
+
+
+# --- grab control from on_connect ------------------------------------------------------------------------
+
+def test_grab_and_ungrab_work_inside_on_connect():
+    """grab()/ungrab() in on_connect are queued in order and don't wait (the device task serves them)."""
+    r = map2.Reader(filter={"kind": "keyboard"}, grab=False)
+    errors = []
+
+    def on_connect(dev):
+        try:
+            dev.grab()  # queued: applied before the device's first event
+            if dev.name == "Second":
+                dev.ungrab()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    r.on_connect(on_connect)
+    first = t.add_device("First")
+    second = t.add_device("Second")
+    t.settle(timeout=1)  # the old behaviour stalled for 2 s and raised DeviceDisconnected
+    assert errors == []
+    assert first.grabbed
+    assert not second.grabbed
+
+
+def test_events_wait_for_on_connect_and_grab_applies_first():
+    r, w = map2.Reader(filter={"kind": "keyboard"}, grab=False), map2.Writer()
+    map2.link([r, w])
+    r.on_connect(lambda dev: dev.grab())
+    k = t.add_device("Late")
+    t.settle(timeout=1)
+    k.write("+a -a")
+    t.settle(timeout=1)
+    assert k.grabbed
+    assert t.drain(w) == "+a -a"

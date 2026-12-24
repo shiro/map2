@@ -189,6 +189,8 @@ Keys currently held on any of the reader's devices, as canonical names, e.g.
 
 Sets the callback `handler(device)` for devices that connect. It is called right away for devices that
 are already connected. Device events are held back until it returns, so you can link the device first.
+Inside it, `device.grab()`, `device.ungrab()` and `device.inject()` work and take effect before the first
+event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
 `None` removes it. See [Routing](/map2/guides/routing/) for per-device mappings.
 
 Raises:

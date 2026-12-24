@@ -440,6 +440,7 @@ impl Drop for DeviceTask {
 
 enum Step {
     Stop,
+    GateOpen(bool),
     IdleDeadline,
     Ctl(Option<DevCtl>),
     Read(io::Result<Vec<EvdevInputEvent>>),
@@ -468,17 +469,13 @@ pub fn spawn_device_task(
         let info = shared.info.clone();
         let mut tracker = KeyTracker::default();
 
-        // hold events back until on_connect returned; the kernel buffers them meanwhile
-        let stopped_early = tokio::select! {
-            _ = gate_rx => false,
-            _ = tokio::time::sleep(ON_CONNECT_TIMEOUT) => {
-                crate::logging::warn(format!(
-                    "on_connect for '{}' is taking long, delivering events anyway", info.path.display()
-                ));
-                false
-            }
-            _ = stop_rx.wait_for(|s| *s) => true,
-        };
+        // events are held back (the kernel buffers them) until on_connect returned; control requests
+        // (grab, ungrab, inject) are served meanwhile, so on_connect can call them
+        let mut gated = true;
+        let mut gate_rx = gate_rx;
+        let gate_timeout = tokio::time::sleep(ON_CONNECT_TIMEOUT);
+        tokio::pin!(gate_timeout);
+        let mut queued_inject: Vec<EvdevInputEvent> = Vec::new();
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
         let mut idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
@@ -487,18 +484,34 @@ pub fn spawn_device_task(
         // owns keys held when the device was opened)
         let mut forward_while_waiting = false;
 
-        let reason = if stopped_early {
-            EndReason::Stopped
-        } else {
+        let reason = {
             loop {
                 let step = tokio::select! {
                     biased;
                     _ = stop_rx.wait_for(|s| *s) => Step::Stop,
+                    _ = &mut gate_rx, if gated => Step::GateOpen(false),
+                    _ = &mut gate_timeout, if gated => Step::GateOpen(true),
                     msg = ctl_rx.recv() => Step::Ctl(msg),
-                    _ = tokio::time::sleep_until(idle_deadline), if waiting_idle => Step::IdleDeadline,
-                    res = dev.read() => Step::Read(res),
+                    _ = tokio::time::sleep_until(idle_deadline), if waiting_idle && !gated => Step::IdleDeadline,
+                    res = dev.read(), if !gated => Step::Read(res),
                 };
                 match step {
+                    Step::GateOpen(timed_out) => {
+                        if timed_out {
+                            crate::logging::warn(format!(
+                                "on_connect for '{}' is taking long, delivering events anyway",
+                                info.path.display()
+                            ));
+                        }
+                        gated = false;
+                        idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+                        for ev in std::mem::take(&mut queued_inject) {
+                            if tracker.filter(&ev) {
+                                shared.emit(ev);
+                            }
+                        }
+                    }
+                    Step::Ctl(Some(DevCtl::Inject(events))) if gated => queued_inject.extend(events),
                     Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
                     Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
                         if grabbed {

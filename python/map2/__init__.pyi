@@ -725,6 +725,9 @@ class Reader:
         It is called right away for devices that are already connected. Device events are held
         back until it returns. ``None`` removes it.
 
+        ``device.grab()``, ``device.ungrab()`` and ``device.inject()`` can be called inside it; they
+        take effect before the first event is delivered.
+
         Raises:
             TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
         """
