@@ -53,10 +53,11 @@ __all__ = [
 ]
 
 class CallbackError(Exception):
-    """A background error that isn't a Python exception (e.g. a callback returned an invalid value).
+    """A background error that isn't a Python exception (e.g. an internal failure in a node task).
 
-    Raised by settle()/advance()/run_timers(); Python exceptions raised by callbacks are re-raised as
-    themselves.
+    Raised by settle()/advance()/run_timers(). Python exceptions raised by callbacks are re-raised as
+    themselves, and so are the errors map2 raises for invalid callback return values (``TypeError``
+    for an unsupported type, ``map2.ParseError`` for an unparsable key sequence).
     """
 
 class SettleTimeout(Exception):
@@ -278,7 +279,7 @@ class Session:
     errors: Literal["collect", "default"]
     strict: bool
     exit_codes: list[int]
-    """Exit codes passed to map2.exit() during the session."""
+    """Exit codes passed to map2.exit() during the session (filled in when the session exits)."""
     def __init__(
         self,
         clock: Literal["virtual", "real"] = "virtual",

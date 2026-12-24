@@ -61,7 +61,7 @@ map2.link([reader, mapper, writer])
 mapper.map("a", "B")
 
 # map "CTRL + ALT + u" to "META + SHIFT + w"
-mapper.map("^!u", "#+w")
+mapper.map_key("^!u", "#+w")
 
 # key sequences are also supported
 mapper.map("s", "hello world!")

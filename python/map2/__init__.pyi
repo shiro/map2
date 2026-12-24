@@ -11,7 +11,7 @@ A script builds a graph of nodes: a :class:`Reader` (input devices) linked throu
     writer = map2.Writer(clone_from=reader)
     map2.link([reader, mapper, writer])
 
-    mapper.map("capslock", "esc")
+    mapper.map("capslock", "{esc}")
     map2.wait()
 
 Errors raised by map2 calls derive from :class:`Error`; errors raised by your callbacks in the
@@ -1245,7 +1245,7 @@ class ChordMapper(_MapperBase):
         """Map a chord (2 or more plain keys, e.g. ``["j", "k"]``) to a key sequence string or a callable.
 
         The callable is called as ``callback(chord, state)``; return values as for ``Mapper.map``.
-        (The runtime parameter names are ``from`` and ``to``; pass them positionally.)
+        (Both parameters are positional-only.)
 
         Raises:
             ParseError: Invalid key name or key sequence.
@@ -1294,7 +1294,7 @@ class TextMapper(_MapperBase):
         """Map typed text to a key sequence string or a callable ``callback(text, "down")``.
 
         ``text`` is plain text, taken literally, at most 32 characters, each typeable on the node's
-        layout. (The runtime parameter names are ``from`` and ``to``; pass them positionally.)
+        layout. (Both parameters are positional-only.)
 
         Raises:
             ValueError: ``text`` is empty.
@@ -1350,8 +1350,11 @@ class Writer:
             TypeError: Unknown keyword argument, wrong type, invalid ``capabilities`` or both
                 ``clone_from`` and ``capabilities``.
             ValueError: Invalid axis in ``capabilities``.
-            DeviceNotFound: ``clone_from`` is a Reader without an open device.
-            RuntimeError: The virtual device can't be created, or invalid keyboard layout.
+            ValueError: Invalid keyboard layout.
+            DeviceNotFound: ``clone_from`` is a Reader without an open device, or a path that
+                doesn't exist.
+            DevicePermissionError: No access to ``/dev/uinput`` (or the ``clone_from`` device).
+            DeviceError: The virtual device can't be created for another reason.
         """
     @property
     def pressed_keys(self) -> frozenset[str]:

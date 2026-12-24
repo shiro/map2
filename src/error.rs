@@ -233,7 +233,7 @@ pub fn device_exc_for_errno(errno: Option<i32>) -> Map2Exc {
 pub fn device_errno_hint(errno: Option<i32>) -> &'static str {
     match errno {
         Some(libc::EACCES) | Some(libc::EPERM) => {
-            "; add your user to the 'input' group or set up a udev rule (see docs: advanced/secure-setup)"
+            "; add your user to the 'input' group or set up a udev rule (see https://shiro.github.io/map2/guides/secure-setup/)"
         }
         Some(libc::EBUSY) => "; another program (or another map2 Reader) has grabbed it",
         Some(libc::ENOENT) => "; no such device",

@@ -48,9 +48,10 @@ Raises:
 
 - `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
   `capabilities`.
-- `ValueError`: invalid axis in `capabilities`.
-- `DeviceNotFound`: `clone_from` is a Reader without an open device.
-- `RuntimeError`: the virtual device can't be created, or invalid keyboard layout.
+- `ValueError`: invalid axis in `capabilities`, or invalid keyboard layout.
+- `DeviceNotFound`: `clone_from` is a Reader without an open device, or a path that doesn't exist.
+- `DevicePermissionError`: no access to `/dev/uinput` (or the `clone_from` device).
+- `DeviceError`: the virtual device can't be created for another reason.
 
 ## Options
 
