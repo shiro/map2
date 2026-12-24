@@ -1,20 +1,19 @@
-use crate::*;
 use std::collections::HashMap;
 use std::convert::TryInto;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 
-use anyhow::{anyhow, Result};
+use crate::python::*;
+use anyhow::{Result, anyhow};
 use itertools::Itertools;
 use pyo3::types::PyDict;
-use pyo3::{pyclass, pymethods, PyResult};
 use tempfile::tempfile;
 use unicode_segmentation::UnicodeSegmentation;
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_keyboard::KeymapFormat::XkbV1;
 use wayland_client::protocol::wl_seat;
-use wayland_client::{protocol::wl_registry, Dispatch, QueueHandle};
-use wayland_client::{Connection, EventQueue, Proxy};
+use wayland_client::{Connection, EventQueue};
+use wayland_client::{Dispatch, QueueHandle, protocol::wl_registry};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1;
@@ -23,9 +22,10 @@ use wl_seat::WlSeat;
 use xkeysym::Keysym;
 use zwp_virtual_keyboard_manager_v1::Event as KeyboardManagerEvent;
 
-use crate::encoding;
-
-#[pyclass]
+/// Types arbitrary text (any Unicode character) through the Wayland virtual-keyboard protocol
+/// (`zwp_virtual_keyboard_v1`, wlroots compositors such as Sway and Hyprland). Raises
+/// `map2.BackendUnavailable` where the protocol isn't available.
+#[pyclass(module = "map2")]
 pub struct VirtualWriter {
     keyboard: VirtualKeyboard,
 }
@@ -35,12 +35,21 @@ impl VirtualWriter {
     #[new]
     #[pyo3(signature = (**kwargs))]
     pub fn new(kwargs: Option<PyBound<PyDict>>) -> PyResult<Self> {
-        let keyboard = VirtualKeyboard::new().unwrap();
+        let options: HashMap<String, Bound<PyAny>> = match kwargs {
+            Some(py_dict) => py_dict.extract()?,
+            None => HashMap::new(),
+        };
+        crate::conversions::check_kwargs(&options, &[], &[], "VirtualWriter")?;
+        let keyboard = VirtualKeyboard::new()?;
         Ok(Self { keyboard })
     }
 
-    pub fn send(&mut self, val: String) {
-        self.keyboard.send(&val);
+    /// Types `val` through the compositor's virtual-keyboard protocol.
+    pub fn send(&mut self, py: Python, val: String) -> PyResult<()> {
+        let keyboard = &mut self.keyboard;
+        py.allow_threads(|| keyboard.send(&val)).map_err(|err| {
+            crate::error::map2_err(crate::error::Map2Exc::Error, format!("VirtualWriter.send failed: {err:#}"))
+        })
     }
 }
 
@@ -54,105 +63,115 @@ enum KeyState {
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for AppData {
     fn event(
-        state: &mut AppData,
-        proxy: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        data: &GlobalListContents,
-        conn: &Connection,
-        qhandle: &QueueHandle<AppData>,
+        _state: &mut AppData,
+        _proxy: &wl_registry::WlRegistry,
+        _event: wl_registry::Event,
+        _data: &GlobalListContents,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<AppData>,
     ) {
     }
 }
 
 impl Dispatch<WlSeat, ()> for AppData {
     fn event(
-        state: &mut AppData,
-        proxy: &WlSeat,
-        event: wl_seat::Event,
-        data: &(),
-        conn: &Connection,
-        qhandle: &QueueHandle<AppData>,
+        _state: &mut AppData,
+        _proxy: &WlSeat,
+        _event: wl_seat::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<AppData>,
     ) {
     }
 }
 
 impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for AppData {
     fn event(
-        state: &mut AppData,
-        proxy: &ZwpVirtualKeyboardManagerV1,
-        event: KeyboardManagerEvent,
-        data: &(),
-        conn: &Connection,
-        qhandle: &QueueHandle<AppData>,
+        _state: &mut AppData,
+        _proxy: &ZwpVirtualKeyboardManagerV1,
+        _event: KeyboardManagerEvent,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<AppData>,
     ) {
     }
 }
 
 impl Dispatch<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1, ()> for AppData {
     fn event(
-        state: &mut AppData,
-        proxy: &zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
-        event: zwp_virtual_keyboard_v1::Event,
-        data: &(),
-        conn: &Connection,
-        qhandle: &QueueHandle<AppData>,
+        _state: &mut AppData,
+        _proxy: &zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+        _event: zwp_virtual_keyboard_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<AppData>,
     ) {
     }
 }
 
 struct VirtualKeyboard {
-    con: Connection,
-    keybaord_manager: ZwpVirtualKeyboardManagerV1,
+    // kept alive for the lifetime of the virtual keyboard
+    _con: Connection,
+    _keyboard_manager: ZwpVirtualKeyboardManagerV1,
     keyboard: ZwpVirtualKeyboardV1,
     event_queue: EventQueue<AppData>,
 }
 
 impl VirtualKeyboard {
-    pub fn new() -> Result<Self> {
-        let con = Connection::connect_to_env().unwrap();
-        let (globals, mut event_queue) = registry_queue_init::<AppData>(&con).unwrap();
+    pub fn new() -> PyResult<Self> {
+        use crate::error::backend_unavailable;
+        const NEEDS: &str = "VirtualWriter needs a Wayland compositor with the zwp_virtual_keyboard_v1 protocol \
+                             (wlroots-based compositors such as Sway or Hyprland); use map2.Writer otherwise";
 
-        event_queue.roundtrip(&mut AppData).unwrap();
+        let con = Connection::connect_to_env()
+            .map_err(|err| backend_unavailable(format!("cannot connect to the Wayland compositor ({err}); {NEEDS}")))?;
+        let (globals, mut event_queue) = registry_queue_init::<AppData>(&con)
+            .map_err(|err| backend_unavailable(format!("Wayland registry error ({err}); {NEEDS}")))?;
+        event_queue.roundtrip(&mut AppData).map_err(|err| backend_unavailable(format!("Wayland error: {err}")))?;
 
-        let seat: WlSeat = globals.bind(&event_queue.handle(), 7..=8, ()).unwrap();
-        let keybaord_manager: ZwpVirtualKeyboardManagerV1 = globals.bind(&event_queue.handle(), 1..=1, ()).unwrap();
-        let mut keyboard = keybaord_manager.create_virtual_keyboard(&seat, &event_queue.handle(), ());
+        let seat: WlSeat = globals
+            .bind(&event_queue.handle(), 7..=8, ())
+            .map_err(|err| backend_unavailable(format!("the compositor has no usable wl_seat ({err}); {NEEDS}")))?;
+        let keybaord_manager: ZwpVirtualKeyboardManagerV1 =
+            globals.bind(&event_queue.handle(), 1..=1, ()).map_err(|err| {
+                backend_unavailable(format!("the compositor does not support zwp_virtual_keyboard_v1 ({err}); {NEEDS}"))
+            })?;
+        let keyboard = keybaord_manager.create_virtual_keyboard(&seat, &event_queue.handle(), ());
 
-        event_queue.roundtrip(&mut AppData).unwrap();
+        event_queue.roundtrip(&mut AppData).map_err(|err| backend_unavailable(format!("Wayland error: {err}")))?;
 
-        Ok(Self { con, keyboard, keybaord_manager, event_queue })
+        Ok(Self { _con: con, keyboard, _keyboard_manager: keybaord_manager, event_queue })
     }
 
-    pub fn send(&mut self, input: &str) {
-        let mut keymap: HashMap<Keysym, u32> = HashMap::new();
-
-        for x in input.graphemes(true) {
-            let encoded = x.chars().next().unwrap() as u32;
-            let out = encoding::xkb_utf32_to_keysym(encoded);
-            let idx = keymap.len() as u32;
-
-            keymap.entry(out).or_insert(idx);
+    pub fn send(&mut self, input: &str) -> Result<()> {
+        let keysyms: Vec<Keysym> = input
+            .graphemes(true)
+            .filter_map(|g| g.chars().next())
+            .map(|c| xkbcommon::xkb::utf32_to_keysym(c as u32))
+            .collect();
+        if keysyms.is_empty() {
+            return Ok(());
         }
 
-        init_virtual_keyboard(&self.keyboard, &keymap).unwrap();
+        let mut keymap: HashMap<Keysym, u32> = HashMap::new();
+        for keysym in &keysyms {
+            let idx = keymap.len() as u32;
+            keymap.entry(*keysym).or_insert(idx);
+        }
 
-        for x in input.graphemes(true) {
-            let encoded = x.chars().next().unwrap() as u32;
-            let out = encoding::xkb_utf32_to_keysym(encoded);
+        init_virtual_keyboard(&self.keyboard, &keymap)?;
 
-            let key_idx = keymap.get(&out).unwrap() + 1;
+        for keysym in &keysyms {
+            let key_idx = keymap[keysym] + 1;
 
             self.keyboard.key(0, key_idx, KeyState::Pressed as u32);
-            self.event_queue.roundtrip(&mut AppData).unwrap();
+            self.event_queue.roundtrip(&mut AppData)?;
 
             self.keyboard.key(0, key_idx, KeyState::Released as u32);
-            self.event_queue.roundtrip(&mut AppData).unwrap();
+            self.event_queue.roundtrip(&mut AppData)?;
         }
+        Ok(())
     }
-}
-
-struct KeymapEntry {
-    keysym: Keysym,
 }
 
 fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysym, u32>) -> Result<()> {
@@ -194,7 +213,7 @@ fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysy
     keymap_file.seek(SeekFrom::Start(0))?;
 
     let keymap_fd = keymap_file.as_fd();
-    let keymap_size: u32 = keymap_file.metadata().unwrap().len().try_into()?;
+    let keymap_size: u32 = keymap_file.metadata()?.len().try_into()?;
 
     keyboard.keymap(XkbV1 as u32, keymap_fd, keymap_size);
 

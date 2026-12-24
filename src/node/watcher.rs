@@ -1,37 +1,102 @@
-use super::mapper_util::parse_device_filters;
-use super::*;
-use crate::conversions::get_py_type;
-use crate::device::virtual_input_device::MatcherValue;
+//! `map2.Watcher`: reports input devices matching its filters as they connect and disconnect,
+//! without opening or grabbing them.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc as std_mpsc;
+
+use crate::conversions::{check_kwargs, extract_with_error};
+use crate::device::backend::{self, DeviceInfo, HotplugEvent};
+use crate::device::matcher::{self, DeviceFilter};
+use crate::device::py::DeviceInfoPy;
 use crate::python::*;
-use crate::python_util::*;
-use crate::xkb::XKBTransformer;
-use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
 use crate::*;
-use ::oneshot;
-use device::virtual_input_device::{DeviceMatcher, NativeDeviceInfo};
-use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 
-const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-#[derive(derive_new::new)]
-struct State {
-    name: String,
-    #[new(default)]
-    devices: HashSet<NativeDeviceInfo>,
-    #[new(default)]
-    on_connect_handler: Option<Arc<PyObject>>,
-    #[new(default)]
-    on_disconnect_handler: Option<Arc<PyObject>>,
+#[allow(clippy::large_enum_variant)] // rare messages; boxing buys nothing
+enum Ctl {
+    Hotplug(HotplugEvent, crate::testing::Token),
+    InitialScanDone(std_mpsc::Sender<()>),
+    Close,
 }
 
-#[pyclass]
+struct WatcherInner {
+    name: String,
+    devices: Mutex<BTreeMap<PathBuf, DeviceInfo>>,
+    on_connect: Mutex<Option<Arc<PyObject>>>,
+    on_disconnect: Mutex<Option<Arc<PyObject>>>,
+    connect_lock: Mutex<()>,
+    ctl: Mutex<Option<std_mpsc::Sender<Ctl>>>,
+    closed: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn call_handler(handler: &Arc<PyObject>, info: &DeviceInfo, context: &str) {
+    Python::with_gil(|py| {
+        let _scope = crate::testing::errors::callback_scope();
+        let res = DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| handler.call1(py, (arg,)));
+        if let Err(err) = res {
+            crate::error::report_callback_error(py, err, context);
+        }
+    });
+}
+
+fn control_loop(
+    inner: Arc<WatcherInner>,
+    rx: std_mpsc::Receiver<Ctl>,
+    filter: Option<DeviceFilter>,
+    watch: backend::WatchHandle,
+) {
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            Ctl::Hotplug(HotplugEvent::Add(info), _token) => {
+                if lock(&inner.devices).contains_key(&info.sys_path) {
+                    continue;
+                }
+                // no filters: every device
+                if filter.as_ref().is_some_and(|f| !f.is_match(&info)) {
+                    continue;
+                }
+                let handler = {
+                    let _g = lock(&inner.connect_lock);
+                    lock(&inner.devices).insert(info.sys_path.clone(), info.clone());
+                    lock(&inner.on_connect).clone()
+                };
+                if let Some(handler) = handler {
+                    call_handler(&handler, &info, &format!("Watcher '{}' on_connect", inner.name));
+                }
+            }
+            Ctl::Hotplug(HotplugEvent::Remove { sys_path }, _token) => {
+                let removed = lock(&inner.devices).remove(&sys_path);
+                if let Some(info) = removed {
+                    let handler = lock(&inner.on_disconnect).clone();
+                    if let Some(handler) = handler {
+                        call_handler(&handler, &info, &format!("Watcher '{}' on_disconnect", inner.name));
+                    }
+                }
+            }
+            Ctl::InitialScanDone(ack) => {
+                let _ = ack.send(());
+            }
+            Ctl::Close => break,
+        }
+    }
+    drop(watch);
+}
+
+/// Reports input devices as they connect and disconnect, without grabbing them
+#[pyclass(module = "map2")]
 pub struct Watcher {
     pub id: Uuid,
-    state: Arc<Mutex<State>>,
-    #[cfg(not(feature = "integration"))]
-    reader_exit_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    inner: Arc<WatcherInner>,
 }
+
+const WATCHER_KWARGS: &[&str] = &["filter", "name", "kind", "vendor", "product", "path", "node_name", "filters"];
 
 #[pymethods]
 impl Watcher {
@@ -42,101 +107,110 @@ impl Watcher {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
+        check_kwargs(&options, WATCHER_KWARGS, &[("patterns", "filter"), ("device_name", "name")], "Watcher")?;
+        let filter = matcher::filter_from_kwargs(py, &options, "Watcher")?;
 
-        let filters = if let Some(v) = options.get("filters") { parse_device_filters(py, v)? } else { vec![] };
+        let name = extract_with_error::<String>(&options, "node_name")?
+            .unwrap_or_else(|| format!("Watcher {}", node_util::get_id_and_incremen(&ID_COUNTER)));
 
-        let name = options
-            .get("name")
-            .and_then(|x| x.extract().ok())
-            .unwrap_or(format!("reader {}", node_util::get_id_and_incremen(&ID_COUNTER)))
-            .to_string();
+        let inner = Arc::new(WatcherInner {
+            name,
+            devices: Mutex::new(BTreeMap::new()),
+            on_connect: Mutex::new(None),
+            on_disconnect: Mutex::new(None),
+            connect_lock: Mutex::new(()),
+            ctl: Mutex::new(None),
+            closed: AtomicBool::new(false),
+        });
 
-        #[cfg(not(feature = "integration"))]
-        let (reader_exit_tx, reader_exit_rx) = tokio::sync::oneshot::channel();
-
-        let id = Uuid::new_v4();
-        let state = Arc::new(Mutex::new(State::new(name)));
-
-        #[cfg(not(feature = "integration"))]
-        {
-            use device::virtual_input_device::NativeDeviceEvent;
-            use device::virtual_input_device::watch_udev_inputs;
-
-            let state = state.clone();
-            let handler = Arc::new(move |ev: NativeDeviceEvent| {
-                let mut state = state.lock().unwrap();
-                match ev {
-                    NativeDeviceEvent::AddDevice(info) => {
-                        if let Some(handler) = state.on_connect_handler.as_ref() {
-                            Python::with_gil(|py| {
-                                let info = device_info_to_py(py, &info);
-                                handler.call(py, (info,), None)
-                            });
-                        }
-                        state.devices.insert(info);
-                    }
-                    NativeDeviceEvent::RemoveDevice(info) => {
-                        if let Some(handler) = state.on_disconnect_handler.as_ref() {
-                            Python::with_gil(|py| {
-                                let info = device_info_to_py(py, &info);
-                                handler.call(py, (info,), None)
-                            });
-                        }
-                        state.devices.remove(&info);
-                    }
-                };
+        // [T] testing hook: no device access inside map2.testing.session() unless a fake input
+        // backend is installed
+        let skip_devices = crate::testing::memory_backend() && !backend::has_custom_input_backend();
+        if !skip_devices {
+            let backend = backend::input_backend();
+            let (ctl_tx, ctl_rx) = std_mpsc::channel::<Ctl>();
+            let sink_tx = Mutex::new(ctl_tx.clone());
+            let sink: backend::HotplugSink = Arc::new(move |ev| {
+                let _ = lock(&sink_tx).send(Ctl::Hotplug(ev, crate::testing::Token::new()));
             });
+            let watch = backend.watch(sink).map_err(err_to_py)?;
+            let (scan_tx, scan_rx) = std_mpsc::channel();
+            let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx));
+            *lock(&inner.ctl) = Some(ctl_tx);
 
-            watch_udev_inputs(filters, handler, reader_exit_rx).map_err(err_to_py)?
+            let thread_inner = inner.clone();
+            std::thread::Builder::new()
+                .name("map2-watcher".into())
+                .spawn(move || control_loop(thread_inner, ctl_rx, filter, watch))
+                .map_err(|err| PyRuntimeError::new_err(format!("failed to start watcher thread: {err}")))?;
+            py.allow_threads(move || {
+                let _ = scan_rx.recv_timeout(std::time::Duration::from_secs(10));
+            });
+        }
+
+        Ok(Self { id: Uuid::new_v4(), inner })
+    }
+
+    /// Sets the callback for devices that connect (and calls it right away for devices already
+    /// present). `None` removes it.
+    pub fn on_connect(&self, py: Python, handler: PyObject) -> PyResult<()> {
+        if handler.bind(py).is_none() {
+            *lock(&self.inner.on_connect) = None;
+            return Ok(());
+        }
+        if !handler.bind(py).is_callable() {
+            return Err(ApplicationError::NotCallable.into());
+        }
+        let handler = Arc::new(handler);
+        let present: Vec<DeviceInfo> = {
+            let _g = lock(&self.inner.connect_lock);
+            *lock(&self.inner.on_connect) = Some(handler.clone());
+            lock(&self.inner.devices).values().cloned().collect()
         };
-
-        Ok(Self {
-            id,
-            state,
-            #[cfg(not(feature = "integration"))]
-            reader_exit_tx: Some(reader_exit_tx),
-        })
+        for info in present {
+            call_handler(&handler, &info, &format!("Watcher '{}' on_connect", self.inner.name));
+        }
+        Ok(())
     }
 
-    pub fn on_connect(&mut self, py: Python, handler: PyObject) -> PyResult<()> {
-        let mut state = self.state.lock().unwrap();
+    /// Sets the callback for devices that go away (`callback(info)`); `None` removes it.
+    pub fn on_disconnect(&self, py: Python, handler: PyObject) -> PyResult<()> {
         if handler.bind(py).is_none() {
-            state.on_connect_handler = None;
+            *lock(&self.inner.on_disconnect) = None;
             return Ok(());
         }
         if !handler.bind(py).is_callable() {
             return Err(ApplicationError::NotCallable.into());
         }
-
-        state.on_connect_handler = Some(Arc::new(handler));
+        *lock(&self.inner.on_disconnect) = Some(Arc::new(handler));
         Ok(())
     }
 
-    pub fn on_disconnect(&mut self, py: Python, handler: PyObject) -> PyResult<()> {
-        let mut state = self.state.lock().unwrap();
-        if handler.bind(py).is_none() {
-            state.on_disconnect_handler = None;
-            return Ok(());
-        }
-        if !handler.bind(py).is_callable() {
-            return Err(ApplicationError::NotCallable.into());
-        }
-        state.on_disconnect_handler = Some(Arc::new(handler));
-        Ok(())
+    /// The node name (`node_name=`).
+    pub fn name(&self) -> String {
+        self.inner.name.clone()
     }
 
+    /// The matching devices currently present (`DeviceInfo` objects).
     #[getter]
-    pub fn devices(&self, py: Python) -> Vec<PyObject> {
-        let state = self.state.lock().unwrap();
-        state.devices.iter().map(|info| device_info_to_py(py, info)).collect()
+    pub fn devices(&self, py: Python) -> PyResult<Vec<PyObject>> {
+        let infos: Vec<DeviceInfo> = lock(&self.inner.devices).values().cloned().collect();
+        infos.into_iter().map(|info| DeviceInfoPy::new_py(py, info)).collect()
+    }
+
+    /// Stops watching. Idempotent.
+    pub fn close(&self) {
+        if self.inner.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(ctl) = lock(&self.inner.ctl).take() {
+            let _ = ctl.send(Ctl::Close);
+        }
     }
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
-        #[cfg(not(feature = "integration"))]
-        let _ = self.reader_exit_tx.take().map(|v| {
-            v.send(());
-        });
+        self.close();
     }
 }

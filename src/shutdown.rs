@@ -1,0 +1,368 @@
+//! Clean shutdown, `map2.wait()`, `map2.exit()` and signal handling.
+//!
+//! One shutdown path, run from `atexit`, `with map2.session():`, `map2.exit()`,
+//! `map2.shutdown()` and the end of `wait()` on `exit()`:
+//! 1. run `on_shutdown` hooks (writers still alive, hooks may send),
+//! 2. close every Reader: devices send synthetic key-ups through the still-linked graph, ungrab,
+//! 3. wait (bounded) until the mappers processed those releases,
+//! 4. close every Writer: flush, release everything still held, short settle, destroy uinput.
+//!
+//! A second Ctrl+C while shutting down skips the waiting: releases are queued without waiting
+//! and the process exits with status 130.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit};
+use pyo3::types::PyTuple;
+
+use crate::python::*;
+
+const RUNNING: u8 = 0;
+const SHUTTING_DOWN: u8 = 1;
+
+static STATE: AtomicU8 = AtomicU8::new(RUNNING);
+static HOOKS: Mutex<Vec<Py<PyAny>>> = Mutex::new(Vec::new());
+static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Why `wait()` woke up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Wake {
+    Signal(String),
+    Exit(i32),
+}
+
+static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+static WAKE_CV: Condvar = Condvar::new();
+static IN_WAIT: AtomicBool = AtomicBool::new(false);
+static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn wake(reason: Wake) {
+    let mut w = lock(&WAKE);
+    if w.is_none() {
+        *w = Some(reason);
+    }
+    WAKE_CV.notify_all();
+}
+
+fn is_main_thread(py: Python) -> bool {
+    fn check(py: Python) -> PyResult<bool> {
+        let threading = py.import("threading")?;
+        let current = threading.call_method0("current_thread")?;
+        let main = threading.call_method0("main_thread")?;
+        Ok(current.is(&main))
+    }
+    check(py).unwrap_or(false)
+}
+
+/// Waits until `deadline` for `done()` in short slices with the GIL released, running Python
+/// signal handlers in between. A `KeyboardInterrupt` (second Ctrl+C) is returned as `Err`.
+fn wait_interruptible(py: Python, deadline: Instant, done: impl Fn() -> bool + Send + Sync) -> PyResult<()> {
+    while !done() && Instant::now() < deadline {
+        py.allow_threads(|| std::thread::sleep(Duration::from_millis(10)));
+        py.check_signals()?;
+    }
+    Ok(())
+}
+
+fn emergency_exit() -> ! {
+    crate::node::reader::emergency_close_all();
+    crate::node::writer::emergency_release_all();
+    // give the writer tasks a moment to write the releases
+    std::thread::sleep(Duration::from_millis(50));
+    unsafe { libc::_exit(130) }
+}
+
+/// The shutdown sequence (see module docs). Idempotent; returns once done or after ~`timeout`.
+pub fn shutdown_impl(py: Python, timeout: Duration) -> PyResult<()> {
+    if STATE.compare_exchange(RUNNING, SHUTTING_DOWN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Ok(());
+    }
+    let result = shutdown_steps(py, timeout);
+    STATE.store(RUNNING, Ordering::SeqCst);
+    result
+}
+
+fn shutdown_steps(py: Python, timeout: Duration) -> PyResult<()> {
+    {
+        let deadline = Instant::now() + timeout;
+
+        // 1. user hooks (registration order)
+        let hooks: Vec<Py<PyAny>> = lock(&HOOKS).iter().map(|h| h.clone_ref(py)).collect();
+        for hook in hooks {
+            if let Err(err) = hook.call0(py) {
+                if err.is_instance_of::<PyKeyboardInterrupt>(py) {
+                    emergency_exit();
+                }
+                crate::error::report_callback_error(py, err, "on_shutdown hook");
+            }
+        }
+
+        // 2. readers: synthetic releases, ungrab
+        let reader_deadline = Instant::now() + timeout / 2;
+        let closed = py.allow_threads(move || {
+            crate::device::py::close_all_standalone(reader_deadline);
+            crate::node::reader::close_all(reader_deadline)
+        });
+        drop(closed);
+
+        // 3. let the graph process the releases (bounded)
+        let settle_deadline = deadline.min(Instant::now() + timeout / 4);
+        if wait_interruptible(py, settle_deadline, || crate::testing::inflight::count() <= 0).is_err() {
+            emergency_exit();
+        }
+
+        // 4. writers: flush, release_all, destroy
+        let writer_deadline = deadline.max(Instant::now() + Duration::from_millis(100));
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let thread_done = done.clone();
+        std::thread::spawn(move || {
+            crate::node::writer::close_all(writer_deadline);
+            thread_done.store(true, Ordering::SeqCst);
+        });
+        if wait_interruptible(py, writer_deadline + Duration::from_millis(50), || done.load(Ordering::SeqCst)).is_err()
+        {
+            emergency_exit();
+        }
+        Ok(())
+    }
+}
+
+/// Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
+/// Idempotent. Runs automatically at interpreter exit.
+#[pyfunction]
+#[pyo3(signature = (timeout=1.0))]
+pub fn shutdown(py: Python, timeout: f64) -> PyResult<()> {
+    shutdown_impl(py, Duration::from_secs_f64(timeout.max(0.0)))
+}
+
+/// Registers `fn()` to run at the start of shutdown (devices still grabbed, writers alive).
+/// Returns `fn`, so it can be used as a decorator.
+#[pyfunction]
+pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
+    if !callback.bind(py).is_callable() {
+        return Err(PyTypeError::new_err(format!(
+            "on_shutdown() expects a callable, not {}",
+            crate::conversions::get_py_type(callback.bind(py))
+        )));
+    }
+    lock(&HOOKS).push(callback.clone_ref(py));
+    Ok(callback)
+}
+
+#[pyfunction]
+fn _atexit(py: Python) -> PyResult<()> {
+    shutdown_impl(py, Duration::from_secs(1))
+}
+
+/// Records the signal while `wait()` runs.
+#[pyfunction]
+fn _wait_signal_handler(py: Python, signum: i32, _frame: PyObject) -> PyResult<()> {
+    let name = py
+        .import("signal")?
+        .getattr("Signals")?
+        .call1((signum,))
+        .and_then(|s| s.getattr("name"))
+        .and_then(|n| n.extract::<String>())
+        .unwrap_or_else(|_| format!("signal {signum}"));
+    wake(Wake::Signal(name));
+    Ok(())
+}
+
+/// Default SIGTERM/SIGHUP handler outside `wait()`: unwind with `SystemExit(128 + signum)` so
+/// `finally`/`with`/atexit cleanup runs.
+#[pyfunction]
+fn _exit_signal_handler(signum: i32, _frame: PyObject) -> PyResult<()> {
+    Err(PySystemExit::new_err(128 + signum))
+}
+
+/// Installs SIGTERM/SIGHUP handlers (only where the handler is still the default, and only from
+/// the main thread). Called when the first Reader/Writer is created.
+pub fn install_signal_handlers(py: Python) {
+    if crate::testing::session_active() || SIGNAL_HANDLERS_INSTALLED.load(Ordering::SeqCst) || !is_main_thread(py) {
+        return;
+    }
+    SIGNAL_HANDLERS_INSTALLED.store(true, Ordering::SeqCst);
+    let _ = (|| -> PyResult<()> {
+        let signal = py.import("signal")?;
+        let default = signal.getattr("SIG_DFL")?;
+        let handler = wrap_pyfunction!(_exit_signal_handler, py)?;
+        for name in ["SIGTERM", "SIGHUP"] {
+            let signum = signal.getattr(name)?;
+            if signal.call_method1("getsignal", (&signum,))?.eq(&default)? {
+                signal.call_method1("signal", (&signum, &handler))?;
+            }
+        }
+        Ok(())
+    })();
+}
+
+/// Blocks until one of `signals` arrives, `map2.exit()` is called from a callback, or `timeout`
+/// seconds pass.
+///
+/// Returns the signal name (e.g. `"SIGINT"`) or `None` on timeout. After `map2.exit(code)` from a
+/// callback, shuts down and raises `SystemExit(code)`. With `raise_errors=True`, the first
+/// error raised by a callback in the background is re-raised here.
+#[pyfunction]
+#[pyo3(signature = (*, signals=None, timeout=None, raise_errors=false))]
+pub fn wait(
+    py: Python,
+    signals: Option<Vec<String>>,
+    timeout: Option<f64>,
+    raise_errors: bool,
+) -> PyResult<Option<String>> {
+    // [T] testing hook: returns immediately inside map2.testing.session()
+    if crate::testing::session_active() {
+        return Ok(None);
+    }
+    let signals = signals.unwrap_or_else(|| vec!["SIGINT".into(), "SIGTERM".into(), "SIGHUP".into()]);
+    let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t.max(0.0)));
+    *lock(&WAKE) = None;
+
+    // temporarily route the listed signals to us (signal handlers only work on the main thread)
+    let signal_mod = py.import("signal")?;
+    let mut previous: Vec<(Bound<PyAny>, Bound<PyAny>)> = vec![];
+    if is_main_thread(py) {
+        let handler = wrap_pyfunction!(_wait_signal_handler, py)?;
+        for name in &signals {
+            let signum = signal_mod
+                .getattr(name.as_str())
+                .map_err(|_| PyValueError::new_err(format!("unknown signal '{name}', expected names like 'SIGINT'")))?;
+            let prev = signal_mod.call_method1("getsignal", (&signum,))?;
+            signal_mod.call_method1("signal", (&signum, &handler))?;
+            previous.push((signum, prev));
+        }
+    }
+
+    IN_WAIT.store(true, Ordering::SeqCst);
+    let result = (|| -> PyResult<Option<Wake>> {
+        loop {
+            let woken = py.allow_threads(|| {
+                let guard = lock(&WAKE);
+                let (guard, _) = WAKE_CV
+                    .wait_timeout_while(guard, Duration::from_millis(50), |w| w.is_none())
+                    .unwrap_or_else(|e| e.into_inner());
+                guard.clone()
+            });
+            py.check_signals()?;
+            if raise_errors
+                && crate::error::background_error_count() > 0
+                && let Some(err) = crate::error::take_background_error(py)
+            {
+                return Err(err);
+            }
+            if let Some(w) = woken.or_else(|| lock(&WAKE).clone()) {
+                return Ok(Some(w));
+            }
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Ok(None);
+            }
+        }
+    })();
+    IN_WAIT.store(false, Ordering::SeqCst);
+    for (signum, prev) in previous {
+        let _ = signal_mod.call_method1("signal", (signum, prev));
+    }
+
+    match result? {
+        None => Ok(None),
+        Some(Wake::Signal(name)) => Ok(Some(name)),
+        Some(Wake::Exit(code)) => {
+            shutdown_impl(py, Duration::from_secs(1))?;
+            Err(PySystemExit::new_err(code))
+        }
+    }
+}
+
+/// Exits the script cleanly with `code`: from the main thread, shuts down and raises
+/// `SystemExit(code)`; from a callback, makes `wait()` (or the main thread) do that.
+#[pyfunction]
+#[pyo3(signature = (code=None))]
+pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
+    let code = code.unwrap_or(0);
+    // [T] testing hook: recorded instead of exiting inside map2.testing.session()
+    if crate::testing::session_active() {
+        crate::testing::memory::record_exit(code);
+        return Ok(());
+    }
+    if is_main_thread(py) {
+        shutdown_impl(py, Duration::from_secs(1))?;
+        return Err(PySystemExit::new_err(code));
+    }
+    EXIT_CODE.store(code, Ordering::SeqCst);
+    if IN_WAIT.load(Ordering::SeqCst) {
+        wake(Wake::Exit(code));
+        return Ok(());
+    }
+    // the main thread is running Python code: raise SystemExit(code) there asynchronously
+    let main_ident: std::os::raw::c_ulong =
+        py.import("threading")?.call_method0("main_thread")?.getattr("ident")?.extract()?;
+    let exc_type = exit_exception_type(py)?;
+    unsafe {
+        pyo3::ffi::PyThreadState_SetAsyncExc(main_ident as _, exc_type.as_ptr());
+    }
+    Ok(())
+}
+
+/// A `SystemExit` subclass instantiated without arguments by `PyThreadState_SetAsyncExc`; it
+/// picks up the code passed to `map2.exit()`.
+fn exit_exception_type(py: Python) -> PyResult<Bound<PyAny>> {
+    static TYPE: pyo3::sync::GILOnceCell<Py<PyAny>> = pyo3::sync::GILOnceCell::new();
+    let ty = TYPE.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        let code = c"class MapExit(SystemExit):\n    def __init__(self, *args):\n        super().__init__(*(args or (_code(),)))\n";
+        let globals = PyDict::new(py);
+        globals.set_item("_code", wrap_pyfunction!(_exit_code, py)?)?;
+        py.run(code, Some(&globals), None)?;
+        Ok(globals.get_item("MapExit")?.ok_or_else(|| PyRuntimeError::new_err("MapExit missing"))?.unbind())
+    })?;
+    Ok(ty.bind(py).clone())
+}
+
+#[pyfunction]
+fn _exit_code() -> i32 {
+    EXIT_CODE.load(Ordering::SeqCst)
+}
+
+/// Context manager returned by `map2.session()`: shuts down when the block ends, whatever the
+/// cause.
+#[pyclass(module = "map2")]
+pub struct Session {
+    timeout: f64,
+}
+
+#[pymethods]
+impl Session {
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    #[pyo3(signature = (*_args))]
+    fn __exit__(&self, py: Python, _args: &Bound<PyTuple>) -> PyResult<bool> {
+        shutdown_impl(py, Duration::from_secs_f64(self.timeout.max(0.0)))?;
+        Ok(false)
+    }
+}
+
+/// `with map2.session(): ...` shuts map2 down when the block ends.
+#[pyfunction]
+#[pyo3(signature = (*, timeout=1.0))]
+pub fn session(timeout: f64) -> Session {
+    Session { timeout }
+}
+
+/// Adds the shutdown API to the module and registers the atexit hook.
+pub fn register(py: Python, m: &Bound<PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(shutdown, m)?)?;
+    m.add_function(wrap_pyfunction!(on_shutdown, m)?)?;
+    m.add_function(wrap_pyfunction!(wait, m)?)?;
+    m.add_function(wrap_pyfunction!(exit, m)?)?;
+    m.add_function(wrap_pyfunction!(session, m)?)?;
+    m.add_class::<Session>()?;
+    py.import("atexit")?.call_method1("register", (wrap_pyfunction!(_atexit, py)?,))?;
+    Ok(())
+}

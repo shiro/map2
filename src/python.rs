@@ -6,10 +6,10 @@ pub use pyo3::Bound as PyBound;
 pub use pyo3::PyClass;
 pub use pyo3::exceptions::PyRuntimeError;
 pub use pyo3::exceptions::PyTypeError;
+pub use pyo3::exceptions::PyValueError;
 pub use pyo3::prelude::*;
 pub use pyo3::types::PyDict;
 pub use pyo3::types::PyString;
-use signal_hook::{consts::SIGINT, iterator::Signals};
 use tokio::runtime::Runtime;
 
 #[pyclass]
@@ -20,91 +20,95 @@ struct PyKey {
     value: i32,
 }
 
+/// Sets global defaults for nodes created afterwards: the XKB keyboard `model`, `layout`,
+/// `variant` and `options` (all `str`; `variant`/`options` may be `None` to clear them).
+/// The combination is validated right away (`ValueError` for an unknown layout).
 #[pyfunction]
 #[pyo3(signature = (**options))]
 fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
     let options: HashMap<String, PyBound<PyAny>> = match options {
-        Some(py_dict) => py_dict.extract().unwrap(),
+        Some(py_dict) => py_dict.extract()?,
         None => HashMap::new(),
     };
+    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options"], &[], "default")?;
 
-    let kbd_model: Option<String> = options.get("model").and_then(|x| x.extract().ok());
-    let kbd_layout: Option<String> = options.get("layout").and_then(|x| x.extract().ok());
-    let kbd_variant: Option<Option<String>> = options.get("variant").and_then(|x| x.extract().ok());
-    let kbd_options: Option<Option<String>> = options.get("options").and_then(|x| x.extract().ok());
+    let string =
+        |key: &str| -> PyResult<Option<String>> { crate::conversions::extract_with_error::<String>(&options, key) };
+    let optional = |key: &str| -> PyResult<Option<Option<String>>> {
+        match options.get(key) {
+            Some(v) if v.is_none() => Ok(Some(None)),
+            Some(_) => Ok(Some(string(key)?)),
+            None => Ok(None),
+        }
+    };
+    let (model, layout, variant, opts) =
+        (string("model")?, string("layout")?, optional("variant")?, optional("options")?);
 
-    if kbd_model.is_some() || kbd_layout.is_some() || kbd_variant.is_some() || kbd_options.is_some() {
-        let mut default_params = global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap();
-
-        if let Some(model) = kbd_model {
-            default_params.model = model;
-        }
-        if let Some(layout) = kbd_layout {
-            default_params.layout = layout;
-        }
-        if let Some(variant) = kbd_variant {
-            default_params.variant = variant;
-        }
-        if let Some(options) = kbd_options {
-            default_params.options = options;
-        }
+    let mut params = global::DEFAULT_TRANSFORMER_PARAMS.read().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(model) = model {
+        params.model = model;
     }
+    if let Some(layout) = layout {
+        params.layout = layout;
+    }
+    if let Some(variant) = variant {
+        params.variant = variant;
+    }
+    if let Some(opts) = opts {
+        params.options = opts;
+    }
+    // fail here rather than in every node created later
+    crate::xkb_transformer_registry::XKB_TRANSFORMER_REGISTRY
+        .get(&params)
+        .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
+    *global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap_or_else(|e| e.into_inner()) = params;
     Ok(())
 }
 
-// #[gen_stub_pyfunction]
+/// Links nodes in order: `link([a, b, c])` is `a.link_to(b)`, then `b.link_to(c)`.
 #[pyfunction]
 fn link(py: Python, mut chain: Vec<PyObject>) -> PyResult<()> {
-    let mut prev: Option<Arc<dyn LinkSrc>> = None;
-
     if chain.len() < 2 {
         return Ok(());
     }
 
     let chain_len = chain.len();
+    let type_err = |idx: usize, what: &str, node: &PyObject| {
+        PyTypeError::new_err(format!(
+            "expected node at index {idx} to be a {what} node, not {}",
+            crate::conversions::get_py_type(node.bind(py))
+        ))
+    };
 
-    let last = node_to_link_dst(chain.remove(chain_len - 1).bind(py)).ok_or_else(|| {
-        PyRuntimeError::new_err(format!("expected node at index {} to be a source node", chain_len - 1))
-    })?;
+    let last_obj = chain.remove(chain_len - 1);
+    let last = node_to_link_dst(last_obj.bind(py)).ok_or_else(|| type_err(chain_len - 1, "destination", &last_obj))?;
 
-    let mut prev = node_to_link_src(chain.remove(0).bind(py))
-        .ok_or_else(|| PyRuntimeError::new_err("expected node at index 0 to be a source node"))?;
+    let first_obj = chain.remove(0);
+    let mut prev = node_to_link_src(first_obj.bind(py)).ok_or_else(|| type_err(0, "source", &first_obj))?;
 
     let chain = chain
         .into_iter()
         .enumerate()
         .map(|(idx, node)| {
             Ok((
-                node_to_link_src(node.bind(py)).ok_or_else(|| {
-                    PyRuntimeError::new_err(format!(
-                        "expected node at index {} to be a source/desination node",
-                        idx + 1
-                    ))
-                })?,
-                node_to_link_dst(node.bind(py)).ok_or_else(|| {
-                    PyRuntimeError::new_err(format!(
-                        "expected node at index {} to be a source/desination node",
-                        idx + 1
-                    ))
-                })?,
+                node_to_link_src(node.bind(py)).ok_or_else(|| type_err(idx + 1, "source/destination", &node))?,
+                node_to_link_dst(node.bind(py)).ok_or_else(|| type_err(idx + 1, "source/destination", &node))?,
             ))
         })
         .collect::<Result<Vec<_>, PyErr>>()?;
 
-    chain.into_iter().for_each(|node| {
-        prev.link_to(node.1.clone());
-        node.1.link_from(prev.clone());
-        prev = node.0;
-    });
-
-    prev.link_to(last.clone());
-    last.link_from(prev);
+    for (src, dst) in chain {
+        crate::node::routing::connect(&prev, &dst)?;
+        prev = src;
+    }
+    crate::node::routing::connect(&prev, &last)?;
 
     Ok(())
 }
 
+/// Removes the links `link(chain)` created: `unlink([a, b, c])` unlinks a -> b and b -> c.
 #[pyfunction]
-fn unlink(py: Python, mut chain: Vec<PyObject>) -> PyResult<()> {
+fn unlink(py: Python, chain: Vec<PyObject>) -> PyResult<()> {
     use itertools::Itertools;
 
     for (from, to) in chain.iter().tuple_windows() {
@@ -122,38 +126,17 @@ pub fn get_runtime<'a>() -> &'a Runtime {
     pyo3_async_runtimes::tokio::get_runtime()
 }
 
-#[pyfunction]
-fn wait(py: Python) {
-    #[cfg(not(feature = "integration"))]
-    py.allow_threads(|| {
-        let mut signals = Signals::new(&[SIGINT]).unwrap();
-        for _ in signals.forever() {
-            std::process::exit(0);
-        }
-    });
-}
-
-#[pyfunction]
-fn exit(exit_code: Option<i32>) {
-    #[cfg(not(feature = "integration"))]
-    std::process::exit(exit_code.unwrap_or(0));
-}
-
-#[cfg(feature = "integration")]
-#[pyfunction]
-fn __test() -> PyResult<Vec<String>> {
-    Ok(global::TEST_PIPE.lock().unwrap().iter().map(|x| serde_json::to_string(x).unwrap()).collect())
-}
-
 #[pymodule]
 fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(wait, &m)?)?;
-    m.add_function(wrap_pyfunction!(exit, &m)?)?;
     m.add_function(wrap_pyfunction!(default, &m)?)?;
     m.add_function(wrap_pyfunction!(link, &m)?)?;
     m.add_function(wrap_pyfunction!(unlink, &m)?)?;
-    #[cfg(feature = "integration")]
-    m.add_function(wrap_pyfunction!(__test, &m)?)?;
+
+    crate::error::register(_py, &m)?;
+    crate::shutdown::register(_py, &m)?;
+    crate::device::py::register(&m)?;
+    crate::node::register(&m)?;
+    m.add_class::<crate::node::state_py::NodeState>()?;
 
     m.add_class::<Reader>()?;
     m.add_class::<Watcher>()?;
@@ -167,6 +150,9 @@ fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
     m.add_class::<VirtualWriter>()?;
 
     m.add_class::<Window>()?;
+
+    // [T] map2.testing submodule
+    crate::testing::python::register(_py, &m)?;
 
     Ok(())
 }

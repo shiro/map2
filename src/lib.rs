@@ -1,21 +1,11 @@
 #![recursion_limit = "256"]
-#![allow(warnings)]
 
 extern crate core;
-#[macro_use]
-extern crate lazy_static;
 
-use arc_swap::ArcSwap;
-use arc_swap::ArcSwapOption;
-use std::borrow::BorrowMut;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
+use std::fs;
+use std::hash::Hash;
 use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex, RwLock, Weak, mpsc};
-use std::thread;
-use std::time::Duration;
-use std::{fs, io};
+use std::sync::{Arc, Mutex, Weak};
 
 pub use evdev_rs::enums::EV_ABS::*;
 pub use evdev_rs::enums::EV_KEY::*;
@@ -26,40 +16,34 @@ pub use parsing::*;
 pub use anyhow::{Result, anyhow};
 pub use evdev_rs::InputEvent as EvdevInputEvent;
 use evdev_rs::enums::EventCode;
-use nom::lib::std::collections::{BTreeSet, HashMap, HashSet};
-use tap::Tap;
+use nom::lib::std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub use crate::closure_channel::*;
 use crate::error::*;
 use crate::event::InputEvent;
 pub use crate::key_defs::*;
 use crate::key_primitives::*;
-use conversions::extract_with_error;
-use event_loop::EVENT_LOOP;
+pub use crate::modifier::{KindSet, Modifier, ModifierKind, ModifierPattern, ModifierSet, Side};
 pub use node::*;
 pub use python::{PyBound, err_to_py};
 
 pub mod capabilities;
-pub mod closure_channel;
 pub mod conversions;
 pub mod device;
-pub mod encoding;
 pub mod error;
 pub mod event;
-pub mod event_handlers;
-pub mod event_loop;
 pub mod global;
 pub mod key_defs;
 pub mod key_primitives;
 pub mod logging;
+pub mod modifier;
 pub mod node_util;
 pub mod parsing;
 pub mod platform;
 pub mod xkb;
 pub mod xkb_transformer_registry;
 
-#[cfg(feature = "integration")]
+pub mod shutdown;
 pub mod testing;
 
 pub mod node;

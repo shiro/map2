@@ -1,33 +1,21 @@
-use crate::EvdevInputEvent;
-use crate::python::*;
-use crate::python_util::PyRegex;
-use crate::*;
-use evdev_rs::{Device, GrabMode, InputEvent, ReadFlag, ReadStatus};
-use notify::Watcher;
-use std::collections::{BTreeMap, HashMap};
-use std::os::fd::AsRawFd;
+//! Real input backend: udev monitor for hotplug, evdev (libevdev) for reading and grabbing.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::sync::mpsc;
-use std::{fs, io, thread, time};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use evdev_rs::enums::{EV_KEY, EventCode, EventType};
+use evdev_rs::{Device, DeviceWrapper, GrabMode, ReadFlag, ReadStatus};
+use futures::future::BoxFuture;
 use tokio::io::unix::AsyncFd;
-use walkdir::WalkDir;
 
-fn udev_info(fd_path: &Path) -> Option<udev::Device> {
-    let metadata = fs::metadata(fd_path).ok()?;
-    let devtype = match std::os::linux::fs::MetadataExt::st_mode(&metadata) & libc::S_IFMT {
-        libc::S_IFCHR => udev::DeviceType::Character,
-        libc::S_IFBLK => udev::DeviceType::Block,
-        _ => return None,
-    };
+use crate::EvdevInputEvent;
+use crate::device::backend::*;
 
-    let ud = match udev::Device::from_devnum(devtype, std::os::linux::fs::MetadataExt::st_rdev(&metadata)) {
-        Ok(v) => v,
-        Err(_) => return None,
-    };
-    Some(ud)
-}
-
+/// udev properties of a device and all its parents; the closest device wins on conflicts.
 fn get_udev_properties(device: &udev::Device) -> BTreeMap<String, String> {
     let mut properties = BTreeMap::new();
     let mut current_device = Some(device.clone());
@@ -44,251 +32,265 @@ fn get_udev_properties(device: &udev::Device) -> BTreeMap<String, String> {
     properties
 }
 
-pub async fn read_from_device_input_fd_thread_handler(
-    device: Device,
-    ev_handler: Arc<impl Fn(EvdevInputEvent) + Send + Sync + 'static>,
-    // abort_rx: oneshot::Receiver<()>,
-) {
-    let mut read_buf: io::Result<(ReadStatus, InputEvent)>;
+fn is_event_node(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("event"))
+}
 
-    let file = device.file().as_ref().unwrap().as_raw_fd();
-    let async_fd = AsyncFd::new(file).unwrap();
+fn read_caps(sys_path: &Path) -> DeviceCaps {
+    let read = |kind: &str| {
+        std::fs::read_to_string(sys_path.join("device/capabilities").join(kind))
+            .map(|t| DeviceCaps::parse_bitmask(&t))
+            .unwrap_or_default()
+    };
+    DeviceCaps { keys: read("key"), rel: read("rel"), abs: read("abs"), sw: read("sw") }
+}
 
-    loop {
-        // if abort_rx.try_recv().is_ok() {
-        //     return;
-        // }
+fn info_from_udev(device: &udev::Device) -> Option<DeviceInfo> {
+    let devnode = device.devnode()?;
+    if !is_event_node(devnode) {
+        return None;
+    }
+    let mut info =
+        DeviceInfo::from_properties(devnode.to_path_buf(), device.syspath().to_path_buf(), get_udev_properties(device));
+    // group by the USB device the node belongs to, if any
+    let mut parent = device.parent();
+    while let Some(p) = parent {
+        if p.subsystem().is_some_and(|s| s == "usb") && p.devtype().is_some_and(|t| t == "usb_device") {
+            info.physical_id = p.syspath().to_string_lossy().to_string();
+            break;
+        }
+        parent = p.parent();
+    }
+    info.capabilities = read_caps(device.syspath());
+    Some(info)
+}
 
-        let mut guard = async_fd.readable().await.unwrap();
-        guard.clear_ready();
+struct WatchStop {
+    stop: Arc<AtomicBool>,
+    wake: Arc<crate::platform::EventFd>,
+}
 
-        loop {
-            read_buf = device.next_event(ReadFlag::NORMAL);
-            if read_buf.is_ok() {
-                let mut result = read_buf.ok().unwrap();
-                match result.0 {
-                    ReadStatus::Sync => {
-                        // dropped, need to sync
-                        while result.0 == ReadStatus::Sync {
-                            read_buf = device.next_event(ReadFlag::SYNC);
-                            if read_buf.is_ok() {
-                                result = read_buf.ok().unwrap();
-                            } else {
-                                // something failed, abort sync and carry on
-                                break;
+impl Drop for WatchStop {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.wake.signal();
+    }
+}
+
+pub struct UdevBackend;
+
+impl InputBackend for UdevBackend {
+    fn watch(&self, sink: HotplugSink) -> anyhow::Result<WatchHandle> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(crate::platform::EventFd::new()?);
+        let (init_tx, init_rx) = std::sync::mpsc::channel::<anyhow::Result<()>>();
+
+        let thread_stop = stop.clone();
+        let thread_wake = wake.clone();
+        std::thread::Builder::new().name("map2-udev".into()).spawn(move || {
+            // listen first, then enumerate, so nothing that appears in between is missed;
+            // duplicates are removed by the consumer (keyed by sys_path)
+            let setup = (|| -> anyhow::Result<(udev::MonitorSocket, Vec<DeviceInfo>)> {
+                let monitor = udev::MonitorBuilder::new()?.match_subsystem("input")?.listen()?;
+                let mut enumerator = udev::Enumerator::new()?;
+                enumerator.match_subsystem("input")?;
+                let present = enumerator.scan_devices()?.filter_map(|d| info_from_udev(&d)).collect();
+                Ok((monitor, present))
+            })();
+            let (monitor, present) = match setup {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = init_tx.send(Err(anyhow::anyhow!("failed to watch input devices via udev: {err}")));
+                    return;
+                }
+            };
+            for info in present {
+                sink(HotplugEvent::Add(info));
+            }
+            let _ = init_tx.send(Ok(()));
+
+            let mut fds = [
+                libc::pollfd { fd: monitor.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: thread_wake.raw(), events: libc::POLLIN, revents: 0 },
+            ];
+            while !thread_stop.load(Ordering::SeqCst) {
+                let res = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+                if res < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    crate::logging::warn(format!("udev monitor stopped: {err}"));
+                    return;
+                }
+                if thread_stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                for event in monitor.iter() {
+                    match event.event_type() {
+                        udev::EventType::Add => {
+                            if let Some(info) = info_from_udev(&event.device()) {
+                                sink(HotplugEvent::Add(info));
                             }
                         }
-                    }
-                    ReadStatus::Success => {
-                        ev_handler(result.1);
-                    }
-                }
-            } else {
-                let err = read_buf.err().unwrap();
-                match err.raw_os_error() {
-                    Some(libc::ENODEV) => return,
-                    Some(libc::EWOULDBLOCK) => {
-                        // println!("would block!");
-                        // thread::sleep(time::Duration::from_millis(10));
-                        // thread::yield_now();
-                        break;
-                    }
-                    // Some(libc::EWOULDBLOCK) => {}
-                    _ => {
-                        println!("Reader event polling loop error: {}", err);
-                        std::process::exit(1);
+                        udev::EventType::Remove => {
+                            let device = event.device();
+                            // devnode may already be unset on remove; the sysname still says eventN
+                            let is_event = device
+                                .devnode()
+                                .map(is_event_node)
+                                .unwrap_or_else(|| device.sysname().to_str().is_some_and(|n| n.starts_with("event")));
+                            if is_event {
+                                sink(HotplugEvent::Remove { sys_path: device.syspath().to_path_buf() });
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
-        }
-    }
-}
-
-#[derive(thiserror::Error, Debug)]
-pub enum GrabDeviceError {
-    #[error("Failed to open device '{0}'")]
-    FailedToOpenDevice(String),
-    #[error("Failed to grab device '{0}'")]
-    FailedToGrabDevice(String),
-    #[error("Other")]
-    Other,
-}
-
-pub fn grab_device(
-    fd_path: &Path,
-    ev_handler: Arc<impl Fn(EvdevInputEvent) + Send + Sync + 'static>,
-) -> Result<tokio::task::AbortHandle, GrabDeviceError> {
-    use nix::fcntl::{FcntlArg, OFlag};
-
-    let fd_file = fs::OpenOptions::new()
-        .read(true)
-        .open(&fd_path)
-        .map_err(|err| GrabDeviceError::FailedToOpenDevice(fd_path.to_string_lossy().to_string()))?;
-
-    // let fd_file = pyo3_asyncio::tokio::get_runtime().block_on(async {
-    //         AsyncFd::new(fd_file).unwrap()
-    //     });
-
-    nix::fcntl::fcntl(fd_file.as_raw_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))
-        .map_err(|err| GrabDeviceError::Other)?;
-
-    let mut device = Device::new_from_file(fd_file)
-        .map_err(|err| GrabDeviceError::FailedToOpenDevice(fd_path.to_string_lossy().to_string()))?;
-    device
-        .grab(GrabMode::Grab)
-        .map_err(|err| GrabDeviceError::FailedToGrabDevice(fd_path.to_string_lossy().to_string()))?;
-
-    // spawn tasks for reading devices
-    let handle = pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
-        read_from_device_input_fd_thread_handler(device, ev_handler).await;
-    });
-
-    Ok(handle.abort_handle())
-}
-
-#[pyclass]
-pub struct DeviceMatcher {
-    pub path: Option<MatcherValue>,
-    pub properties: Option<HashMap<String, MatcherValue>>,
-}
-
-pub enum MatcherValue {
-    Str(String),
-    Regex(PyRegex),
-}
-
-impl MatcherValue {
-    pub fn is_match(&self, input: &str) -> bool {
-        match self {
-            MatcherValue::Str(s) => s == input,
-            MatcherValue::Regex(r) => Python::with_gil(|py| r.is_match(py, input)),
-        }
-    }
-}
-
-impl<'source> FromPyObject<'source> for MatcherValue {
-    fn extract_bound(ob: &Bound<'source, PyAny>) -> PyResult<Self> {
-        if let Ok(regex) = ob.extract::<PyRegex>() {
-            return Ok(MatcherValue::Regex(regex));
-        }
-        if let Ok(string) = ob.extract::<String>() {
-            return Ok(MatcherValue::Str(string));
-        }
-        Err(PyTypeError::new_err("Expected type 'str' or 're.Pattern'"))
-    }
-}
-
-impl<'source> FromPyObject<'source> for DeviceMatcher {
-    fn extract_bound(ob: &Bound<'source, PyAny>) -> PyResult<Self> {
-        let dict = ob.downcast::<PyDict>()?;
-
-        let path = dict.get_item("path")?.map(|p| p.extract()).transpose()?;
-        let properties = dict.get_item("properties")?.map(|p| p.extract()).transpose()?;
-
-        Ok(DeviceMatcher { path, properties })
-    }
-}
-
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
-pub struct NativeDeviceInfo {
-    pub fd_path: PathBuf,
-    pub sys_path: PathBuf,
-    pub properties: BTreeMap<String, String>,
-}
-
-pub enum NativeDeviceEvent {
-    AddDevice(NativeDeviceInfo),
-    RemoveDevice(NativeDeviceInfo),
-}
-
-pub fn watch_udev_inputs(
-    matchers: Vec<DeviceMatcher>,
-    ev_handler: Arc<impl Fn(NativeDeviceEvent) + Send + Sync + 'static>,
-    mut exit_rx: tokio::sync::oneshot::Receiver<()>,
-) -> Result<()> {
-    let handle_device_event = move |fd_path: PathBuf| -> Option<NativeDeviceInfo> {
-        if fd_path.is_dir() {
-            return None;
-        }
-
-        let udev = if let Some(v) = udev_info(&fd_path) { v } else { return None };
-        let properties = get_udev_properties(&udev);
-
-        let any_match = matchers.iter().any(|matcher| {
-            matcher.path.as_ref().map_or(true, |pattern| pattern.is_match(&fd_path.to_string_lossy().as_ref()))
-                && matcher.properties.as_ref().map_or(true, |props| {
-                    props
-                        .iter()
-                        .all(|(key, pattern)| properties.get(key).map_or(false, |value| pattern.is_match(value)))
-                })
-        });
-
-        if !any_match {
-            return None;
-        }
-
-        Some(NativeDeviceInfo { fd_path, sys_path: udev.syspath().to_owned(), properties: get_udev_properties(&udev) })
-    };
-
-    // check all devices
-    let mut device_map: HashMap<PathBuf, NativeDeviceInfo> = HashMap::new();
-
-    for entry in WalkDir::new("/dev/input").into_iter().filter_map(Result::ok).filter(|e| !e.file_type().is_file()) {
-        let fd_path = entry.path().to_owned();
-        if let Some(device_info) = handle_device_event(fd_path) {
-            if !device_map.contains_key(&device_info.sys_path) {
-                device_map.insert(device_info.sys_path.clone(), device_info.clone());
-                ev_handler(NativeDeviceEvent::AddDevice(device_info));
-            }
-        }
-    }
-
-    // devices are monitored and hooked up when added/removed, so we need another thread
-    pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
-        let (fs_ev_tx, mut fs_ev_rx) = tokio::sync::mpsc::channel(32);
-
-        let mut watcher: notify::RecommendedWatcher = notify::recommended_watcher(move |res| {
-            futures::executor::block_on(async {
-                let _ = fs_ev_tx.send(res).await;
-            })
         })?;
-        watcher.watch(Path::new("/dev/input"), notify::RecursiveMode::Recursive)?;
 
-        // continuously check if devices are added/removed and handle it
-        tokio::select!(
-            Ok(()) = exit_rx => {
-                return Ok::<_, anyhow::Error>(());
-            },
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(WatchHandle::new(WatchStop { stop, wake })),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(anyhow::anyhow!("udev watch thread exited during setup")),
+        }
+    }
 
-            (_) = async {
-                loop {
-                    if let Some(Ok(event)) = fs_ev_rx.recv().await {
-                        match event.kind {
-                            notify::EventKind::Create(_) => {
-                                let fd_path = event.paths.into_iter().next().unwrap();
-                                if let Some(device_info) = handle_device_event(fd_path) {
-                                    if !device_map.contains_key(&device_info.sys_path) {
-                                        device_map.insert(device_info.sys_path.clone(), device_info.clone());
-                                        ev_handler(NativeDeviceEvent::AddDevice(device_info));
-                                    }
-                                }
+    fn open(&self, info: &DeviceInfo) -> io::Result<Box<dyn InputDevice>> {
+        Ok(Box::new(EvdevInput::open(&info.path)?))
+    }
+
+    fn list(&self) -> anyhow::Result<Vec<DeviceInfo>> {
+        let mut enumerator = udev::Enumerator::new()?;
+        enumerator.match_subsystem("input")?;
+        let mut out: Vec<DeviceInfo> = enumerator.scan_devices()?.filter_map(|d| info_from_udev(&d)).collect();
+        out.sort_by_key(|i| {
+            let n = i.path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("event"));
+            n.and_then(|n| n.parse::<u32>().ok()).unwrap_or(u32::MAX)
+        });
+        Ok(out)
+    }
+}
+
+/// One open evdev node. Field order matters: the `AsyncFd` must deregister before `Device`
+/// closes the fd.
+pub struct EvdevInput {
+    async_fd: Option<AsyncFd<RawFd>>,
+    pending_err: Option<io::Error>,
+    device: Device,
+}
+
+impl EvdevInput {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+        let device = Device::new_from_file(file)?;
+        Ok(EvdevInput { async_fd: None, pending_err: None, device })
+    }
+
+    fn raw_fd(&self) -> io::Result<RawFd> {
+        self.device.file().as_ref().map(|f| f.as_raw_fd()).ok_or_else(|| io::Error::other("device has no file"))
+    }
+
+    /// Reads everything currently available without blocking.
+    fn drain(device: &Device, out: &mut Vec<EvdevInputEvent>) -> io::Result<()> {
+        loop {
+            match device.next_event(ReadFlag::NORMAL) {
+                Ok((ReadStatus::Success, ev)) => out.push(ev),
+                Ok((ReadStatus::Sync, _syn_dropped)) => {
+                    // forward the resync deltas: they carry releases that happened during the
+                    // overflow, dropping them leaves keys stuck
+                    loop {
+                        match device.next_event(ReadFlag::SYNC) {
+                            Ok((ReadStatus::Sync, ev)) => out.push(ev),
+                            Ok((ReadStatus::Success, ev)) => {
+                                out.push(ev);
+                                break;
                             }
-                            notify::EventKind::Remove(_) => {
-                                let fd_path = event.paths.into_iter().next().unwrap();
-                                if let Some(device_info) = handle_device_event(fd_path) {
-                                    device_map.remove(&device_info.sys_path);
-                                    ev_handler(NativeDeviceEvent::RemoveDevice(device_info));
-                                }
-                            }
-                            _ => { continue; }
-                        };
+                            Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => break,
+                            Err(e) => return Err(e),
+                        }
                     }
                 }
-                anyhow::Ok(())
-            } => {},
-        );
-        Ok(())
-    });
+                Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
 
-    Ok(())
+impl InputDevice for EvdevInput {
+    fn pressed_keys(&self) -> Vec<u16> {
+        (0..EV_KEY::KEY_MAX as u32)
+            .filter(|code| {
+                let code = evdev_rs::util::int_to_event_code(EventType::EV_KEY as u32, *code);
+                matches!(code, EventCode::EV_KEY(_)) && self.device.event_value(&code).unwrap_or(0) != 0
+            })
+            .map(|c| c as u16)
+            .collect()
+    }
+
+    fn grab(&mut self) -> io::Result<()> {
+        self.device.grab(GrabMode::Grab)
+    }
+
+    fn abs_values(&self) -> Vec<(u16, i32)> {
+        (0..evdev_rs::enums::EV_ABS::ABS_MAX as u32)
+            .filter_map(|code| {
+                let ev_code = evdev_rs::util::int_to_event_code(EventType::EV_ABS as u32, code);
+                if !matches!(ev_code, EventCode::EV_ABS(_)) || !self.device.has(&ev_code) {
+                    return None;
+                }
+                self.device.event_value(&ev_code).map(|v| (code as u16, v))
+            })
+            .collect()
+    }
+
+    fn ungrab(&mut self) -> io::Result<()> {
+        self.device.grab(GrabMode::Ungrab)
+    }
+
+    fn read(&mut self) -> BoxFuture<'_, io::Result<Vec<EvdevInputEvent>>> {
+        Box::pin(async move {
+            if let Some(err) = self.pending_err.take() {
+                return Err(err);
+            }
+            if self.async_fd.is_none() {
+                // SAFETY: the fd belongs to `self.device`, which outlives `async_fd` (field order) and
+                // never changes its fd
+                let fd = self.raw_fd()?;
+                self.async_fd = Some(unsafe { AsyncFd::register_with_interest(fd, tokio::io::Interest::READABLE)? });
+            }
+            loop {
+                let mut out = vec![];
+                let res = {
+                    let async_fd = self.async_fd.as_ref().unwrap();
+                    let mut guard = async_fd.readable().await?;
+                    let res = Self::drain(&self.device, &mut out);
+                    if res.is_ok() {
+                        guard.clear_ready();
+                    }
+                    res
+                };
+                if let Err(err) = res {
+                    if out.is_empty() {
+                        return Err(err);
+                    }
+                    // deliver what was read first, report the error on the next call
+                    self.pending_err = Some(err);
+                }
+                if !out.is_empty() {
+                    return Ok(out);
+                }
+            }
+        })
+    }
+}
+
+/// Canonicalises a user-supplied device path (`/dev/input/by-id/...` → `/dev/input/eventN`).
+/// Paths that don't exist (yet) are returned unchanged.
+pub fn canonicalize_device_path(path: &str) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
 }

@@ -75,3 +75,70 @@ where
         None => Ok(None),
     }
 }
+
+/// Levenshtein distance, for "did you mean" hints.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// The closest candidate to `word`, if it is close enough to be a likely typo.
+pub fn suggest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    candidates
+        .iter()
+        .map(|c| (edit_distance(word, c), *c))
+        .filter(|(d, c)| *d <= 2.max(c.len() / 3))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, c)| c)
+}
+
+/// Raises `TypeError` for any kwarg not in `allowed`, with a "did you mean" hint.
+/// `aliases` maps known wrong names to the right one (e.g. `("patterns", "filters")`).
+pub fn check_kwargs(
+    options: &HashMap<String, Bound<PyAny>>,
+    allowed: &[&str],
+    aliases: &[(&str, &str)],
+    ctor: &str,
+) -> PyResult<()> {
+    let mut unknown: Vec<&String> = options.keys().filter(|k| !allowed.contains(&k.as_str())).collect();
+    unknown.sort();
+    if let Some(key) = unknown.first() {
+        let hint = aliases
+            .iter()
+            .find(|(wrong, _)| wrong == key)
+            .map(|(_, right)| *right)
+            .or_else(|| suggest(key, allowed))
+            .map(|s| format!(" (did you mean '{s}'?)"))
+            .unwrap_or_default();
+        if allowed.is_empty() {
+            return Err(PyTypeError::new_err(format!("{ctor}() takes no keyword arguments (got '{key}')")));
+        }
+        return Err(PyTypeError::new_err(format!(
+            "{ctor}() got an unexpected keyword argument '{key}'{hint}; valid arguments: {}",
+            allowed.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggestions() {
+        assert_eq!(suggest("filter", &["filters", "name"]), Some("filters"));
+        assert_eq!(suggest("nmae", &["filters", "name"]), Some("name"));
+        assert_eq!(suggest("zzzzzzzz", &["filters", "name"]), None);
+    }
+}

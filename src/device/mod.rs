@@ -1,4 +1,9 @@
+pub mod backend;
 pub mod device_logging;
+pub mod matcher;
+pub mod py;
+pub mod reading;
+pub mod sources;
 pub(crate) mod virt_device;
 pub mod virtual_input_device;
 pub mod virtual_output_device;

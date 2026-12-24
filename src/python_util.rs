@@ -1,18 +1,35 @@
-use crate::device::virtual_input_device::NativeDeviceInfo;
+use crate::device::backend::DeviceInfo;
 use crate::python::*;
+use pyo3::types::PyList;
 
-pub fn device_info_to_py(py: Python, device_info: &NativeDeviceInfo) -> PyObject {
-    let py_dict = PyDict::new(py);
-    py_dict.set_item("path", PyString::new(py, &device_info.fd_path.to_string_lossy().to_string())).unwrap();
-    py_dict.set_item("sys_path", PyString::new(py, &device_info.sys_path.to_string_lossy().to_string())).unwrap();
-
-    let properties_dict = PyDict::new(py);
-    for (key, value) in &device_info.properties {
-        properties_dict.set_item(PyString::new(py, key), PyString::new(py, value)).unwrap();
+/// The dict passed to hotplug callbacks and returned by `Reader.devices` / `Watcher.devices`.
+///
+/// Keys: `path`, `sys_path`, `properties` (as in 2.x), plus `name`, `phys`, `uniq` (str or None),
+/// `vendor`, `product`, `bustype`, `version` (int) and `kinds` (list of str, e.g. `["keyboard"]`).
+pub fn device_info_to_py(py: Python, info: &DeviceInfo) -> PyObject {
+    let build = || -> PyResult<Bound<PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("path", info.path.to_string_lossy().to_string())?;
+        d.set_item("sys_path", info.sys_path.to_string_lossy().to_string())?;
+        let properties = PyDict::new(py);
+        for (key, value) in &info.properties {
+            properties.set_item(key, value)?;
+        }
+        d.set_item("properties", properties)?;
+        d.set_item("name", info.name.clone())?;
+        d.set_item("phys", info.phys.clone())?;
+        d.set_item("uniq", info.uniq.clone())?;
+        d.set_item("vendor", info.vendor)?;
+        d.set_item("product", info.product)?;
+        d.set_item("bustype", info.bustype)?;
+        d.set_item("version", info.version)?;
+        d.set_item("kinds", PyList::new(py, info.kinds())?)?;
+        Ok(d)
+    };
+    match build() {
+        Ok(d) => d.into_any().unbind(),
+        Err(_) => py.None(),
     }
-    py_dict.set_item("properties", properties_dict).unwrap();
-
-    py_dict.into()
 }
 
 pub struct PyRegex {
@@ -30,7 +47,9 @@ impl PyRegex {
 
 impl<'source> FromPyObject<'source> for PyRegex {
     fn extract_bound(ob: &Bound<'source, PyAny>) -> PyResult<Self> {
-        if ob.get_type().str().is_ok_and(|v| v == "<class 're.Pattern'>") {
+        let py = ob.py();
+        let pattern_type = py.import("re")?.getattr("Pattern")?;
+        if ob.is_instance(&pattern_type)? {
             Ok(PyRegex { inner: ob.clone().unbind() })
         } else {
             Err(PyTypeError::new_err("Expected a Python 're.Pattern' object"))

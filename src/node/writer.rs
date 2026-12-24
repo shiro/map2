@@ -1,39 +1,396 @@
-use super::*;
-#[cfg(not(feature = "integration"))]
-use evdev_rs::enums::EventType::EV_SYN;
-use pyo3::IntoPyObjectExt;
+//! `map2.Writer`: writes events into a virtual (uinput) device.
+//!
+//! Framing: `SYN_REPORT`s coming from upstream are passed through unchanged, so device frames
+//! (mouse `REL_X`+`REL_Y`, multitouch, gamepad axes) stay intact. Events that arrive without a
+//! trailing SYN (synthesised by mappers or `send()`) get one when the queue runs empty, and a
+//! frame is also ended before a second event for the same key, so a tap is never a press and a
+//! release in one frame. There is no pacing sleep.
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
+
+use evdev_rs::enums::{EV_SYN, EventCode, EventType};
 use pythonize::depythonize;
-#[cfg(not(feature = "integration"))]
-use std::sync::mpsc;
-#[cfg(not(feature = "integration"))]
-use std::sync::mpsc::TryRecvError;
 
-use python::*;
-
-use crate::device::virt_device::DeviceCapabilities;
-use crate::device::*;
+use super::*;
+use crate::conversions::{check_kwargs, extract_with_error};
+use crate::device::backend::{self, OutputDevice};
+use crate::device::virt_device::{DEFAULT_ABS_INFO, DeviceCapabilities, is_mt_axis};
+use crate::device::virtual_output_device::DeviceInitPolicy;
+use crate::python::*;
 use crate::xkb::XKBTransformer;
 use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
 use crate::*;
 
-const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-#[derive(derive_new::new)]
-struct State {
-    name: String,
-    ev_tx: tokio::sync::mpsc::Sender<InputEvent>,
-    #[new(default)]
-    prev: HashMap<Uuid, Arc<dyn LinkSrc>>,
+/// Every Writer, weakly: shutdown releases and destroys the ones still alive.
+static WRITERS: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
+
+fn live_writers() -> Vec<Arc<Shared>> {
+    let mut writers = lock(&WRITERS);
+    writers.retain(|w| w.strong_count() > 0);
+    writers.iter().filter_map(|w| w.upgrade()).collect()
 }
 
-#[pyclass]
+/// Flushes, releases every held key and destroys every open Writer; waits until `deadline`.
+/// Needs no GIL.
+pub fn close_all(deadline: std::time::Instant) {
+    let acks: Vec<_> = live_writers()
+        .into_iter()
+        .filter(|w| !w.closed.load(Ordering::SeqCst))
+        .filter_map(|w| {
+            let (ack_tx, ack_rx) = std_mpsc::channel();
+            w.tx.send(WriterMsg::Close(Some(ack_tx))).ok().map(|_| ack_rx)
+        })
+        .collect();
+    for ack in acks {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let _ = ack.recv_timeout(left);
+    }
+}
+
+/// Emergency path (second Ctrl+C during shutdown): queue a release and close on every Writer
+/// without waiting.
+pub fn emergency_release_all() {
+    for w in live_writers() {
+        let _ = w.tx.send(WriterMsg::ReleaseAll);
+        let _ = w.tx.send(WriterMsg::Close(None));
+    }
+}
+
+/// After releasing keys on close, wait this long before destroying the device so programs that
+/// read the uinput node directly see the releases.
+const CLOSE_SETTLE: Duration = Duration::from_millis(20);
+
+pub(crate) enum WriterMsg {
+    Event(InputEvent),
+    /// Key-up for every key this writer holds, then SYN.
+    ReleaseAll,
+    /// Acknowledged once everything queued before it has been written.
+    Flush(std_mpsc::Sender<()>),
+    /// Release everything, destroy the device, stop.
+    Close(Option<std_mpsc::Sender<()>>),
+}
+
+struct Shared {
+    name: String,
+    tx: crate::testing::channel::Sender<WriterMsg>, // [T] testing hook: tracked queue
+    /// Upstream nodes, weakly: links keep their targets alive, not the other way round.
+    prev: Mutex<HashMap<Uuid, std::sync::Weak<dyn LinkSrc>>>,
+    /// `EV_KEY` codes currently pressed on the output device.
+    pressed: Mutex<BTreeSet<u16>>,
+    closed: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn syn_report() -> EvdevInputEvent {
+    EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0)
+}
+
+/// Writes events with correct framing and tracks pressed keys. Pure logic over an
+/// [`OutputDevice`], unit-tested below.
+struct FrameWriter {
+    out: Box<dyn OutputDevice>,
+    shared: Arc<Shared>,
+    /// Something was written since the last SYN_REPORT.
+    dirty: bool,
+    /// Keys written in the current frame.
+    frame_keys: BTreeSet<u16>,
+    write_error_logged: bool,
+}
+
+impl FrameWriter {
+    fn raw_write(&mut self, ev: &EvdevInputEvent) {
+        if let Err(err) = self.out.write(ev)
+            && !self.write_error_logged
+        {
+            crate::logging::warn(format!("Writer '{}': failed to write event: {err}", self.shared.name));
+            self.write_error_logged = true;
+        }
+    }
+
+    fn syn(&mut self) {
+        self.raw_write(&syn_report());
+        self.dirty = false;
+        self.frame_keys.clear();
+    }
+
+    /// Ends the current frame if anything was written since the last SYN.
+    fn end_frame(&mut self) {
+        if self.dirty {
+            self.syn();
+        }
+    }
+
+    fn write(&mut self, ev: &EvdevInputEvent) {
+        match ev.event_code {
+            EventCode::EV_SYN(EV_SYN::SYN_REPORT) => {
+                self.raw_write(ev);
+                self.dirty = false;
+                self.frame_keys.clear();
+            }
+            // pass multitouch protocol A separators through; SYN_DROPPED/SYN_CONFIG mean nothing
+            // on an output device
+            EventCode::EV_SYN(EV_SYN::SYN_MT_REPORT) => {
+                self.raw_write(ev);
+                self.dirty = true;
+            }
+            EventCode::EV_SYN(_) => {}
+            EventCode::EV_KEY(key) => {
+                let code = key as u16;
+                if self.frame_keys.contains(&code) {
+                    self.syn();
+                }
+                self.raw_write(ev);
+                self.dirty = true;
+                self.frame_keys.insert(code);
+                let mut pressed = lock(&self.shared.pressed);
+                match ev.value {
+                    1 => {
+                        pressed.insert(code);
+                    }
+                    0 => {
+                        pressed.remove(&code);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {
+                self.raw_write(ev);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Returns whether anything was released.
+    fn release_all(&mut self) -> bool {
+        let pressed: Vec<u16> = std::mem::take(&mut *lock(&self.shared.pressed)).into_iter().collect();
+        if pressed.is_empty() {
+            return false;
+        }
+        self.end_frame();
+        for code in pressed {
+            let code = evdev_rs::util::int_to_event_code(EventType::EV_KEY as u32, code as u32);
+            self.raw_write(&EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &code, 0));
+            self.dirty = true;
+        }
+        self.syn();
+        true
+    }
+}
+
+async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>) {
+    let mut closing: Option<Option<std_mpsc::Sender<()>>> = None;
+    while closing.is_none() {
+        // all senders gone (unreachable writer): close
+        let Some(first) = rx.recv().await else {
+            closing = Some(None);
+            break;
+        };
+        // [T] testing hook: tokens are kept until the batch is written
+        let mut batch = vec![first];
+        while let Some(m) = rx.try_recv() {
+            batch.push(m);
+        }
+        let mut tokens = Vec::with_capacity(batch.len());
+        for (msg, token) in batch {
+            tokens.push(token);
+            if closing.is_some() {
+                continue;
+            }
+            match msg {
+                WriterMsg::Event(InputEvent::Raw(ev)) => fw.write(&ev),
+                #[allow(unreachable_patterns)]
+                WriterMsg::Event(_) => {}
+                WriterMsg::ReleaseAll => {
+                    fw.release_all();
+                }
+                WriterMsg::Flush(ack) => {
+                    fw.end_frame();
+                    let _ = ack.send(());
+                }
+                WriterMsg::Close(ack) => closing = Some(ack),
+            }
+        }
+        fw.end_frame();
+        drop(tokens);
+    }
+
+    fw.shared.closed.store(true, Ordering::SeqCst);
+    fw.end_frame();
+    if fw.release_all() && !crate::testing::memory_backend() {
+        tokio::time::sleep(CLOSE_SETTLE).await;
+    }
+    drop(fw); // destroys the uinput device
+    if let Some(Some(ack)) = closing {
+        let _ = ack.send(());
+    }
+}
+
+/// [T] testing hook: inside a `map2.testing.session()` without a custom output backend, record
+/// into the testing memory instead of creating a uinput device.
+struct TestingMemoryOutput {
+    id: Uuid,
+}
+
+impl OutputDevice for TestingMemoryOutput {
+    fn write(&mut self, ev: &EvdevInputEvent) -> std::io::Result<()> {
+        crate::testing::memory::record(&self.id, ev.clone());
+        Ok(())
+    }
+}
+
+const CAPABILITY_KEYS: &[&str] = &["keys", "buttons", "rel", "abs"];
+const ABS_SPEC_KEYS: &[&str] = &["value", "min", "max", "fuzz", "flat", "resolution"];
+
+fn unknown_key(what: &str, key: &str, valid: &[&str]) -> PyErr {
+    let hint = crate::conversions::suggest(key, valid).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
+    PyTypeError::new_err(format!("unknown {what} key '{key}'{hint}; valid keys: {}", valid.join(", ")))
+}
+
+/// Rejects unknown keys in the capabilities dict and in absolute axis specs.
+fn check_capability_keys(value: &Bound<PyAny>) -> PyResult<()> {
+    let Ok(dict) = value.downcast::<PyDict>() else { return Ok(()) };
+    for (k, v) in dict.iter() {
+        let Ok(k) = k.extract::<String>() else { continue };
+        if !CAPABILITY_KEYS.contains(&k.as_str()) {
+            return Err(unknown_key("capabilities", &k, CAPABILITY_KEYS));
+        }
+        if k == "abs"
+            && let Ok(axes) = v.downcast::<PyDict>()
+        {
+            for (_, spec) in axes.iter() {
+                if let Ok(spec) = spec.downcast::<PyDict>() {
+                    for sk in spec.keys() {
+                        let sk: String = sk.extract().unwrap_or_default();
+                        if !ABS_SPEC_KEYS.contains(&sk.as_str()) {
+                            return Err(unknown_key("absolute axis spec", &sk, ABS_SPEC_KEYS));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_capabilities(value: &Bound<PyAny>) -> PyResult<DeviceCapabilities> {
+    check_capability_keys(value)?;
+    let spec: capabilities::Capabilities = depythonize(value).map_err(|err| {
+        PyTypeError::new_err(format!(
+            "invalid 'capabilities': {err}; expected a dict like {{\"keys\": True, \"buttons\": True, \"rel\": True, \
+             \"abs\": True | {{\"X\": {{\"min\": 0, \"max\": 255}}}}}}"
+        ))
+    })?;
+    let mut caps = DeviceCapabilities::new();
+    if spec.keys {
+        caps.enable_all_keyboard();
+    }
+    if spec.buttons {
+        caps.enable_all_buttons();
+    }
+    if spec.rel {
+        caps.enable_all_rel();
+    }
+    match spec.abs {
+        capabilities::Abs::Bool(true) => caps.enable_all_abs(),
+        capabilities::Abs::Bool(false) => {}
+        capabilities::Abs::Specification(axes) => {
+            for (key, value) in axes.iter() {
+                let tag = parse_abs_tag(key)
+                    .map_err(|_| PyValueError::new_err(format!("invalid absolute axis '{key}' in 'capabilities'")))?;
+                let info = match value {
+                    capabilities::AbsSpec::Bool(true) => {
+                        if is_mt_axis(tag) {
+                            return Err(PyValueError::new_err(format!(
+                                "multitouch axis '{key}' needs an explicit range, e.g. {{\"min\": 0, \"max\": 9}}"
+                            )));
+                        }
+                        DEFAULT_ABS_INFO
+                    }
+                    capabilities::AbsSpec::Bool(false) => continue,
+                    capabilities::AbsSpec::AbsInfo(x) => x.clone().into_evdev(),
+                };
+                if info.minimum > info.maximum {
+                    return Err(PyValueError::new_err(format!("axis '{key}': min must not be greater than max")));
+                }
+                if tag == evdev_rs::enums::EV_ABS::ABS_MT_SLOT && info.maximum > 99 {
+                    return Err(PyValueError::new_err(format!("axis '{key}': max must be at most 99 (kernel limit)")));
+                }
+                caps.enable_abs(tag, info);
+            }
+        }
+    }
+    Ok(caps)
+}
+
+/// `clone_from=` accepts a path, a `Device`, or a `Reader` (its first device).
+fn clone_source_path(value: &Bound<PyAny>) -> PyResult<String> {
+    if let Ok(path) = value.extract::<String>() {
+        return Ok(path);
+    }
+    if let Ok(device) = value.downcast::<crate::device::py::DevicePy>() {
+        return Ok(device.borrow().shared().info.path.to_string_lossy().to_string());
+    }
+    if value.downcast::<Reader>().is_ok() {
+        let devices = value.getattr("devices")?;
+        let first = devices.try_iter()?.next().transpose()?.ok_or_else(|| {
+            crate::error::device_err(
+                crate::error::Map2Exc::DeviceNotFound,
+                "clone_from: the Reader has no open device to clone",
+                None,
+                None,
+            )
+        })?;
+        return first.getattr("path")?.extract();
+    }
+    Err(PyTypeError::new_err(format!(
+        "'clone_from' expects a device path, a Device or a Reader, not {}",
+        crate::conversions::get_py_type(value)
+    )))
+}
+
+const WRITER_KWARGS: &[&str] =
+    &["name", "device_name", "capabilities", "clone_from", "model", "layout", "variant", "options"];
+
+fn key_name(code: u16) -> String {
+    crate::device::py::key_name(code)
+}
+
+/// Writes events into a virtual output device
+#[pyclass(module = "map2", weakref)]
 pub struct Writer {
     pub id: Uuid,
     transformer: Arc<XKBTransformer>,
-    state: Arc<Mutex<State>>,
-    exit_tx: tokio::sync::mpsc::Sender<()>,
-    #[cfg(feature = "integration")]
-    ev_rx: tokio::sync::mpsc::Receiver<InputEvent>,
+    shared: Arc<Shared>,
+}
+
+impl Writer {
+    fn enqueue(&self, msg: WriterMsg) -> PyResult<()> {
+        if self.shared.closed.load(Ordering::SeqCst) {
+            return Err(crate::error::node_closed(format!("Writer '{}'", self.shared.name)));
+        }
+        self.shared.tx.send(msg).map_err(|_| crate::error::node_closed(format!("Writer '{}'", self.shared.name)))
+    }
+
+    /// Enqueues `msg` (which carries the ack sender) and waits for the ack.
+    fn request(
+        &self,
+        py: Python,
+        timeout: f64,
+        make: impl FnOnce(std_mpsc::Sender<()>) -> WriterMsg,
+    ) -> PyResult<bool> {
+        let (ack_tx, ack_rx) = std_mpsc::channel();
+        self.enqueue(make(ack_tx))?;
+        let timeout = Duration::from_secs_f64(timeout.max(0.0));
+        Ok(py.allow_threads(move || ack_rx.recv_timeout(timeout).is_ok()))
+    }
 }
 
 #[pymethods]
@@ -45,6 +402,8 @@ impl Writer {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
+        check_kwargs(&options, WRITER_KWARGS, &[], "Writer")?;
+        crate::shutdown::install_signal_handlers(py);
 
         let name = extract_with_error::<String>(&options, "name")?
             .unwrap_or_else(|| format!("Writer {}", node_util::get_id_and_incremen(&ID_COUNTER)));
@@ -55,213 +414,179 @@ impl Writer {
         let kbd_variant = extract_with_error::<String>(&options, "variant")?;
         let kbd_options = extract_with_error::<String>(&options, "options")?;
 
-        let mut capabilities = DeviceCapabilities::new();
-        if let Some(_capabilities) = options.get("capabilities") {
-            let _capabilities: capabilities::Capabilities = depythonize(_capabilities)
-                .map_err(|_| PyRuntimeError::new_err("object 'capabilities' did not match the schema"))?;
-
-            if _capabilities.keys {
-                capabilities.enable_all_keyboard();
-            }
-            if _capabilities.buttons {
-                capabilities.enable_all_buttons();
-            }
-            if _capabilities.rel {
-                capabilities.enable_all_rel();
-            }
-            match _capabilities.abs {
-                capabilities::Abs::Bool(x) if x => capabilities.enable_all_abs(),
-                capabilities::Abs::Specification(x) => {
-                    for (key, value) in x.iter() {
-                        let tag = parse_abs_tag(key).map_err(|_| PyRuntimeError::new_err("invalid key '{key}'"))?;
-
-                        if let Some(abs_info) = match value {
-                            &capabilities::AbsSpec::Bool(x) if x => Some(capabilities::AbsInfo {
-                                value: 128,
-                                minimum: 0,
-                                maximum: 255,
-                                fuzz: 0,
-                                flat: 0,
-                                resolution: 0,
-                            }),
-                            capabilities::AbsSpec::AbsInfo(x) => Some(x.clone()),
-                            _ => None,
-                        } {
-                            capabilities.enable_abs(tag, abs_info.into_evdev());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        } else {
-            capabilities.enable_all_keyboard();
-            capabilities.enable_all_buttons();
-            capabilities.enable_all_rel();
-        }
-
         let device_init_policy = match options.get("clone_from") {
-            Some(_existing_dev_fd) => {
-                let existing_dev_fd = _existing_dev_fd
-                    .extract::<String>()
-                    .map_err(|_| PyRuntimeError::new_err("the 'clone_from' option must be a string"))?;
-
-                if options.get("capabilities").is_some() {
-                    return Err(PyRuntimeError::new_err("expected only one of: 'clone_from', 'capabilities'"));
+            Some(existing) => {
+                if options.contains_key("capabilities") {
+                    return Err(PyTypeError::new_err("expected only one of: 'clone_from', 'capabilities'"));
                 }
-
-                virtual_output_device::DeviceInitPolicy::CloneExistingDevice {
-                    name: device_name,
-                    fd_path: existing_dev_fd,
-                }
+                let fd_path = clone_source_path(existing)?;
+                DeviceInitPolicy::CloneExistingDevice { name: device_name, fd_path }
             }
-            None => virtual_output_device::DeviceInitPolicy::NewDevice(
-                device_name.unwrap_or("Virtual map2 output".to_string()),
-                capabilities,
-            ),
+            None => {
+                let caps = match options.get("capabilities") {
+                    Some(spec) => parse_capabilities(spec)?,
+                    None => {
+                        let mut caps = DeviceCapabilities::new();
+                        caps.enable_all_keyboard();
+                        caps.enable_all_buttons();
+                        caps.enable_all_rel();
+                        caps
+                    }
+                };
+                DeviceInitPolicy::NewDevice(device_name.unwrap_or("Virtual map2 output".to_string()), caps)
+            }
         };
 
-        let kbd_model = options.get("model").and_then(|x| x.extract().ok());
-        let kbd_layout = options.get("layout").and_then(|x| x.extract().ok());
-        let kbd_variant = options.get("variant").and_then(|x| x.extract().ok());
-        let kbd_options = options.get("options").and_then(|x| x.extract().ok());
         let transformer = XKB_TRANSFORMER_REGISTRY
             .get(&TransformerParams::new(kbd_model, kbd_layout, kbd_variant, kbd_options))
-            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+            .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
 
         let id = Uuid::new_v4();
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel::<InputEvent>(255);
-        let (exit_tx, mut exit_rx) = tokio::sync::mpsc::channel::<()>(32);
-        let state = Arc::new(Mutex::new(State::new(name, ev_tx)));
 
-        #[cfg(not(feature = "integration"))]
-        {
-            // grab udev device
-            let mut output_device = virtual_output_device::init_virtual_output_device(&device_init_policy)
-                .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        // [T] testing hook: memory output inside map2.testing.session()
+        let out: Box<dyn OutputDevice> = if crate::testing::memory_backend() && !backend::has_custom_output_backend() {
+            Box::new(TestingMemoryOutput { id })
+        } else {
+            {
+                let target = match &device_init_policy {
+                    DeviceInitPolicy::CloneExistingDevice { fd_path, .. } => std::path::PathBuf::from(fd_path),
+                    DeviceInitPolicy::NewDevice(..) => std::path::PathBuf::from("/dev/uinput"),
+                };
+                backend::output_backend()
+                    .create(&device_init_policy)
+                    .map_err(|err| crate::error::device_err_from_anyhow(&target, &err))?
+            }
+        };
 
-            get_runtime().spawn(async move {
-                loop {
-                    let ev = match ev_rx.recv().await {
-                        Some(v) => v,
-                        None => return,
-                    };
+        // [T] testing hook: tracked input queue (in-flight tokens + stats)
+        let stats = crate::testing::stats::register(name.clone());
+        let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(stats);
+        let shared = Arc::new(Shared {
+            name,
+            tx,
+            prev: Mutex::new(HashMap::new()),
+            pressed: Mutex::new(BTreeSet::new()),
+            closed: AtomicBool::new(false),
+        });
+        lock(&WRITERS).push(Arc::downgrade(&shared));
+        let fw = FrameWriter {
+            out,
+            shared: shared.clone(),
+            dirty: false,
+            frame_keys: BTreeSet::new(),
+            write_error_logged: false,
+        };
+        get_runtime().spawn(writer_task(fw, rx));
 
-                    if let Ok(()) = exit_rx.try_recv() {
-                        return;
-                    }
-
-                    let ev = match &ev {
-                        InputEvent::Raw(ev) => ev,
-                    };
-                    let mut syn = SYN_REPORT.clone();
-                    syn.time.tv_sec = ev.time.tv_sec;
-                    syn.time.tv_usec = ev.time.tv_usec;
-
-                    #[cfg(not(feature = "integration"))]
-                    {
-                        let _ = output_device.send(&ev);
-                        let _ = output_device.send(&syn);
-                    }
-
-                    // this is a hack that stops successive events to not get registered
-                    if let EventCode::EV_KEY(_) = ev.event_code {
-                        tokio::time::sleep(Duration::from_millis(1)).await;
-                    }
-                }
-            });
-        }
-
-        let _self = Py::new(
-            py,
-            Self {
-                id,
-                state,
-                exit_tx,
-                transformer,
-                #[cfg(feature = "integration")]
-                ev_rx,
-            },
-        )?;
-        Ok(_self)
+        Py::new(py, Self { id, shared, transformer })
     }
 
+    /// Links `node` to this writer (same as `node.link_to(writer)`).
     pub fn link_from(this: Bound<'_, Self>, target: &PyBound<PyAny>) -> PyResult<()> {
         Writer::get_link(this).py_link_from(target)
     }
 
+    /// Removes the link from `node`; returns whether it existed.
     pub fn unlink_from(this: Bound<'_, Self>, target: &PyBound<PyAny>) -> PyResult<bool> {
         Writer::get_link(this).py_unlink_from(target)
     }
 
+    /// Removes all links from upstream nodes.
     pub fn unlink_from_all(this: Bound<'_, Self>) {
         Writer::get_link(this).py_unlink_from_all();
     }
 
+    /// Removes all links (same as `unlink_from_all()`).
     pub fn unlink_all(this: Bound<'_, Self>) {
         Writer::unlink_from_all(this);
     }
 
+    /// The node name.
     pub fn name(&self) -> String {
-        self.state.lock().unwrap().name.clone()
+        self.shared.name.clone()
     }
 
+    /// The nodes linked to this writer.
     pub fn prev(&self, py: Python) -> Vec<PyObject> {
-        self.state.lock().unwrap().prev.values().map(|v| v.py_object().clone_ref(py).into_any()).collect()
+        lock(&self.shared.prev)
+            .values()
+            .filter_map(|v| v.upgrade())
+            .map(|v| v.py_object().clone_ref(py).into_any())
+            .collect()
     }
 
-    pub fn send(&mut self, val: String) -> PyResult<()> {
+    /// Writes a key sequence. Raises `map2.ParseError` for an invalid sequence and `map2.NodeClosed`
+    /// after `close()`.
+    pub fn send(&self, val: String) -> PyResult<()> {
         let actions = parse_key_sequence(val.as_str(), Some(&self.transformer))
-            .map_err(|err| ApplicationError::KeySequenceParse(err.to_string()).into_py())?
+            .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();
 
-        let state = self.state.lock().unwrap();
         for action in actions {
-            state
-                .ev_tx
-                .try_send(InputEvent::Raw(action.to_input_ev()))
-                .expect(&ApplicationError::TooManyEvents.to_string());
+            self.enqueue(WriterMsg::Event(InputEvent::Raw(action.to_input_ev())))?;
         }
         Ok(())
     }
 
-    #[cfg(feature = "integration")]
-    pub fn __test__read_ev(&mut self) -> PyResult<Option<String>> {
-        match self.ev_rx.try_recv().ok() {
-            Some(ev) => {
-                let ev = match ev {
-                    InputEvent::Raw(ev) => ev,
-                };
-                Ok(Some(serde_json::to_string(&ev).unwrap()))
-            }
-            None => Ok(None),
+    /// Keys currently held on the output device, e.g. `["left_ctrl", "a"]`.
+    #[getter]
+    pub fn pressed_keys(&self) -> Vec<String> {
+        lock(&self.shared.pressed).iter().map(|c| key_name(*c)).collect()
+    }
+
+    /// Whether the writer was closed.
+    #[getter]
+    pub fn closed(&self) -> bool {
+        self.shared.closed.load(Ordering::SeqCst)
+    }
+
+    /// Releases every key this writer holds (after the events already queued). Returns once
+    /// the releases are written, or after `timeout` seconds.
+    #[pyo3(signature = (timeout=1.0))]
+    pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<bool> {
+        self.enqueue(WriterMsg::ReleaseAll)?;
+        self.request(py, timeout, WriterMsg::Flush)
+    }
+
+    /// Waits until every event queued so far is written. Returns `False` on timeout.
+    #[pyo3(signature = (timeout=1.0))]
+    pub fn flush(&self, py: Python, timeout: f64) -> PyResult<bool> {
+        self.request(py, timeout, WriterMsg::Flush)
+    }
+
+    /// Writes what is queued, releases every held key and destroys the virtual device.
+    /// Idempotent; afterwards `send()` raises.
+    #[pyo3(signature = (timeout=1.0))]
+    pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
+        if self.shared.closed.load(Ordering::SeqCst) {
+            return Ok(());
         }
+        let _ = self.request(py, timeout, |ack| WriterMsg::Close(Some(ack)));
+        self.shared.closed.store(true, Ordering::SeqCst);
+        Ok(())
     }
 }
 
 impl Writer {
     pub fn get_link(this: Bound<'_, Self>) -> Arc<dyn LinkDst> {
         let obj = Arc::new(this.clone().unbind().into_any());
-        let this = this.downcast::<Writer>().unwrap().borrow();
-        Arc::new(WriterLink::new(this.id, this.state.clone(), obj))
+        let this = this.borrow();
+        Arc::new(WriterLink { id: this.id, shared: this.shared.clone(), py_object: obj })
     }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        let _ = self.exit_tx.send(());
-        self.state
-            .lock()
-            .unwrap()
-            .ev_tx
-            .try_send(InputEvent::Raw(SYN_REPORT.clone()))
-            .expect(&ApplicationError::TooManyEvents.to_string());
+        // non-blocking: the task releases held keys and destroys the device ([T] quiet: the writer may
+        // already be closed, e.g. by map2.shutdown(); that's not a dropped event)
+        let _ = self.shared.tx.send_quiet(WriterMsg::Close(None));
     }
 }
 
-#[derive(Clone, derive_new::new)]
+#[derive(Clone)]
 pub struct WriterLink {
     id: Uuid,
-    state: Arc<Mutex<State>>,
+    shared: Arc<Shared>,
     py_object: Arc<PyObject>,
 }
 
@@ -270,26 +595,115 @@ impl LinkDst for WriterLink {
         &self.id
     }
     fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()> {
-        let mut state = self.state.lock().unwrap();
-        state.prev.insert(*node.id(), node);
+        lock(&self.shared.prev).insert(*node.id(), Arc::downgrade(&node));
         Ok(())
     }
     fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.lock().unwrap().prev.remove(id).is_some())
+        Ok(lock(&self.shared.prev).remove(id).is_some())
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
-        self.state.lock().unwrap().ev_tx.try_send(ev).map_err(|err| ApplicationError::TooManyEvents.into_py())?;
-        Ok(())
+        self.shared.tx.send(WriterMsg::Event(ev)).map_err(|_| anyhow!("Writer '{}' is closed", self.shared.name))
     }
     fn py_object(&self) -> Arc<PyObject> {
         self.py_object.clone()
     }
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let mut state = self.state.lock().unwrap();
-        state.prev.drain().map(|(_, v)| v).collect()
+        lock(&self.shared.prev).drain().filter_map(|(_, v)| v.upgrade()).collect()
     }
     fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let mut state = self.state.lock().unwrap();
-        state.prev.values().cloned().collect()
+        lock(&self.shared.prev).values().filter_map(|v| v.upgrade()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evdev_rs::enums::{EV_KEY, EV_REL};
+
+    struct Rec(Arc<Mutex<Vec<(EventCode, i32)>>>);
+    impl OutputDevice for Rec {
+        fn write(&mut self, ev: &EvdevInputEvent) -> std::io::Result<()> {
+            self.0.lock().unwrap().push((ev.event_code, ev.value));
+            Ok(())
+        }
+    }
+
+    type Recorded = Arc<Mutex<Vec<(EventCode, i32)>>>;
+
+    fn fw() -> (FrameWriter, Recorded) {
+        let rec = Arc::new(Mutex::new(vec![]));
+        let stats = crate::testing::stats::register("test writer");
+        let (tx, _rx) = crate::testing::channel::unbounded::<WriterMsg>(stats);
+        let shared = Arc::new(Shared {
+            name: "w".into(),
+            tx,
+            prev: Mutex::new(HashMap::new()),
+            pressed: Mutex::new(BTreeSet::new()),
+            closed: AtomicBool::new(false),
+        });
+        let fw = FrameWriter {
+            out: Box::new(Rec(rec.clone())),
+            shared,
+            dirty: false,
+            frame_keys: BTreeSet::new(),
+            write_error_logged: false,
+        };
+        (fw, rec)
+    }
+
+    fn ev(code: EventCode, value: i32) -> EvdevInputEvent {
+        EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &code, value)
+    }
+    const SYN: EventCode = EventCode::EV_SYN(EV_SYN::SYN_REPORT);
+    const A: EventCode = EventCode::EV_KEY(EV_KEY::KEY_A);
+
+    #[test]
+    fn device_frames_pass_through_unchanged() {
+        let (mut w, rec) = fw();
+        let x = EventCode::EV_REL(EV_REL::REL_X);
+        let y = EventCode::EV_REL(EV_REL::REL_Y);
+        for e in [ev(x, 1), ev(y, 2), ev(SYN, 0)] {
+            w.write(&e);
+        }
+        w.end_frame();
+        assert_eq!(*rec.lock().unwrap(), vec![(x, 1), (y, 2), (SYN, 0)], "no extra SYN, no split frame");
+    }
+
+    #[test]
+    fn synthetic_events_get_a_syn_and_taps_are_split() {
+        let (mut w, rec) = fw();
+        w.write(&ev(A, 1));
+        w.write(&ev(A, 0));
+        w.end_frame();
+        w.end_frame();
+        assert_eq!(*rec.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
+    }
+
+    #[test]
+    fn release_all_releases_held_keys() {
+        let (mut w, rec) = fw();
+        let ctrl = EventCode::EV_KEY(EV_KEY::KEY_LEFTCTRL);
+        for e in [ev(ctrl, 1), ev(A, 1), ev(SYN, 0), ev(A, 2), ev(SYN, 0)] {
+            w.write(&e);
+        }
+        rec.lock().unwrap().clear();
+        assert!(w.release_all());
+        assert_eq!(*rec.lock().unwrap(), vec![(ctrl, 0), (A, 0), (SYN, 0)]);
+        assert!(!w.release_all(), "nothing left");
+        assert!(lock(&w.shared.pressed).is_empty());
+    }
+
+    #[test]
+    fn syn_dropped_is_not_written() {
+        let (mut w, rec) = fw();
+        w.write(&ev(EventCode::EV_SYN(EV_SYN::SYN_DROPPED), 0));
+        w.end_frame();
+        assert!(rec.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn key_names() {
+        assert_eq!(key_name(EV_KEY::KEY_LEFTCTRL as u16), "left_ctrl");
+        assert_eq!(key_name(EV_KEY::BTN_LEFT as u16), "btn_left");
     }
 }

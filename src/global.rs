@@ -1,11 +1,6 @@
 use crate::xkb_transformer_registry::TransformerParams;
-use crate::*;
+use std::sync::{LazyLock, RwLock};
 
-lazy_static! {
-    pub static ref DEFAULT_TRANSFORMER_PARAMS: RwLock<TransformerParams> = RwLock::new(TransformerParams::default());
-}
-
-#[cfg(feature = "integration")]
-lazy_static! {
-    pub static ref TEST_PIPE: Mutex<Vec<testing::TestEvent>> = Mutex::new(vec![]);
-}
+/// Keyboard layout parameters used when a node isn't given its own (`map2.default(...)`).
+pub static DEFAULT_TRANSFORMER_PARAMS: LazyLock<RwLock<TransformerParams>> =
+    LazyLock::new(|| RwLock::new(TransformerParams::default()));

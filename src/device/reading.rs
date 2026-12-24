@@ -1,0 +1,792 @@
+//! Reading one input device: grab modes, key tracking, synthetic releases on disconnect.
+//!
+//! Backend-independent: works on any [`InputDevice`], so the in-memory test devices go through
+//! exactly the same logic as real evdev nodes.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use arc_swap::ArcSwap;
+
+use evdev_rs::TimeVal;
+use evdev_rs::enums::{EV_SYN, EventCode};
+
+use crate::EvdevInputEvent;
+use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
+use crate::node::state::SourceId;
+use crate::python::*;
+
+/// How long `grab="when_idle"` waits for held keys to be released before grabbing anyway.
+pub const WHEN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long events are held back while `on_connect` runs.
+pub const ON_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrabMode {
+    /// Grab once no key on the device is held (default).
+    WhenIdle,
+    /// Grab right away.
+    Immediate,
+    /// Never grab: read-only, events also reach the desktop.
+    ReadOnly,
+}
+
+impl GrabMode {
+    /// Parses the `grab=` kwarg: `"when_idle"`, `"immediate"`, `False`, or `True` (= `"immediate"`).
+    pub fn from_py(value: Option<&Bound<PyAny>>) -> PyResult<Self> {
+        let Some(value) = value else { return Ok(GrabMode::WhenIdle) };
+        if let Ok(b) = value.downcast::<pyo3::types::PyBool>() {
+            return Ok(if b.is_true() { GrabMode::Immediate } else { GrabMode::ReadOnly });
+        }
+        if let Ok(s) = value.extract::<String>() {
+            return match s.as_str() {
+                "when_idle" => Ok(GrabMode::WhenIdle),
+                "immediate" => Ok(GrabMode::Immediate),
+                _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "invalid grab mode '{s}', expected \"when_idle\", \"immediate\" or False"
+                ))),
+            };
+        }
+        Err(PyTypeError::new_err(format!(
+            "'grab' expects \"when_idle\", \"immediate\" or a bool, not {}",
+            crate::conversions::get_py_type(value)
+        )))
+    }
+}
+
+/// Why a device stopped delivering events.
+#[derive(Debug)]
+pub enum EndReason {
+    /// Closed by map2 (reader closed, udev remove, shutdown).
+    Stopped,
+    /// The device node went away (`ENODEV`).
+    Gone,
+    /// A read error other than `ENODEV`.
+    Error(io::Error),
+    /// Grabbing failed (`grab="when_idle"` grabs after the device was connected).
+    GrabFailed(DeviceOpenError),
+}
+
+/// A failure to open or grab a device; keeps the original OS error (for errno and chaining).
+#[derive(Debug)]
+pub struct DeviceOpenError {
+    /// "failed to open" / "failed to grab"
+    pub what: &'static str,
+    pub path: std::path::PathBuf,
+    pub source: io::Error,
+}
+
+impl std::fmt::Display for DeviceOpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} '{}': {}{}",
+            self.what,
+            self.path.display(),
+            self.source,
+            crate::error::device_errno_hint(self.source.raw_os_error())
+        )
+    }
+}
+
+impl DeviceOpenError {
+    pub fn to_py(&self) -> PyErr {
+        crate::error::device_err_from_io(self.what, &self.path, &self.source)
+    }
+}
+
+fn grab_error(info: &DeviceInfo, err: io::Error) -> DeviceOpenError {
+    DeviceOpenError { what: "failed to grab", path: info.path.clone(), source: err }
+}
+
+/// Opens (and for `Immediate`, or `WhenIdle` with no key held, grabs) a device. Retries a few
+/// times on `EACCES`: udev/logind may apply permissions a moment after the device appears.
+/// Returns the device and whether it is grabbed.
+pub fn open_device(
+    backend: &dyn InputBackend,
+    info: &DeviceInfo,
+    mode: GrabMode,
+) -> Result<(Box<dyn InputDevice>, bool), DeviceOpenError> {
+    let mut delay = Duration::from_millis(50);
+    let mut dev = loop {
+        match backend.open(info) {
+            Ok(dev) => break dev,
+            Err(err)
+                if matches!(err.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM))
+                    && delay <= Duration::from_millis(800) =>
+            {
+                std::thread::sleep(delay);
+                delay *= 2;
+            }
+            Err(err) => {
+                return Err(DeviceOpenError { what: "failed to open", path: info.path.clone(), source: err });
+            }
+        }
+    };
+    let grab_now = match mode {
+        GrabMode::Immediate => true,
+        GrabMode::WhenIdle => dev.pressed_keys().is_empty(),
+        GrabMode::ReadOnly => false,
+    };
+    if grab_now {
+        dev.grab().map_err(|err| grab_error(info, err))?;
+    }
+    Ok((dev, grab_now))
+}
+
+fn now_timeval() -> TimeVal {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    TimeVal::new(now.as_secs() as _, now.subsec_micros() as _)
+}
+
+/// Tracks which keys this device forwarded as pressed, and drops repeats/releases of keys it
+/// never forwarded (held before the grab, or while waiting for idle).
+#[derive(Default)]
+pub struct KeyTracker {
+    down: BTreeSet<u16>,
+}
+
+impl KeyTracker {
+    /// Returns `false` if the event must not be forwarded.
+    pub fn filter(&mut self, ev: &EvdevInputEvent) -> bool {
+        if let EventCode::EV_KEY(key) = ev.event_code {
+            let code = key as u16;
+            return match ev.value {
+                1 => {
+                    self.down.insert(code);
+                    true
+                }
+                0 => self.down.remove(&code),
+                _ => self.down.contains(&code),
+            };
+        }
+        true
+    }
+
+    /// Key-ups for everything still down, followed by one `SYN_REPORT` (empty if nothing is down).
+    pub fn release_all(&mut self) -> Vec<EvdevInputEvent> {
+        let time = now_timeval();
+        let mut out: Vec<EvdevInputEvent> = std::mem::take(&mut self.down)
+            .into_iter()
+            .map(|code| {
+                let code = evdev_rs::util::int_to_event_code(evdev_rs::enums::EventType::EV_KEY as u32, code as u32);
+                EvdevInputEvent::new(&time, &code, 0)
+            })
+            .collect();
+        if !out.is_empty() {
+            out.push(EvdevInputEvent::new(&time, &EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0));
+        }
+        out
+    }
+}
+
+type Next = std::collections::HashMap<uuid::Uuid, Arc<dyn crate::node::LinkDst>>;
+
+/// Sends an event downstream on behalf of `source`.
+fn send_from(dst: &Arc<dyn crate::node::LinkDst>, ev: crate::event::InputEvent, source: SourceId) {
+    let _ = dst.send_from(ev, source);
+}
+
+/// Tells a downstream node that `source` is gone (after its releases were sent).
+fn source_gone(dst: &Arc<dyn crate::node::LinkDst>, source: SourceId) {
+    dst.source_gone(source);
+}
+
+enum DevCtl {
+    Grab(std::sync::mpsc::Sender<io::Result<()>>),
+    Ungrab { release: bool, reply: std::sync::mpsc::Sender<io::Result<()>> },
+    Inject(Vec<EvdevInputEvent>),
+}
+
+/// State of one device connection, shared by its read task and its Python `Device` object.
+pub struct DeviceShared {
+    pub info: DeviceInfo,
+    pub source: SourceId,
+    pub connected: AtomicBool,
+    pub grabbed: AtomicBool,
+    /// Keys the device reports as held (all of them, forwarded or not).
+    pub pressed: Mutex<BTreeSet<u16>>,
+    /// Last value of each absolute axis.
+    pub abs: Mutex<std::collections::BTreeMap<u16, i32>>,
+    /// The device's own links.
+    pub next: Arc<ArcSwap<Next>>,
+    /// The owning Reader's links (events go to both, without duplicates).
+    pub group_next: Option<Arc<ArcSwap<Next>>>,
+    pub on_disconnect: Mutex<Option<Arc<PyObject>>>,
+    ctl: Mutex<Option<tokio::sync::mpsc::UnboundedSender<DevCtl>>>,
+    stopper: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl DeviceShared {
+    pub fn new(info: DeviceInfo, group_next: Option<Arc<ArcSwap<Next>>>) -> Arc<Self> {
+        let source = crate::device::sources::allocate(&info.physical_id);
+        Arc::new(DeviceShared {
+            info,
+            source,
+            connected: AtomicBool::new(true),
+            grabbed: AtomicBool::new(false),
+            pressed: Mutex::new(BTreeSet::new()),
+            abs: Mutex::new(Default::default()),
+            next: Arc::new(ArcSwap::from_pointee(Default::default())),
+            group_next,
+            on_disconnect: Mutex::new(None),
+            ctl: Mutex::new(None),
+            stopper: Mutex::new(None),
+        })
+    }
+
+    fn for_each_dst(&self, mut f: impl FnMut(&Arc<dyn crate::node::LinkDst>)) {
+        let own = self.next.load();
+        for dst in own.values() {
+            f(dst);
+        }
+        if let Some(group) = &self.group_next {
+            for (id, dst) in group.load().iter() {
+                if !own.contains_key(id) {
+                    f(dst);
+                }
+            }
+        }
+    }
+
+    /// Sends an event to the device's links and the group's links.
+    pub fn emit(&self, ev: EvdevInputEvent) {
+        let source = self.source;
+        self.for_each_dst(|dst| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source));
+    }
+
+    fn emit_source_gone(&self) {
+        let source = self.source;
+        self.for_each_dst(|dst| source_gone(dst, source));
+    }
+
+    fn not_connected(&self) -> PyErr {
+        crate::error::device_err(
+            crate::error::Map2Exc::DeviceDisconnected,
+            format!("device '{}' is not connected", self.info.path.display()),
+            Some(libc::ENODEV),
+            Some(&self.info.path),
+        )
+    }
+
+    fn request(
+        &self,
+        make: impl FnOnce(std::sync::mpsc::Sender<io::Result<()>>) -> DevCtl,
+        what: &'static str,
+    ) -> PyResult<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sent = lock(&self.ctl).as_ref().map(|c| c.send(make(tx)).is_ok()).unwrap_or(false);
+        if !sent {
+            return Err(self.not_connected());
+        }
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(crate::error::device_err_from_io(what, &self.info.path, &err)),
+            Err(_) => Err(self.not_connected()),
+        }
+    }
+
+    /// Grabs the device now. Call without the GIL.
+    pub fn grab(&self) -> PyResult<()> {
+        self.request(DevCtl::Grab, "failed to grab")
+    }
+
+    /// Ungrabs the device; with `release`, keys it forwarded as held are released first.
+    pub fn ungrab(&self, release: bool) -> PyResult<()> {
+        self.request(|reply| DevCtl::Ungrab { release, reply }, "failed to ungrab")
+    }
+
+    /// Injects events as if the device sent them.
+    pub fn inject(&self, events: Vec<EvdevInputEvent>) -> PyResult<()> {
+        let sent = lock(&self.ctl).as_ref().map(|c| c.send(DevCtl::Inject(events)).is_ok()).unwrap_or(false);
+        if sent { Ok(()) } else { Err(self.not_connected()) }
+    }
+
+    /// Stops the device's task (synthetic releases, ungrab, close). Returns immediately.
+    pub fn stop(&self) {
+        if let Some(stop) = lock(&self.stopper).as_ref() {
+            let _ = stop.send(true);
+        }
+    }
+
+    pub fn pressed_keys(&self) -> Vec<u16> {
+        lock(&self.pressed).iter().copied().collect()
+    }
+
+    fn track(&self, events: &[EvdevInputEvent]) {
+        let mut pressed = lock(&self.pressed);
+        let mut abs = lock(&self.abs);
+        for ev in events {
+            match ev.event_code {
+                EventCode::EV_KEY(key) => {
+                    if ev.value == 0 {
+                        pressed.remove(&(key as u16));
+                    } else {
+                        pressed.insert(key as u16);
+                    }
+                }
+                EventCode::EV_ABS(axis) => {
+                    abs.insert(axis as u16, ev.value);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Handle to a running device task. Dropping it stops the device (with synthetic releases).
+pub struct DeviceTask {
+    stop: tokio::sync::watch::Sender<bool>,
+    gate: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl DeviceTask {
+    /// Starts delivering events (they are held back until this is called, or a timeout passes).
+    pub fn open_gate(&mut self) {
+        if let Some(gate) = self.gate.take() {
+            let _ = gate.send(());
+        }
+    }
+
+    /// Stops reading: held keys are released downstream, the device is ungrabbed and closed.
+    pub fn stop(&self) {
+        let _ = self.stop.send(true);
+    }
+
+    /// A clonable handle that can only stop the task.
+    pub fn stopper(&self) -> tokio::sync::watch::Sender<bool> {
+        self.stop.clone()
+    }
+}
+
+impl Drop for DeviceTask {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+enum Step {
+    Stop,
+    IdleDeadline,
+    Ctl(Option<DevCtl>),
+    Read(io::Result<Vec<EvdevInputEvent>>),
+}
+
+/// Spawns the read task for an opened device. `on_end` runs after the synthetic releases have
+/// been sent, downstream nodes were told the source is gone, and the device was ungrabbed and
+/// closed.
+pub fn spawn_device_task(
+    mut dev: Box<dyn InputDevice>,
+    shared: Arc<DeviceShared>,
+    mut grabbed: bool,
+    mode: GrabMode,
+    on_end: Box<dyn FnOnce(EndReason) + Send>,
+) -> DeviceTask {
+    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::unbounded_channel::<DevCtl>();
+    *lock(&shared.ctl) = Some(ctl_tx);
+    *lock(&shared.stopper) = Some(stop_tx.clone());
+    shared.grabbed.store(grabbed, Ordering::SeqCst);
+    *lock(&shared.pressed) = dev.pressed_keys().into_iter().collect();
+    *lock(&shared.abs) = dev.abs_values().into_iter().collect();
+
+    crate::python::get_runtime().spawn(async move {
+        let info = shared.info.clone();
+        let mut tracker = KeyTracker::default();
+
+        // hold events back until on_connect returned; the kernel buffers them meanwhile
+        let stopped_early = tokio::select! {
+            _ = gate_rx => false,
+            _ = tokio::time::sleep(ON_CONNECT_TIMEOUT) => {
+                crate::logging::warn(format!(
+                    "on_connect for '{}' is taking long, delivering events anyway", info.path.display()
+                ));
+                false
+            }
+            _ = stop_rx.wait_for(|s| *s) => true,
+        };
+
+        let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
+        let idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+
+        let reason = if stopped_early {
+            EndReason::Stopped
+        } else {
+            loop {
+                let step = tokio::select! {
+                    biased;
+                    _ = stop_rx.wait_for(|s| *s) => Step::Stop,
+                    msg = ctl_rx.recv() => Step::Ctl(msg),
+                    _ = tokio::time::sleep_until(idle_deadline), if waiting_idle => Step::IdleDeadline,
+                    res = dev.read() => Step::Read(res),
+                };
+                match step {
+                    Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
+                    Step::Ctl(Some(DevCtl::Grab(reply))) => {
+                        let res = dev.grab();
+                        if res.is_ok() {
+                            grabbed = true;
+                            waiting_idle = false;
+                            shared.grabbed.store(true, Ordering::SeqCst);
+                        }
+                        let _ = reply.send(res);
+                    }
+                    Step::Ctl(Some(DevCtl::Ungrab { release, reply })) => {
+                        if release {
+                            for ev in tracker.release_all() {
+                                shared.emit(ev);
+                            }
+                        }
+                        let res = if grabbed { dev.ungrab() } else { Ok(()) };
+                        if res.is_ok() {
+                            grabbed = false;
+                            waiting_idle = false;
+                            shared.grabbed.store(false, Ordering::SeqCst);
+                        }
+                        let _ = reply.send(res);
+                    }
+                    Step::Ctl(Some(DevCtl::Inject(events))) => {
+                        for ev in events {
+                            if tracker.filter(&ev) {
+                                shared.emit(ev);
+                            }
+                        }
+                    }
+                    Step::IdleDeadline => {
+                        let held = dev.pressed_keys();
+                        crate::logging::warn(format!(
+                            "keys {held:?} still held on '{}' after {}s, grabbing anyway",
+                            info.path.display(),
+                            WHEN_IDLE_TIMEOUT.as_secs()
+                        ));
+                        if let Err(err) = dev.grab() {
+                            break EndReason::GrabFailed(grab_error(&info, err));
+                        }
+                        grabbed = true;
+                        waiting_idle = false;
+                        shared.grabbed.store(true, Ordering::SeqCst);
+                    }
+                    Step::Read(Ok(events)) => {
+                        shared.track(&events);
+                        if waiting_idle {
+                            // not grabbed yet: the desktop gets these events, don't forward them
+                            if dev.pressed_keys().is_empty() {
+                                if let Err(err) = dev.grab() {
+                                    break EndReason::GrabFailed(grab_error(&info, err));
+                                }
+                                grabbed = true;
+                                waiting_idle = false;
+                                shared.grabbed.store(true, Ordering::SeqCst);
+                            }
+                            continue;
+                        }
+                        for ev in events {
+                            if tracker.filter(&ev) {
+                                shared.emit(ev);
+                            }
+                        }
+                    }
+                    Step::Read(Err(err)) if err.raw_os_error() == Some(libc::ENODEV) => break EndReason::Gone,
+                    Step::Read(Err(err)) => break EndReason::Error(err),
+                }
+            }
+        };
+
+        *lock(&shared.ctl) = None;
+        // the kernel's own releases are unreadable after ENODEV: release what we forwarded
+        for ev in tracker.release_all() {
+            shared.emit(ev);
+        }
+        shared.emit_source_gone();
+        if grabbed {
+            let _ = dev.ungrab();
+        }
+        drop(dev);
+        shared.grabbed.store(false, Ordering::SeqCst);
+        shared.connected.store(false, Ordering::SeqCst);
+        lock(&shared.pressed).clear();
+        crate::device::sources::release(shared.source);
+        on_end(reason);
+    });
+
+    DeviceTask { stop: stop_tx, gate: Some(gate_tx) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evdev_rs::enums::EV_KEY;
+
+    fn key(k: EV_KEY, value: i32) -> EvdevInputEvent {
+        EvdevInputEvent::new(&TimeVal::new(0, 0), &EventCode::EV_KEY(k), value)
+    }
+
+    #[test]
+    fn tracker_drops_unmatched_releases_and_repeats() {
+        let mut t = KeyTracker::default();
+        assert!(!t.filter(&key(EV_KEY::KEY_ENTER, 2)), "repeat of a key held before the grab");
+        assert!(!t.filter(&key(EV_KEY::KEY_ENTER, 0)), "release of a key held before the grab");
+        assert!(t.filter(&key(EV_KEY::KEY_A, 1)));
+        assert!(t.filter(&key(EV_KEY::KEY_A, 2)));
+        assert!(t.filter(&key(EV_KEY::KEY_A, 0)));
+        assert!(!t.filter(&key(EV_KEY::KEY_A, 0)), "double release");
+    }
+
+    #[test]
+    fn tracker_release_all() {
+        let mut t = KeyTracker::default();
+        assert!(t.release_all().is_empty(), "nothing held: no events, not even SYN");
+        t.filter(&key(EV_KEY::KEY_LEFTCTRL, 1));
+        t.filter(&key(EV_KEY::KEY_A, 1));
+        t.filter(&key(EV_KEY::KEY_B, 1));
+        t.filter(&key(EV_KEY::KEY_B, 0));
+        let out = t.release_all();
+        let codes: Vec<_> = out.iter().map(|e| (e.event_code, e.value)).collect();
+        assert_eq!(
+            codes,
+            vec![
+                (EventCode::EV_KEY(EV_KEY::KEY_LEFTCTRL), 0),
+                (EventCode::EV_KEY(EV_KEY::KEY_A), 0),
+                (EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0),
+            ]
+        );
+        assert!(t.release_all().is_empty());
+    }
+
+    // ---- device task with a fake backend ----
+    use crate::device::backend::{HotplugSink, WatchHandle};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Clone, Default)]
+    struct FakeState {
+        pressed: Arc<Mutex<Vec<u16>>>,
+        grabbed: Arc<AtomicBool>,
+        ungrabbed: Arc<AtomicBool>,
+    }
+
+    struct FakeDevice {
+        state: FakeState,
+        rx: tokio::sync::mpsc::UnboundedReceiver<Vec<EvdevInputEvent>>,
+    }
+
+    impl InputDevice for FakeDevice {
+        fn pressed_keys(&self) -> Vec<u16> {
+            self.state.pressed.lock().unwrap().clone()
+        }
+        fn grab(&mut self) -> io::Result<()> {
+            self.state.grabbed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn ungrab(&mut self) -> io::Result<()> {
+            self.state.ungrabbed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn read(&mut self) -> futures::future::BoxFuture<'_, io::Result<Vec<EvdevInputEvent>>> {
+            Box::pin(async move {
+                match self.rx.recv().await {
+                    Some(evs) => Ok(evs),
+                    None => Err(io::Error::from_raw_os_error(libc::ENODEV)),
+                }
+            })
+        }
+    }
+
+    struct FakeBackend {
+        dev: Mutex<Option<FakeDevice>>,
+    }
+
+    impl InputBackend for FakeBackend {
+        fn watch(&self, _sink: HotplugSink) -> anyhow::Result<WatchHandle> {
+            Ok(WatchHandle::new(()))
+        }
+        fn list(&self) -> anyhow::Result<Vec<DeviceInfo>> {
+            Ok(vec![info()])
+        }
+        fn open(&self, _info: &DeviceInfo) -> io::Result<Box<dyn InputDevice>> {
+            self.dev
+                .lock()
+                .unwrap()
+                .take()
+                .map(|d| Box::new(d) as Box<dyn InputDevice>)
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EBUSY))
+        }
+    }
+
+    fn info() -> DeviceInfo {
+        DeviceInfo::from_properties("/dev/input/event9".into(), "/sys/fake/event9".into(), Default::default())
+    }
+
+    struct Recorder {
+        id: uuid::Uuid,
+        out: Arc<Mutex<Vec<(EventCode, i32)>>>,
+    }
+
+    impl crate::node::LinkDst for Recorder {
+        fn id(&self) -> &uuid::Uuid {
+            &self.id
+        }
+        fn link_from(&self, _node: Arc<dyn crate::node::LinkSrc>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn unlink_from(&self, _id: &uuid::Uuid) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+        fn send(&self, ev: crate::event::InputEvent) -> anyhow::Result<()> {
+            let crate::event::InputEvent::Raw(ev) = ev;
+            self.out.lock().unwrap().push((ev.event_code, ev.value));
+            Ok(())
+        }
+        fn py_object(&self) -> Arc<PyObject> {
+            unreachable!("not used in tests")
+        }
+        fn clear_prev(&self) -> Vec<Arc<dyn crate::node::LinkSrc>> {
+            vec![]
+        }
+        fn prev(&self) -> Vec<Arc<dyn crate::node::LinkSrc>> {
+            vec![]
+        }
+    }
+
+    struct Harness {
+        state: FakeState,
+        tx: Option<tokio::sync::mpsc::UnboundedSender<Vec<EvdevInputEvent>>>,
+        out: Arc<Mutex<Vec<(EventCode, i32)>>>,
+        end_rx: std::sync::mpsc::Receiver<String>,
+        task: Option<DeviceTask>,
+        shared: Arc<DeviceShared>,
+    }
+
+    fn start(mode: GrabMode, pressed: Vec<u16>) -> Harness {
+        let state = FakeState::default();
+        *state.pressed.lock().unwrap() = pressed;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let backend = FakeBackend { dev: Mutex::new(Some(FakeDevice { state: state.clone(), rx })) };
+        let (dev, grabbed) = open_device(&backend, &info(), mode).unwrap();
+        let out = Arc::new(Mutex::new(vec![]));
+        let group: Arc<ArcSwap<Next>> = Arc::new(ArcSwap::from_pointee(Default::default()));
+        let rec: Arc<dyn crate::node::LinkDst> = Arc::new(Recorder { id: uuid::Uuid::new_v4(), out: out.clone() });
+        group.rcu(|m| {
+            let mut m = (**m).clone();
+            m.insert(*rec.id(), rec.clone());
+            m
+        });
+        // linking the same node to the device too must not duplicate events
+        shared_link(&group, &rec);
+        let shared = DeviceShared::new(info(), Some(group.clone()));
+        shared.next.rcu(|m| {
+            let mut m = (**m).clone();
+            m.insert(*rec.id(), rec.clone());
+            m
+        });
+        let (end_tx, end_rx) = std::sync::mpsc::channel();
+        let mut task = spawn_device_task(
+            dev,
+            shared.clone(),
+            grabbed,
+            mode,
+            Box::new(move |r| {
+                let _ = end_tx.send(format!("{r:?}"));
+            }),
+        );
+        task.open_gate();
+        Harness { state, tx: Some(tx), out, end_rx, task: Some(task), shared }
+    }
+
+    fn shared_link(_group: &Arc<ArcSwap<Next>>, _rec: &Arc<dyn crate::node::LinkDst>) {}
+
+    fn wait_for(cond: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    const SYN: EventCode = EventCode::EV_SYN(EV_SYN::SYN_REPORT);
+    const A: EventCode = EventCode::EV_KEY(EV_KEY::KEY_A);
+    const ENTER: EventCode = EventCode::EV_KEY(EV_KEY::KEY_ENTER);
+
+    #[test]
+    fn unplug_releases_forwarded_keys() {
+        let mut h = start(GrabMode::Immediate, vec![]);
+        assert!(h.state.grabbed.load(Ordering::SeqCst));
+        h.tx.as_ref()
+            .unwrap()
+            .send(vec![key(EV_KEY::KEY_A, 1), EvdevInputEvent::new(&TimeVal::new(0, 0), &SYN, 0)])
+            .unwrap();
+        wait_for(|| h.out.lock().unwrap().len() == 2);
+        h.tx = None; // device gone: read() returns ENODEV
+        let reason = h.end_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(reason, "Gone");
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
+        assert!(h.state.ungrabbed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stop_releases_forwarded_keys() {
+        let mut h = start(GrabMode::ReadOnly, vec![]);
+        assert!(!h.state.grabbed.load(Ordering::SeqCst), "read-only never grabs");
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        wait_for(|| h.out.lock().unwrap().len() == 1);
+        drop(h.task.take());
+        assert_eq!(h.end_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "Stopped");
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0), (SYN, 0)]);
+        assert!(!h.state.ungrabbed.load(Ordering::SeqCst), "nothing to ungrab");
+        assert!(!h.shared.connected.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn ungrab_with_release_and_pressed_state() {
+        let h = start(GrabMode::Immediate, vec![]);
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        wait_for(|| h.out.lock().unwrap().len() == 1);
+        assert_eq!(h.shared.pressed_keys(), vec![EV_KEY::KEY_A as u16]);
+        assert!(h.shared.grabbed.load(Ordering::SeqCst));
+        h.shared.ungrab(true).unwrap();
+        assert!(!h.shared.grabbed.load(Ordering::SeqCst));
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0), (SYN, 0)]);
+        // still forwarding after ungrab (read-only)
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        wait_for(|| h.out.lock().unwrap().len() == 4);
+        h.shared.grab().unwrap();
+        assert!(h.state.grabbed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn when_idle_waits_for_release_before_grabbing() {
+        let h = start(GrabMode::WhenIdle, vec![EV_KEY::KEY_ENTER as u16]);
+        assert!(!h.state.grabbed.load(Ordering::SeqCst), "enter is held: not grabbed yet");
+        // enter released: the desktop sees it (not grabbed), map2 does not forward it
+        h.state.pressed.lock().unwrap().clear();
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_ENTER, 0)]).unwrap();
+        wait_for(|| h.state.grabbed.load(Ordering::SeqCst));
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        wait_for(|| !h.out.lock().unwrap().is_empty());
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1)]);
+        assert!(!h.out.lock().unwrap().iter().any(|(c, _)| *c == ENTER));
+    }
+
+    #[test]
+    fn when_idle_grabs_immediately_if_nothing_held() {
+        let h = start(GrabMode::WhenIdle, vec![]);
+        assert!(h.state.grabbed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn open_error_keeps_errno() {
+        let backend = FakeBackend { dev: Mutex::new(None) };
+        let err = open_device(&backend, &info(), GrabMode::Immediate).err().unwrap();
+        assert_eq!(err.source.raw_os_error(), Some(libc::EBUSY));
+        assert!(err.to_string().contains("/dev/input/event9"), "{err}");
+        assert!(err.to_string().contains("grabbed"), "{err}");
+    }
+}
