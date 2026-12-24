@@ -1,7 +1,7 @@
 # inspired by:
 # https://github.com/messense/rjmespath-py/blob/main/.github/workflows/CI.yml
 
-name: Build package
+name: CI
 
 on:
   push:
@@ -12,72 +12,128 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    name: Build package
+  lint:
+    name: Lint (fmt, clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install system dependencies
+        run: ./ci/prepare-ci-test.sh
+      # toolchain (incl. rustfmt and clippy) comes from rust-toolchain.toml
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+
+  test:
+    name: Tests (cargo, pytest, stubs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system dependencies
+        run: ./ci/prepare-ci-test.sh
+      - name: Rust tests
+        run: cargo test --no-default-features --lib
+      - name: evdev-rs tests
+        run: cargo test --manifest-path evdev-rs/Cargo.toml
+      - name: Build extension
+        run: |
+          python -m venv .env
+          source .env/bin/activate
+          pip install maturin pytest pytest-timeout mypy pyright
+          maturin develop
+      - name: pytest
+        run: source .env/bin/activate && python -m pytest -q -m "not uinput" tests/python
+      - name: stubtest
+        run: source .env/bin/activate && python -m mypy.stubtest map2 --allowlist python/stubtest-allowlist.txt
+      - name: pyright (examples)
+        run: source .env/bin/activate && pyright examples/
+
+  uinput:
+    name: uinput smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system dependencies
+        run: ./ci/prepare-ci-test.sh
+      - name: Enable uinput
+        run: |
+          sudo modprobe uinput
+          sudo chmod 0666 /dev/uinput
+          # the smoke tests read back the devices they create
+          sudo setfacl -m u:$USER:rw /dev/input/event* || true
+      - name: Build extension
+        run: |
+          python -m venv .env
+          source .env/bin/activate
+          pip install maturin pytest pytest-timeout
+          maturin develop
+      - name: pytest -m uinput
+        run: |
+          source .env/bin/activate
+          sudo -E env "PATH=$PATH" python -m pytest -q -m uinput tests/python
+
+  wheels:
+    name: Build wheels (${{ matrix.target }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [
-          x86_64, x86, aarch64
-          # armv7, s390x, ppc64le
-        ]
+        target: [ x86_64, x86, aarch64 ]
     steps:
-      - uses: actions/checkout@v3
-      - name: Setup git config
-        run: git config --global --add safe.directory '*'
-      - name: Git submodule init
-        run: git submodule sync --recursive && git submodule update --init --force
-
-      # install python & rust
-      - uses: actions/setup-python@v4
+      - uses: actions/checkout@v4
         with:
-          python-version: 3.9
-          architecture: x64
-      - uses: dtolnay/rust-toolchain@nightly
-
-      # run tests
-      - name: Setup test dependencies
-        run:  ./ci/prepare-ci-test.sh
-      - name: Test
-        run: source .env/bin/activate && ./test.sh
-
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           args: --release --out dist --find-interpreter
-          rust-toolchain: nightly
           sccache: 'true'
           manylinux: auto
           before-script-linux: "./ci/prepare-ci-container.sh"
       - name: Upload wheels
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
-          name: wheels
+          name: wheels-${{ matrix.target }}
           path: dist
 
   build-docs:
     name: Build docs
     runs-on: ubuntu-latest
     steps:
-      - name: Git checkout
-        uses: actions/checkout@v3
-      - name: install, build and upload
-        uses: withastro/action@v1
+      - uses: actions/checkout@v4
+      - name: Install, build and upload
+        uses: withastro/action@v3
         with:
-          # root path
           path: docs
-          # node-version: 18 # The specific version of Node that should be used to build your site. Defaults to 18. (optional)
+
   changelog:
     name: Changelog
     runs-on: ubuntu-latest
+    outputs:
+      changes: ${{ steps.changelog.outputs.changes }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       - name: Get changelog version
         id: changelog_version
         run: |
@@ -93,11 +149,6 @@ jobs:
           validation_level: error
           version: ${{ steps.changelog_version.outputs.version }}
           path: ./CHANGELOG.md
-      - name: Debug actions
-        env:
-          version: ${{ steps.changelog.outputs.changes }}
-        run: |
-          echo "<<<<< ACTIONS VERSION ${version}"
 
   deploy:
     name: Deploy package
@@ -105,56 +156,60 @@ jobs:
     permissions:
       contents: write
     if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [linux, changelog]
+    needs: [ lint, test, uinput, wheels, changelog ]
     steps:
-      - uses: actions/download-artifact@v3
+      - uses: actions/download-artifact@v4
         with:
-          name: wheels
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
       - name: Upload binaries to release
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ./*.whl
+          file: dist/*.whl
           tag: ${{ github.ref }}
           overwrite: true
           file_glob: true
-          body: ${{ steps.changelog.outputs.changes }}
+          body: ${{ needs.changelog.outputs.changes }}
       - name: Publish to PyPI
         uses: PyO3/maturin-action@v1
         env:
           MATURIN_PYPI_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         with:
           command: upload
-          args: --non-interactive --skip-existing *
+          args: --non-interactive --skip-existing dist/*
 
   deploy-docs:
     name: Deploy docs
-    needs: [linux, build-docs, changelog]
+    needs: [ build-docs ]
+    if: "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v1
+        uses: actions/deploy-pages@v4
 
   deploy-package-aur:
-    name: Deploy packge AUR
+    name: Deploy package AUR
     runs-on: ubuntu-latest
     if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [deploy]
+    needs: [ deploy ]
     steps:
-      - name: Git checkout
-        uses: actions/checkout@v3
-      - uses: actions/download-artifact@v3
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: wheels
+          pattern: wheels-*
+          merge-multiple: true
           path: wheels
       - name: Generate PKGBUILD
         env:
-          TARGET: ${{ matrix.target }}
-          #RELEASE_TAG: ${{ needs.create_release.outputs.release_tag }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: ./ci/generate-pkgbuild.py
       - name: Publish to AUR
@@ -165,6 +220,5 @@ jobs:
           commit_username: ${{ secrets.AUR_USERNAME }}
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-          #commit_message: ${{ needs.create_release.outputs.release_tag }}
           commit_message: ${{ github.ref_name }}
           force_push: 'true'

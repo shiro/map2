@@ -1,2 +1,4 @@
 [toolchain]
-channel = "nightly"
+# keep in sync with shell.nix
+channel = "1.94.1"
+components = ["rustfmt", "clippy"]
