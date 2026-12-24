@@ -439,3 +439,13 @@ def test_unlink_with_a_writer_as_source_is_a_type_error():
     map2.link([m, w])
     map2.unlink([m, w])
     assert m.next == []
+
+
+def test_version_matches_cargo_toml():
+    import pathlib
+    import re
+
+    cargo = (pathlib.Path(__file__).resolve().parents[2] / "Cargo.toml").read_text()
+    version = re.search(r'^version = "([^"]+)"', cargo, re.M).group(1)
+    assert map2.__version__ == version
+    assert map2.map2.__version__ == version

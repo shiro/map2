@@ -163,6 +163,7 @@ pub fn get_runtime() -> &'static Runtime {
 
 #[pymodule]
 fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(default, &m)?)?;
     m.add_function(wrap_pyfunction!(link, &m)?)?;
     m.add_function(wrap_pyfunction!(unlink, &m)?)?;

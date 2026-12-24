@@ -145,6 +145,7 @@ These changes can break 2.x scripts:
   `"*{&nav}h" -> "{left}"` sends shift+left), and a held `*` mapping lets changes of modifiers it doesn't
   require through. It breaks out like an exact mapping when a modifier its source requires (real or
   virtual) is released.
+- `map2.__version__`, the installed version (handy in bug reports).
 
 ### Fixed
 

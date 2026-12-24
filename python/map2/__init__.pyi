@@ -32,6 +32,9 @@ from typing import Any, Literal, TypeAlias, TypedDict, TypeVar, final, overload
 
 from . import testing as testing
 
+__version__: str
+"""The installed map2 version, e.g. ``"3.0.0"``."""
+
 __all__ = [
     "BackendUnavailable",
     "ChordMapper",
