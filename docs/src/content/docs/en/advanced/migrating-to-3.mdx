@@ -1,152 +1,92 @@
 ---
 title: 'Migrating to 3.0'
-description: 'What changed in map2 3.0 and how to update your scripts'
+description: 'What changed in map2 3.0 and how to update your 2.x scripts'
 ---
 
 map2 3.0 fixes many long-standing problems (stuck keys, silent typos, crashes that exited the
 process) and that needed some breaking changes. Most scripts need only small edits. This page lists
-everything that behaves differently, roughly in order of how likely it affects you.
+everything that behaves differently from 2.x (2.1.1), roughly in order of how likely it affects you.
 
 **Requirements:** Python 3.10 or newer.
 
 
 ## Readers
 
-### `filters=` is now `filter=`
+### `patterns=` is now `filter=`
 
 ```python
 # 2.x
-reader = map2.Reader(filters=["/dev/input/by-id/my-keyboard"])
+reader = map2.Reader(patterns=["/dev/input/by-id/my-keyboard"])
 # 3.0
 reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
-reader = map2.Reader(filter={"name": "My Keyboard", "kind": "keyboard"})
 ```
 
-`filters=` still works in 3.0 but emits a `DeprecationWarning`. `patterns=` (shown in old docs) never
-worked and now raises `TypeError`. `filter=` also accepts a `re.Pattern` (matched against the device
-**name**), a callable `(DeviceInfo) -> bool` and a list of filters. See [Reader](/map2/en/api/reader#filter).
+A path (or a list of paths) works as is. 2.x patterns were regular expressions matched against the
+whole path; in 3.0 match devices by what they are instead:
+
+```python
+import re
+
+map2.Reader(filter=re.compile("Gaming Keyboard"))                  # device name
+map2.Reader(filter={"name": "My Keyboard", "kind": "keyboard"})    # several keys: all must match
+map2.Reader(filter={"properties": {"DEVLINKS": re.compile(r"by-id/.*Gaming_Keyboard")}})  # by-id links
+map2.Reader(filter=lambda info: info.vendor == 0x046D)             # any Python check
+```
+
+Passing `patterns=` raises `TypeError` with these hints. See [Reader](/map2/en/api/reader#filter).
 
 ### Typos are errors
 
-Unknown keyword arguments, unknown filter keys and empty filters raise `TypeError`. In 2.x a misspelled
-key such as `{"nmae": ...}` silently matched **every** input device and grabbed your mouse and power
-button too.
-
-### `filter=` is the only way to choose devices
-
-There are no shortcut arguments such as `kind=` or `vendor=`: put them in a dict filter,
-`map2.Reader(filter={"kind": "keyboard", "vendor": 0x046d})`. The same goes for `map2.Watcher`,
-`map2.Device.open` and `map2.list_devices`. `name=` is the node's own name (used in error messages), as
-on every other node: `map2.Reader(filter=re.compile("Keychron"), name="laptop keys")`.
+Unknown keyword arguments, unknown filter keys and empty filters raise `TypeError`. In 2.x unknown
+arguments were silently ignored, so `map2.Reader(pattern=[...])` read from nothing without any
+error.
 
 ### Grabbing waits for released keys
 
-By default (`grab=True`) map2 waits until no key on the device is held before grabbing it, so the Enter
-key you pressed to start the script no longer gets stuck. Use `grab_immediately=True` for the old
-behaviour (grab right away), or `grab=False` to read without grabbing. `reader.grab()` and
-`device.grab()` also wait by default; pass `immediately=True` to grab right away. See
-[grab](/map2/en/api/reader#grab-grab_immediately).
+In 2.x devices were grabbed right away, so the Enter key you pressed to start the script could get
+stuck. In 3.0 map2 waits until no key on the device is held before grabbing it (`grab=True`, the
+default). Use `grab_immediately=True` to grab right away, or `grab=False` to read without grabbing
+(other programs keep receiving the events). See [grab](/map2/en/api/reader#grab-grab_immediately).
 
-### If you used a 3.0 pre-release
+### New: devices, hotplug and unplugging
 
-| Pre-release | 3.0 |
-| --- | --- |
-| `Reader(name=..., kind=..., vendor=..., product=..., path=...)` (also `Watcher`, `Device.open`, `list_devices`) | `filter={"name": ..., "kind": ..., ...}` |
-| `Reader(node_name="x")`, `Watcher(node_name="x")` | `name="x"` |
-| `grab="when_idle"` | the default (`grab=True`) |
-| `grab="immediate"` or `grab=True` | `grab_immediately=True` |
-| `reader.grab()`, `device.grab()` (grabbed right away) | `grab(immediately=True)`; plain `grab()` now waits until no key is held |
-
-### Devices are objects
-
-`reader.devices` and the `on_connect`/`on_disconnect` callbacks give you [Device](/map2/en/api/device)
-objects instead of dicts. `device["path"]`-style access still works through `device.info["path"]`;
-prefer attributes such as `device.path`, `device.name`, `device.vendor`. Watcher callbacks get
-[DeviceInfo](/map2/en/api/device#deviceinfo) objects, which also support `info["path"]`.
-
-`on_connect` is now also called for devices that were already connected when you set it, and events
-from a device wait until `on_connect` returns. Returning `False` from `on_connect` rejects the device.
-
-### Readers live until closed
-
-A Reader keeps running (and grabbing) until `reader.close()` or the end of the script, even without a
-variable. In 2.x a Reader without a variable stopped immediately, so `map2.link([map2.Reader(...), m, w])`
-silently did nothing.
-
-### Unplugging releases keys
-
-When a device is unplugged (or a reader closed), map2 releases every key it was holding. You no longer
-need workarounds for stuck modifiers after unplugging.
-
-
-## Writers
-
-- Events keep their original frames, and the 1 ms delay after every key is gone. If an application
-  relied on keys arriving slowly, please open an issue.
-- `Writer(capabilities={"abs": True})` now works (it enables the non-multitouch axes). Multitouch axes
-  need an explicit range.
-- `writer.send()` with long strings no longer raises `PanicException`.
-- New: `release_all()`, `flush()`, `close()`, `pressed_keys`, and `clone_from` accepts a Device or
-  Reader.
-
-
-## Properties and methods
-
-In 3.0 every cheap, read-only piece of state is a **property**, on every class, and every set of keys
-is a `frozenset[str]` of canonical key names (`"left_ctrl"`, `"a"`). Methods are only used when they
-take arguments or do work.
-
-| Property | Classes |
-| --- | --- |
-| `name` | Reader, Watcher, Writer, Mapper, ModifierMapper, ChordMapper, TextMapper, Device, DeviceInfo |
-| `next` (nodes linked from this one) | Reader, Device, mappers |
-| `prev` (nodes linked to this one) | mappers, Writer |
-| `pressed_keys` (`frozenset[str]`) | Reader, Device, Writer, mappers, `NodeState` |
-| `modifiers`, `output_keys` (`frozenset[str]`) | mappers, `NodeState` |
-| `devices` | Reader, Watcher |
-| `closed` | Reader, Writer, Watcher |
-| `connected`, `grabbed`, `info`, `source_id` | Device |
-
-Methods: `is_pressed(key)`, `abs_value(axis)`, `is_held(key, side=)`, `state()` (a consistent
-`NodeState` snapshot), `reset()`, `release_all()`, `sync()`, `grab()`, `ungrab()`, `close()`, `send()`.
-
-```python
-if reader.is_pressed("left_ctrl") and "a" in writer.pressed_keys:
-    print(mapper.name, mapper.next, mapper.modifiers)
-```
-
-If you used a 3.0 pre-release build, these changed without compatibility aliases (drop the
-parentheses):
-
-| Pre-release | 3.0 |
-| --- | --- |
-| `node.name()` (Reader, Watcher, Writer, mappers) | `node.name` |
-| `node.next()` (Reader, Device, mappers) | `node.next` |
-| `node.prev()` (mappers, Writer) | `node.prev` |
-| `reader.pressed_keys()`, `device.pressed_keys()` (`list[str]`) | `reader.pressed_keys`, `device.pressed_keys` (`frozenset[str]`) |
-| `writer.pressed_keys` (`list[str]`) | `writer.pressed_keys` (`frozenset[str]`) |
-| `map2.testing.FakeDevice.pressed_keys` (`list[str]`, names like `"leftctrl"`) | `frozenset[str]` of canonical names (`"left_ctrl"`) |
+`reader.devices`, `reader.on_connect(cb)` and `reader.on_disconnect(cb)` give you
+[Device](/map2/en/api/device) objects; `map2.Watcher` reports devices without opening them. When a
+device is unplugged (or a reader closed), map2 releases every key it was holding.
 
 
 ## Callbacks and mappings
 
-- A Python function mapped to a key is called on **every** key state (down, repeat, up) and receives
-  the state, so check it if you only want to act once:
-  `mapper.map("a", lambda key, state: state == "down" and do_something())`.
+- A Python function mapped to a key is called on **every** key state (down, repeat, up) as
+  `callback(key, state)`. In 2.x it was called once, on key down, with no arguments. Functions with
+  fewer parameters still work, so a 2.x callback now runs several times per key press. Check the
+  state if you only want to act once:
+
+  ```python
+  # 2.x
+  mapper.map("f1", lambda: print("hi"))
+  # 3.0
+  mapper.map("f1", lambda key, state: print("hi") if state == "down" else None)
+  ```
+
+- `async def` callbacks raise `TypeError` when mapped. Use a normal function (start a thread if it
+  needs to wait).
 - When a modifier is released while a mapped key is held (`^a → b`, release ctrl, keep holding a), the
-  mapped output is released right away.
+  mapped output is released right away. In 2.x `b` stayed stuck.
 - Exceptions in callbacks no longer exit the process: the traceback is logged and map2 keeps running.
   Use `map2.on_error(handler)` or `map2.wait(raise_errors=True)` to handle them. See
   [Errors](/map2/en/api/errors).
-- `reset()` on a mapper releases what it holds and clears temporary state but keeps the mappings; the
-  old `reset()` (drop all mappings) is `clear_mappings()`.
+- Key sequences are parsed more strictly: `\` escapes exactly one character (write `\\` for a
+  backslash), `"\n"` types Enter, and unknown key names raise `map2.ParseError` with a suggestion.
+- New on every mapper: `reset()` (release what the node holds, keep the mappings),
+  `clear_mappings()`, `state()` and more. See [Mapper](/map2/en/api/mapper).
 
 
 ## Exiting
 
-- `map2.wait()` returns the signal name (e.g. `"SIGINT"`) instead of calling `exit(0)`, so code after
-  it runs. Cleanup (releasing keys, ungrabbing, removing virtual devices) happens automatically when
-  the script ends, also on exceptions, SIGTERM and SIGHUP.
+- `map2.wait()` returns the signal name (e.g. `"SIGINT"`) instead of exiting the process, so code
+  after it runs. Cleanup (releasing keys, ungrabbing, removing virtual devices) happens automatically
+  when the script ends, also on exceptions, SIGTERM and SIGHUP.
 - `map2.exit(code)` works from callbacks and exits cleanly with `code`.
 - New: `map2.shutdown()`, `map2.on_shutdown(fn)`, `with map2.session():`. See [map2](/map2/en/api/map2).
 
@@ -164,10 +104,22 @@ for parse errors should catch `ValueError` or `map2.ParseError`. See [Errors](/m
 
 ## Windows
 
-- Window callbacks get a dict with `class`, `instance` and `title`; there is no `name` key (some old
-  examples used it).
-- `Window.off()` now actually unsubscribes. `on_window_change`/`remove_on_window_change` emit a
-  `DeprecationWarning`; use `on("focus", cb)` and `off(subscription)`.
+`on_window_change(cb)` still works but is deprecated (it emits a `DeprecationWarning` and still passes
+the window class string). Use `on("focus", cb)`, which passes a dict with `class`, `instance` and
+`title`:
+
+```python
+# 2.x
+window.on_window_change(lambda cls: print(cls == "firefox"))
+# 3.0
+window.on("focus", lambda win: print(win["class"] == "firefox"))
+```
+
+
+## Writers
+
+Events keep their original frames, and the 1 ms delay after every key is gone. If an application
+relied on keys arriving slowly, please open an issue.
 
 
 ## Diagnostics

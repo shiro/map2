@@ -76,7 +76,8 @@ including your mouse and the power button.
 
 To see names and ids, run `print(map2.list_devices())` or `libinput list-devices`.
 
-`filters=` (the 2.x name) still works for now but emits a `DeprecationWarning`.
+map2 2.x used `patterns=` (regular expressions on device paths); it raises `TypeError` in 3.0, see
+[Migrating to 3.0](/map2/en/advanced/migrating-to-3/).
 
 Filtering is only done with `filter=`: there are no `name=`/`kind=`/`vendor=`/`product=`/`path=`
 shortcut arguments (they raise `TypeError` pointing to the `filter=` equivalent).
@@ -97,8 +98,7 @@ How map2 takes the devices.
 | `grab=True, grab_immediately=True` | Grabs right away. | You know no keys are held. |
 | `grab=False` | Doesn't grab (read-only): events aren't consumed, so the desktop **and** map2 see every event, and several programs can listen at once. | Hotkeys that run code without changing keys. Don't link a writer, or keys arrive twice. |
 
-`grab=False, grab_immediately=True` raises `ValueError`. Both must be `bool`; the grab mode strings of the
-3.0 pre-releases (`"when_idle"`, `"immediate"`) raise `TypeError`.
+`grab=False, grab_immediately=True` raises `ValueError`. Both must be `bool`.
 
 ```python
 # read-only hotkeys: the desktop still gets every key

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: ./release.sh VERSION
 #
-# Bumps the version in Cargo.toml/Cargo.lock, commits only those files plus CHANGELOG.md, tags
+# Bumps the version in Cargo.toml/Cargo.lock (if needed), commits only those files plus CHANGELOG.md, tags
 # the commit and pushes both atomically. CHANGELOG.md must already have a "## [VERSION]" section.
 set -euo pipefail
 
@@ -30,6 +30,9 @@ fi
 sed -i -e '0,/^version = ".*"/s//version = "'"$version"'"/' Cargo.toml
 cargo update --offline --workspace
 
-git commit Cargo.toml Cargo.lock CHANGELOG.md -m "Release $version" -m "Bump the version to $version."
+# the version may already be set (e.g. bumped on the release branch); then tag HEAD as is
+if ! git diff --quiet -- Cargo.toml Cargo.lock; then
+    git commit Cargo.toml Cargo.lock CHANGELOG.md -m "Release $version" -m "Bump the version to $version."
+fi
 git tag -a "$version" -m "$version"
 git push --atomic origin HEAD "refs/tags/$version"

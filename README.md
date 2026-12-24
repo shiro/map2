@@ -35,7 +35,7 @@ for the full feature list and API.
 The easiest way is to use `pip`:
 
 ```bash
-pip install map2
+pip install map2   # Python 3.10 or newer
 ```
 
 For more, check out the [Install documentation](https://shiro.github.io/map2/en/basics/install/).
@@ -67,13 +67,14 @@ mapper.map("^!u", "#+w")
 mapper.map("s", "hello world!")
 
 # use the full power of Python using functions
+# (called on every key state: "down", "repeat" and "up")
 def custom_function(key, state):
-  print("called custom function")
+  if state != "down":
+    return None  # emit nothing for repeat/up
 
+  print("called custom function")
   # custom conditions and complex sequences
-  if key == "d":
-    return "{ctrl down}a{ctrl up}"
-  return True
+  return "{ctrl down}a{ctrl up}"
 
 mapper.map("d", custom_function)
 ```
