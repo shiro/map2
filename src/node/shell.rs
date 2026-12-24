@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use arc_swap::ArcSwap;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use pyo3::prelude::*;
@@ -61,7 +62,10 @@ pub struct NodeShared<M> {
     pub name: String,
     pub transformer: Arc<XKBTransformer>,
     pub tx: Sender<NodeMsg>,
-    pub links: Mutex<Links>,
+    /// Changed only under this lock, which also republishes `next` (see [`NodeShared::update_next`]).
+    links: Mutex<Links>,
+    /// The values of `links.next`, for the per-message path: reading it takes no lock and allocates nothing.
+    next: ArcSwap<Vec<Arc<dyn LinkDst>>>,
     /// The node's state as of the last message that could change it (see [`NodeShared::state`]).
     pub snapshot: Arc<SharedSnapshot>,
     /// Number of messages the node has processed (`NodeState.seq`).
@@ -91,6 +95,7 @@ impl<M: MappingTable> NodeShared<M> {
             transformer,
             tx,
             links: Mutex::new(Links::default()),
+            next: ArcSwap::from_pointee(Vec::new()),
             snapshot: new_shared_snapshot(),
             seq: AtomicU64::new(0),
             table: Mutex::new(M::default()),
@@ -131,22 +136,38 @@ impl<M: MappingTable> NodeShared<M> {
     }
 
     pub fn next_links(&self) -> Vec<Arc<dyn LinkDst>> {
-        lock(&self.links).next.values().cloned().collect()
+        self.next.load().as_ref().clone()
     }
 
-    /// Sends output events to every linked destination.
-    pub fn flush(&self, out: Vec<(EvdevInputEvent, SourceId)>) {
+    /// Changes the downstream links and republishes the list `flush` reads. Both happen under the links lock, so
+    /// concurrent changes can't publish their lists out of order.
+    fn update_next<R>(&self, f: impl FnOnce(&mut HashMap<Uuid, Arc<dyn LinkDst>>) -> R) -> R {
+        let mut links = lock(&self.links);
+        let r = f(&mut links.next);
+        self.next.store(Arc::new(links.next.values().cloned().collect()));
+        r
+    }
+
+    /// Sends the events in `out` to every linked destination and empties `out` (keeping its capacity).
+    pub fn flush(&self, out: &mut Vec<(EvdevInputEvent, SourceId)>) {
         if out.is_empty() {
             return;
         }
-        let next = self.next_links();
+        let next = self.next.load();
         // the emitter keeps this node's output balanced across all its sources: one origin for all of it
         let origin = Origin::Node(self.id);
-        for (ev, src) in out {
-            for n in &next {
+        let Some((last, rest)) = next.split_last() else {
+            out.clear();
+            return;
+        };
+        for (ev, src) in out.drain(..) {
+            for n in rest {
                 if n.send_from(InputEvent::Raw(ev.clone()), src, origin).is_err() {
                     self.stats.record_drop();
                 }
+            }
+            if last.send_from(InputEvent::Raw(ev), src, origin).is_err() {
+                self.stats.record_drop();
             }
         }
     }
@@ -227,17 +248,17 @@ impl<M: MappingTable> LinkSrc for NodeShared<M> {
         &self.id
     }
     fn link_to(&self, node: Arc<dyn LinkDst>) -> Result<()> {
-        lock(&self.links).next.insert(*node.id(), node);
+        self.update_next(|next| next.insert(*node.id(), node));
         Ok(())
     }
     fn unlink_to(&self, id: &Uuid) -> Result<bool> {
-        Ok(lock(&self.links).next.remove(id).is_some())
+        Ok(self.update_next(|next| next.remove(id).is_some()))
     }
     fn py_object(&self) -> Arc<PyObject> {
         Arc::new(Python::with_gil(|py| self.handle(py)))
     }
     fn clear_next(&self) -> Vec<Arc<dyn LinkDst>> {
-        lock(&self.links).next.drain().map(|(_, v)| v).collect()
+        self.update_next(|next| next.drain().map(|(_, v)| v).collect())
     }
     fn next(&self) -> Vec<Arc<dyn LinkDst>> {
         self.next_links()
@@ -382,7 +403,8 @@ pub trait NodeCore: Send + 'static {
         let _ = msg;
         true
     }
-    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)>;
+    /// The core's output buffer; the runner drains it with [`NodeShared::flush`] after every message.
+    fn output(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)>;
     /// Keys the node handed over to another source while handling the message (see `Emitter::source_gone`).
     fn take_handovers(&mut self) -> Vec<(crate::key_primitives::Key, SourceId, SourceId)> {
         Vec::new()
@@ -459,7 +481,9 @@ impl<C: NodeCore> NodeRunner<C> {
             core.emitter().note(|| format!("internal error: {what}"));
             core.recover();
         }
-        let out = core.take_output();
+        if traced.is_some() {
+            core.output(); // records the output in the trace
+        }
         if let Some((input, quiet)) = traced
             && let Some(t) = core.emitter().trace.take()
             && !(quiet && t.out.iter().all(crate::trace::is_noise) && t.notes.is_empty())
@@ -467,7 +491,7 @@ impl<C: NodeCore> NodeRunner<C> {
             // before the output is sent, so this line usually precedes the downstream nodes' lines
             crate::trace::emit(crate::trace::node_line(C::KIND, name, &input, &t));
         }
-        shared.flush(out);
+        shared.flush(core.output());
         if let Some(src) = closing {
             // ahead of the synthetic releases this node emits for the source: tell downstream
             for n in shared.next_links() {
@@ -791,4 +815,128 @@ macro_rules! node_pymethods {
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    use super::*;
+    use crate::node::mapper::MapperTable;
+
+    struct Counter(Uuid, AtomicUsize);
+
+    impl LinkDst for Counter {
+        fn id(&self) -> &Uuid {
+            &self.0
+        }
+        fn link_from(&self, _node: Arc<dyn LinkSrc>) -> Result<()> {
+            Ok(())
+        }
+        fn unlink_from(&self, _id: &Uuid) -> Result<bool> {
+            Ok(false)
+        }
+        fn send(&self, _ev: InputEvent) -> Result<()> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn py_object(&self) -> Arc<PyObject> {
+            unreachable!()
+        }
+        fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+            vec![]
+        }
+        fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+            vec![]
+        }
+    }
+
+    fn counter() -> Arc<Counter> {
+        Arc::new(Counter(Uuid::new_v4(), AtomicUsize::new(0)))
+    }
+
+    fn node() -> Arc<NodeShared<MapperTable>> {
+        let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+        let (shared, rx) = NodeShared::<MapperTable>::new("test".into(), t, |py, _| Ok(py.None()));
+        std::mem::forget(rx);
+        shared
+    }
+
+    fn events(n: usize) -> Vec<(EvdevInputEvent, SourceId)> {
+        let key: Key = KEY_A.into();
+        (0..n).map(|i| (key.to_input_ev((i % 2) as i32), SourceId::UPSTREAM)).collect()
+    }
+
+    #[test]
+    fn flush_sends_every_event_to_every_destination_and_keeps_the_buffer() {
+        let shared = node();
+        let mut out = events(4);
+        shared.flush(&mut out); // no destinations: dropped
+        assert!(out.is_empty());
+        let (a, b) = (counter(), counter());
+        shared.link_to(a.clone()).unwrap();
+        out = events(4);
+        let cap = out.capacity();
+        shared.flush(&mut out);
+        assert_eq!(a.1.load(Ordering::SeqCst), 4);
+        assert!(out.is_empty() && out.capacity() == cap);
+        shared.link_to(b.clone()).unwrap();
+        shared.flush(&mut events(3));
+        assert_eq!((a.1.load(Ordering::SeqCst), b.1.load(Ordering::SeqCst)), (7, 3));
+        assert!(shared.unlink_to(a.id()).unwrap());
+        shared.flush(&mut events(2));
+        assert_eq!((a.1.load(Ordering::SeqCst), b.1.load(Ordering::SeqCst)), (7, 5));
+        assert_eq!(shared.clear_next().len(), 1);
+        shared.flush(&mut events(2));
+        assert_eq!(b.1.load(Ordering::SeqCst), 5);
+        assert!(shared.next_links().is_empty());
+    }
+
+    /// Links change while another thread flushes: a destination linked for the whole time gets every event, one that
+    /// is linked once the change returned gets every later event, and one that was unlinked gets nothing more.
+    #[test]
+    fn link_changes_during_flush() {
+        let shared = node();
+        let fixed = counter();
+        shared.link_to(fixed.clone()).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flushed = Arc::new(AtomicUsize::new(0));
+        let flusher = {
+            let (shared, stop, flushed) = (shared.clone(), stop.clone(), flushed.clone());
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                while !stop.load(Ordering::SeqCst) {
+                    out.extend(events(2));
+                    shared.flush(&mut out);
+                    flushed.fetch_add(2, Ordering::SeqCst);
+                }
+            })
+        };
+        for _ in 0..2000 {
+            let c = counter();
+            shared.link_to(c.clone()).unwrap();
+            // flushes that start after link_to returned reach `c`
+            let start = flushed.load(Ordering::SeqCst);
+            while flushed.load(Ordering::SeqCst) < start + 4 {
+                std::hint::spin_loop();
+            }
+            assert!(c.1.load(Ordering::SeqCst) >= 2);
+            assert!(shared.unlink_to(c.id()).unwrap());
+            // after unlink_to returned, at most the flush in progress still reaches `c`
+            let start = flushed.load(Ordering::SeqCst);
+            while flushed.load(Ordering::SeqCst) < start + 4 {
+                std::hint::spin_loop();
+            }
+            let n = c.1.load(Ordering::SeqCst);
+            let start = flushed.load(Ordering::SeqCst);
+            while flushed.load(Ordering::SeqCst) < start + 4 {
+                std::hint::spin_loop();
+            }
+            assert_eq!(c.1.load(Ordering::SeqCst), n);
+        }
+        stop.store(true, Ordering::SeqCst);
+        flusher.join().unwrap();
+        assert_eq!(fixed.1.load(Ordering::SeqCst), flushed.load(Ordering::SeqCst));
+        assert_eq!(shared.next_links().len(), 1);
+    }
 }

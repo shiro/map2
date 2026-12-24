@@ -142,7 +142,7 @@ impl ChordCore {
     }
 
     async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &str) {
-        shared.flush(self.emitter.take_output());
+        shared.flush(self.emitter.output_mut());
         let info = CallInfo {
             node_name: shared.name.clone(),
             key: name.to_string(),
@@ -403,8 +403,8 @@ impl NodeCore for ChordCore {
         }
     }
 
-    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
-        self.emitter.take_output()
+    fn output(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)> {
+        self.emitter.output_mut()
     }
 
     fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {

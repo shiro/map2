@@ -132,7 +132,7 @@ impl ModifierMapperCore {
                 KeyActionWithMods::new(dst.key, 0, dst.modifiers),
             ]),
             RuntimeAction::PythonCallback(cb) => {
-                shared.flush(self.engine.emitter.take_output());
+                shared.flush(self.engine.emitter.output_mut());
                 let info = CallInfo {
                     node_name: shared.name.clone(),
                     key: callback_key_name(
@@ -309,8 +309,8 @@ impl NodeCore for ModifierMapperCore {
         )
     }
 
-    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
-        self.engine.emitter.take_output()
+    fn output(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)> {
+        self.engine.emitter.output_mut()
     }
 
     fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {

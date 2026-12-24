@@ -72,7 +72,7 @@ impl MapperCore {
                     self.engine.emitter.passthrough_other(ev);
                     return;
                 };
-                shared.flush(self.engine.emitter.take_output());
+                shared.flush(self.engine.emitter.output_mut());
                 let info = CallInfo {
                     node_name: shared.name.clone(),
                     key: format!("{:?}", ev.event_code)
@@ -136,8 +136,8 @@ impl NodeCore for MapperCore {
         self.engine.snapshot(seq, NodeExtra::None)
     }
 
-    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
-        self.engine.emitter.take_output()
+    fn output(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)> {
+        self.engine.emitter.output_mut()
     }
 
     fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {

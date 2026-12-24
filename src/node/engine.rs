@@ -316,7 +316,7 @@ impl KeyEngine {
         key: Key,
         value: i32,
     ) -> CallbackReturn {
-        shared.flush(self.emitter.take_output());
+        shared.flush(self.emitter.output_mut());
         let info = CallInfo {
             node_name: shared.name.clone(),
             key: callback_key_name(&key, self.input.held_modifiers().hardware(), &shared.transformer),

@@ -201,7 +201,7 @@ impl TextCore {
         // callbacks run in order: anything scheduled earlier runs first
         let due: Vec<_> = self.pending_callbacks.drain(..=pos).collect();
         for (_, cb, text, src) in due {
-            shared.flush(self.emitter.take_output());
+            shared.flush(self.emitter.output_mut());
             self.emitter.source = src;
             let info = CallInfo {
                 node_name: shared.name.clone(),
@@ -298,8 +298,8 @@ impl NodeCore for TextCore {
         }
     }
 
-    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
-        self.emitter.take_output()
+    fn output(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)> {
+        self.emitter.output_mut()
     }
 
     fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {

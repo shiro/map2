@@ -243,7 +243,7 @@ pub enum HolderId {
 }
 
 /// All output of a node goes through one emitter. It reference-counts holders per key, tracks what downstream sees
-/// as pressed and emits events into an output buffer (`take_output`).
+/// as pressed and emits events into an output buffer (drained through `output_mut`).
 ///
 /// Source tags: every key event goes out through [`Emitter::emit`], which tags a press with the source of the key's
 /// first holder (the source that was being handled when that holder was added; [`SourceId::SCRIPT`] for
@@ -323,7 +323,8 @@ impl ScriptHolds {
 }
 
 impl Emitter {
-    /// Emitted events with the source they are attributed to.
+    /// Emitted events with the source they are attributed to (tests; nodes drain [`Emitter::output_mut`]).
+    #[cfg(test)]
     pub fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
         if let Some(t) = self.trace.as_mut() {
             t.out.extend(self.out.iter().map(|(e, _)| e.clone()));
@@ -343,6 +344,16 @@ impl Emitter {
         if let Some(t) = self.trace.as_mut() {
             t.notes.push(f());
         }
+    }
+
+    /// The output buffer itself, for [`NodeShared::flush`](super::shell::NodeShared::flush) to drain (keeping its
+    /// allocation for the next message). While tracing, the events are recorded in the trace here, so drain what
+    /// this returns.
+    pub fn output_mut(&mut self) -> &mut Vec<(EvdevInputEvent, SourceId)> {
+        if let Some(t) = self.trace.as_mut() {
+            t.out.extend(self.out.iter().map(|(e, _)| e.clone()));
+        }
+        &mut self.out
     }
 
     pub fn has_output(&self) -> bool {
