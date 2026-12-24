@@ -1,0 +1,82 @@
+---
+title: 'Errors'
+description: 'Exceptions and error handling | map2 API documentation'
+---
+
+
+```python
+import map2
+
+try:
+    reader = map2.Reader(path="/dev/input/event3")
+except map2.DevicePermissionError as e:
+    print("no access:", e)          # message includes how to fix it
+except map2.DeviceError as e:
+    print("device problem:", e.errno, e.path)
+```
+
+map2 raises normal Python exceptions at the line that caused them: constructors, `map()`, `link()`,
+`send()` and so on check their arguments right away. It never exits your process on its own.
+
+
+## Exception classes
+
+Every map2 exception derives from `map2.Error`, and each also derives from the matching builtin, so
+`except ValueError` works too.
+
+| class | also a | raised when |
+|---|---|---|
+| `map2.Error` | `Exception` | base class |
+| `map2.ParseError` | `ValueError` | a key or key sequence string can't be parsed. Attributes: `input`, `position`, `hint` (e.g. "did you mean 'left_meta'?") |
+| `map2.DeviceError` | `OSError` | a device can't be opened, grabbed, created or used. Attributes: `errno`, `path` |
+| `map2.DeviceNotFound` | `DeviceError` | no such device, or nothing matches a filter |
+| `map2.DevicePermissionError` | `DeviceError`, `PermissionError` | no access; see [Secure setup](/map2/en/advanced/secure-setup) |
+| `map2.DeviceBusy` | `DeviceError` | another program (or Reader) already grabbed the device |
+| `map2.DeviceDisconnected` | `DeviceError` | the device was unplugged |
+| `map2.BackendUnavailable` | `RuntimeError` | e.g. `map2.Window()` on an unsupported desktop, `VirtualWriter` without the virtual-keyboard protocol |
+| `map2.NodeClosed` | `RuntimeError` | a node was used after `close()` or shutdown |
+
+Wrong argument types and unknown keyword arguments raise `TypeError`, with a "did you mean ..." hint
+for typos.
+
+
+## Errors in callbacks
+
+Your callbacks (mappings, hotplug, window focus, filters) run in the background, so their exceptions
+can't be raised at your call site. By default map2 logs the full traceback through Python's `logging`
+module (logger `"map2"`), drops the event that caused it and keeps running.
+
+To handle them yourself:
+
+```python
+def on_error(exc, ctx):
+    print("callback failed:", ctx["context"], exc)
+
+map2.on_error(on_error)
+```
+
+The handler gets the exception and a dict with at least `context` (and `node`, `key`, `state` for
+mapping callbacks). If it raises, that exception is logged instead.
+
+To stop the script at the first background error instead:
+
+```python
+try:
+    map2.wait(raise_errors=True)
+except map2.Error as e:
+    ...
+```
+
+With `raise_errors=True`, the first unhandled background exception is re-raised from `wait()`; any
+further ones are listed in its `errors` attribute.
+
+
+## Logging
+
+Warnings (for example a device that couldn't be grabbed) go to the `logging` logger `"map2"`.
+Configure or silence it like any other logger:
+
+```python
+import logging
+logging.getLogger("map2").setLevel(logging.ERROR)
+```

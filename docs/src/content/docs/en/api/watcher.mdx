@@ -1,0 +1,63 @@
+---
+title: 'Watcher'
+description: 'Watcher | map2 API documentation'
+---
+
+
+```python
+import map2
+
+watcher = map2.Watcher(kind="keyboard")
+
+watcher.on_connect(lambda info: print("plugged in:", info.name, info.path))
+watcher.on_disconnect(lambda info: print("unplugged:", info.name))
+
+map2.wait()
+```
+
+Reports input devices as they are plugged in and out, **without** opening or grabbing them. Useful for
+tools that react to hardware (start a script when a gamepad connects, log devices, ...). To read events,
+use a [Reader](/map2/en/api/reader).
+
+
+## Options
+
+### filter, name, kind, vendor, product, path
+
+Which devices to report; same forms as [Reader](/map2/en/api/reader#filter). Without a filter, every
+input device is reported.
+
+### node_name
+
+```
+str?
+```
+
+A name for this node.
+
+
+## Properties
+
+### devices
+
+```
+list[DeviceInfo]
+```
+
+The matching devices present right now (see [DeviceInfo](/map2/en/api/device#deviceinfo)).
+
+
+## Methods
+
+### on_connect(callback)
+
+Calls `callback(info)` for each matching device that appears. It is also called right away for
+matching devices already present. `None` removes the callback.
+
+### on_disconnect(callback)
+
+Calls `callback(info)` when a reported device goes away. `None` removes the callback.
+
+### close()
+
+Stops watching.

@@ -21,7 +21,7 @@ Let's look at an example:
 import map2
 
 # readers intercept all keyboard inputs and forward them
-reader = map2.Reader(patterns=["/dev/input/by-id/my-keyboard"])
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
 # mappers change inputs, you can also chain multiple mappers!
 mapper = map2.Mapper()
 # writers create new virtual devices we can write into

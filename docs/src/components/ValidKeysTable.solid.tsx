@@ -1,66 +1,17 @@
 import {Show, For} from "solid-js/web";
 
-import keyEnumCode from "@project/evdev-rs/src/enums.rs?raw";
-import aliasEnumCode from "@project/src/key_defs.rs?raw";
+// generated from the Rust key table: `./scripts/gen-key-table.sh` (see docs/README.md)
+import keyTable from "@root/data/keys.json";
 
+type KeyEntry = {evdev: string; code: number; name: string; aliases: string[]};
 
-const keys = (() => {
-  const code = keyEnumCode;
-  const pat = "pub enum EV_KEY {";
-  const fromIdx = code.indexOf(pat) + pat.length;
-  const toIdx = code.indexOf("}", fromIdx);
+const keys = (keyTable as KeyEntry[]).map(entry => ({
+  ...entry,
+  // descriptions are keyed by the evdev name without the KEY_ prefix, e.g. "leftctrl"
+  id: entry.evdev.toLowerCase().replace(/^key_/, ""),
+}));
 
-  const snippet = code.slice(fromIdx, toIdx);
-
-  const literals = new Set([
-    "apostrophe",
-    "backslash",
-    "comma",
-    "dollar",
-    "dot",
-    "equal",
-    "euro",
-    "grave",
-    "leftbrace",
-    "minus",
-    "rightbrace",
-    "semicolon",
-    "slash",
-  ]);
-
-  return snippet
-    .split(",")
-    .map(x => x.trim())
-    .map(x => x.slice(
-      x.startsWith("KEY_") ? "KEY_".length : 0,
-      x.indexOf(" "))
-    )
-    .map(x => x.toLowerCase())
-    .filter(x => x.length > 1)
-    .filter(x => !literals.has(x));
-})();
-
-const aliases = (() => {
-  const code = aliasEnumCode;
-  const pat = "let mut m = HashMap::new();";
-  const fromIdx = code.indexOf(pat) + pat.length;
-  const toIdx = code.indexOf("m\n", fromIdx);
-
-  const snippet = code.slice(fromIdx, toIdx);
-
-  return Object.fromEntries(
-    snippet
-      .replaceAll("\n", " ")
-      .split(";")
-      .map(x => x.trim())
-      .filter(Boolean)
-      .map(x => new RegExp(`"(.*)".*KEY_([^.]+)`).exec(x)!.slice(1, 3))
-      .map(([alias, key]) => [key.toLowerCase(), alias.toLowerCase()])
-    );
-})();
-
-
-const descriptions = {
+const descriptions: Record<string, string> = {
   brl_dot1: "braille dot 1",
   brl_dot2: "braille dot 2",
   brl_dot3: "braille dot 3",
@@ -159,20 +110,20 @@ const ValidKeysTable = () => {
       <table>
       <tbody>
         <tr>
-          <th>Key names</th>
+          <th>Key name</th>
+          <th>Also accepted</th>
           <th>Description</th>
         </tr>
         <For each={keys}>
           {(key) =>
             <tr>
+              <td><code>{key.name}</code></td>
               <td>
-                <Show when={aliases[key]}>
-                  {aliases[key]}
-                  <br />
+                <Show when={key.aliases.length > 0}>
+                  {key.aliases.join(", ")}
                 </Show>
-                {key}
               </td>
-              <td>{descriptions[key]}</td>
+              <td>{descriptions[key.id]}</td>
             </tr>
           }
         </For>

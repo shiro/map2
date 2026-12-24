@@ -9,38 +9,39 @@ import map2
 
 mapper = map2.Mapper()
 
-# map key to key
+# key to key: "b" is held exactly as long as "a" is held
 mapper.map("a", "b")
 
-# map key to key sequence
-mapper.map("b", "hello world")
+# modifiers: ^ ctrl, ! alt, + shift, # meta (either side); {left_ctrl}a means that side only
+mapper.map("^!u", "#+w")
 
-def user_function1(key, state):
-    # map "c" to "hello world"
-    if key == "c": return "hello world"
-    # forward keys except for "z"
-    if key != "z": return True
+# key to key sequence: typed when "h" is pressed
+mapper.map("h", "hello world")
 
-# map key to user function
-mapper.map("c", user_function1)
+# key to function: called on every state ("down", "repeat", "up")
+def on_c(key, state):
+    if state == "down":
+        return "hello world"     # emit a key sequence
 
-# catch all non-mapped keys
-mapper.map_fallback("d", user_function1)
+mapper.map("c", on_c)
 
-# map key to key
-mapper.map_key("d", "tab")
+# keys without a mapping
+def fallback(key, state):
+    if key == "z":
+        return None              # swallow "z"
+    return True                  # forward everything else unchanged
 
-def user_function2(type, value):
-    print("move event {}: {}".format(type, value))
+mapper.map_fallback(fallback)
 
-# map mouse movements, touchscreen taps, etc.
-mapper.map_relative(user_function2)
-mapper.map_absolute(user_function2)
+# mouse movement, touchscreen, gamepad sticks
+mapper.map_relative(lambda axis, value: print(axis, value) or True)
+mapper.map_absolute(lambda axis, value: True)
 ```
 
 
-Creates a mapping layer that can be used to tap into the input event stream,
-modify events and call user defined functions.
+A mapping layer: it receives events from the nodes linked to it, changes them according to its
+mappings and passes the result on. Keys without a mapping are passed through unchanged (unless a
+fallback handler decides otherwise).
 
 Supported on:
 - ✅ Hyprland
@@ -48,74 +49,165 @@ Supported on:
 - ✅ Gnome (wayland)
 - ✅ KDE plasma (wayland)
 
+
 ## Options
 
+All options are keyword-only.
 
-### model
-
-```
-string?
-```
-
-Sets the XKB keyboard model.
-
-### layout
+### name
 
 ```
-string?
+str?
 ```
 
-Sets the XKB keyboard layout.
+A name for this node, used in error messages and `ctx["node"]`.
 
-### variant
-
-```
-string?
-```
-
-Sets the XKB keyboard variant.
-
-### options
+### model, layout, variant, options
 
 ```
-string?
+str?
 ```
 
-Sets the XKB keyboard options.
+The XKB keyboard layout used to interpret characters in mappings. Defaults to the global default
+(see [map2.default](/map2/en/api/map2#defaultoptions)).
+
+### modifier_scope
+
+```
+"shared" | "physical" | "node"
+```
+
+Whose modifiers count when matching mappings. Default: `"shared"`.
+
+- **`"shared"`**: one set of modifiers, no matter which device a key came from. Shift on keyboard 1 plus
+  `a` on keyboard 2 is shift+a, like on the desktop.
+- **`"physical"`**: each physical device has its own modifiers. The nodes of one device (e.g. a
+  keyboard's "Keyboard" and "Consumer Control" nodes) share them.
+- **`"node"`**: every device node is separate.
+
+Keys sent from Python (`send()`, callbacks) use the shared modifiers.
 
 
+## Matching
+
+- Modifiers must match exactly: `map("a", ...)` doesn't fire while shift is held, and `map("+a", ...)`
+  needs shift. `^ ! + #` match either side; `{left_ctrl}a` matches only the left side.
+- `"a down"`, `"a up"` and `"a repeat"` map a single key state.
+- See [Keys and key sequences](/map2/en/basics/keys-and-key-sequences) for the syntax.
+
+### Releasing modifiers while a mapping is held
+
+With `map("^a", "b")`: press ctrl, press `a` (`b` goes down), release ctrl while still holding `a`.
+`b` is released right away, and the rest of that `a` press (its repeats and its release) is ignored.
+The same happens whenever a modifier change means the active mapping no longer matches.
+
+
+## Callbacks
+
+Every callback is called as `callback(key, state)`:
+
+- **key**: the key name (`"a"`, `"tab"`, ...)
+- **state**: `"down"`, `"repeat"` or `"up"`. Key callbacks run on **every** state, so check `state` if
+  you only want to act once.
+- Callbacks that take fewer parameters get fewer arguments (`lambda: ...` works). A keyword-only `ctx`
+  parameter receives a dict with `node`, `key` and `state`.
+
+The return value decides what happens:
+
+| return | effect |
+|---|---|
+| `None` | nothing is emitted |
+| `str` | the key sequence is emitted |
+| `True` | the original event is forwarded |
+
+Anything else, an invalid key sequence or an exception is reported (see [Errors](/map2/en/api/errors))
+and the event is dropped; map2 keeps running. `async def` callbacks are rejected with `TypeError` when
+mapped.
 
 
 ## Methods
 
-### map(from, to)
+### map(src, dst)
 
-Maps a key to a key sequence.
+Maps `src` (a key with optional modifiers and state) to `dst`: a key, a key sequence or a callable.
+A key mapped to a single key holds that key while the source is held; mapped to a longer sequence, the
+sequence is typed on press.
 
-- **from**: key
-- **to**: key_sequence
+### map_key(src, dst)
 
-### map_key(from, to)
-
-Maps a key to a key.
-
-- **from**: key
-- **to**: key
+Maps a key to a single key action, e.g. `map_key("a down", "{b down}")`.
 
 ### map_fallback(handler)
 
-Maps all keys without explicit mappings to a user function
+Calls `handler(key, state)` for every key event without a mapping. Return values as above; return
+`True` to forward the event.
 
-- **handler**: (key: key, state: "down" | "up" | "repeat") -> string?
+### map_relative(handler), map_absolute(handler)
 
-### map_relative(handler)
+Calls `handler(axis, value)` for relative (`"rel_x"`, `5`) or absolute events. Return `True` to forward
+the event.
 
-Maps relative movement input events such as mouse moves to a user function.
+### nop(src)
 
-- **handler**: (type: string, value: int) -> string?
+Makes `src` do nothing.
 
-### map_absolute(handler)
+### snapshot(existing=None)
 
-Maps absolute movement input events such as touchscreen taps to a user function.
+Without an argument, returns a snapshot of the mappings and handlers; with a snapshot, restores it.
+Keys held at that moment finish under the mapping they were pressed with.
 
-- **handler**: (type: string, value: int) -> string?
+### clear_mappings()
+
+Removes all mappings and handlers.
+
+### send(input)
+
+Feeds a key sequence into the mapper's input, as if it came from upstream (it goes through the
+mappings).
+
+### send_after(input)
+
+Emits a key sequence on the mapper's output, bypassing the mappings. `{x down}` stays held until
+`{x up}` or `reset()`.
+
+
+## State and control
+
+These work on every mapper type, from any thread or callback.
+
+### state()
+
+A consistent snapshot of the node's state (`map2.NodeState`) with `pressed_keys`, `modifiers`,
+`output_keys`, the active mappings and node-specific details (the TextMapper buffer, pending chord
+keys, ...).
+
+### modifiers, pressed_keys, output_keys
+
+Frozensets of key names: modifiers held, keys held on the input, keys the node holds on its output.
+
+### is_held(key, \*, side="input")
+
+Whether `key` is held on the `"input"` or `"output"` side.
+
+### press(key), release(key), tap(key)
+
+Hold, release or tap a key on the output on behalf of the script (`press("^c")` includes ctrl).
+
+### reset(\*, wait=True, timeout=1.0)
+
+Releases everything the node holds on its output, ignores keys still held on the input until they are
+pressed again and clears temporary state. The mappings stay. Returns `False` on timeout.
+
+### release_all(\*, wait=True, timeout=1.0)
+
+Like `reset()` but keeps temporary state.
+
+### sync(timeout=1.0)
+
+Waits until everything queued before the call is processed.
+
+`map2.reset_all(timeout=1.0)` resets every node.
+
+### link_to(node), unlink_to(node), link_from(node), unlink_from(node), insert_before(node), insert_after(node), unlink_all(), next(), prev()
+
+See [Routing](/map2/en/basics/routing).

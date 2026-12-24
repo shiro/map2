@@ -44,16 +44,21 @@ export const SIDEBAR: Sidebar = {
     "Advanced": [
       { text: "Secure setup", link: "en/advanced/secure-setup" },
       { text: "Autostart", link: "en/advanced/autostart" },
+      { text: "Migrating to 3.0", link: "en/advanced/migrating-to-3" },
     ],
     "API": [
       { text: "map2", link: "en/api/map2" },
       { text: "Reader", link: "en/api/reader" },
+      { text: "Device", link: "en/api/device" },
+      { text: "Watcher", link: "en/api/watcher" },
       { text: "Mapper", link: "en/api/mapper" },
       { text: "Text Mapper", link: "en/api/text-mapper" },
       { text: "Chord Mapper", link: "en/api/chord-mapper" },
+      { text: "Modifier Mapper", link: "en/api/modifier-mapper" },
       { text: "Writer", link: "en/api/writer" },
       { text: "Virtual Writer", link: "en/api/virtual-writer" },
       { text: "Window", link: "en/api/window" },
+      { text: "Errors", link: "en/api/errors" },
     ],
     "Examples": [
       { text: "Hello world", link: "en/examples/hello-world" },

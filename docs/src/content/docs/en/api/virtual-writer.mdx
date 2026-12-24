@@ -19,8 +19,12 @@ Creates a virtual output device that is able to type any text. It's different fr
 [Writer](/map2/en/api/writer) in that it doesn't simulate a physical device, but rather sends text directly to the
 desktop environment.
 
+It needs a Wayland compositor that implements the `zwp_virtual_keyboard_v1` protocol (wlroots-based
+compositors such as Sway, Hyprland, river, labwc). Elsewhere `map2.VirtualWriter()` raises
+[`map2.BackendUnavailable`](/map2/en/api/errors).
+
 Supported on:
-- ✅ Hyprland
+- ✅ Hyprland, Sway and other wlroots-based compositors
 - ❌ X11
 - ❌ Gnome (wayland)
 - ❌ KDE plasma (wayland)

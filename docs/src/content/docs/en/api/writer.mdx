@@ -7,16 +7,22 @@ description: 'Writer | map2 API documentation'
 ```python
 import map2
 
-# clone existing device
-writer1 = map2.Writer(clone_from = "/dev/input/by-id/example-keyboard")
+# a virtual keyboard + mouse (the default capabilities)
+writer = map2.Writer()
 
-# create a new virtual device with specific capabilities
-writer2 = map2.Writer(capabilities = {"rel": True, "buttons": True})
+# a virtual device with specific capabilities
+mouse = map2.Writer(capabilities={"rel": True, "buttons": True})
+
+# a copy of an existing device (same keys, axes and name)
+pad = map2.Writer(clone_from="/dev/input/by-id/usb-My_Gamepad-event-joystick")
+
+writer.send("hello{enter}")
 ```
 
+Creates a virtual input device (through `/dev/uinput`) that emits events and behaves like a physical
+device. The desktop sees it as one more keyboard, mouse or gamepad.
 
-Creates a virtual device that can emmit output events and behaves just like
-a physical devices.
+Writing to `/dev/uinput` needs permission, see [Secure setup](/map2/en/advanced/secure-setup).
 
 
 Supported on:
@@ -29,33 +35,129 @@ Supported on:
 ## Options
 
 
-### clone_from
-
-```
-string?
-```
-
-Defines which output events the virtual device can emmit based on an existing device.
-
-
 ### capabilities
 
 ```
 {
-    "rel": bool?,
-    "abs": bool?,
-    "buttons": bool?,
     "keys": bool?,
+    "buttons": bool?,
+    "rel": bool?,
+    "abs": bool | dict[str, bool | AbsSpec]?,
 }
 ```
 
-Defines which output events the virtual device can emmit.
+Which events the device can emit. Default: `{"keys": True, "buttons": True, "rel": True}`.
+
+- **keys**: all keyboard keys.
+- **buttons**: mouse and gamepad buttons (`btn_left`, `btn_south`, ...).
+- **rel**: relative axes (mouse motion `X`/`Y`, `WHEEL`, `HWHEEL`, ...).
+- **abs**: absolute axes (gamepad sticks and triggers, tablets). `True` enables every non-multitouch
+  axis with the range 0–255. A dict enables specific axes, with a custom range if needed:
+
+```python
+map2.Writer(capabilities={
+    "buttons": True,
+    "abs": {
+        "X": {"min": -32768, "max": 32767, "flat": 128},
+        "Y": {"min": -32768, "max": 32767, "flat": 128},
+        "HAT0X": True,  # range 0-255
+    },
+})
+```
+
+`AbsSpec` keys: `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (all `int`, default 0).
+Multitouch axes (`MT_*`) need an explicit range, and `MT_SLOT` allows at most `max: 99`.
+
+Invalid capabilities raise `TypeError` or `ValueError` when the writer is created.
+
+
+### clone_from
+
+```
+str?
+```
+
+Path of an existing device to copy: its name, keys, buttons, axes and switches. Can't be combined
+with `capabilities`.
+
+
+### device_name
+
+```
+str?
+```
+
+The name of the virtual device as shown to the desktop. Default: `"Virtual map2 output"` (or the
+cloned device's name).
+
+
+### name
+
+```
+str?
+```
+
+A name for this node, used in error messages.
+
+
+### model, layout, variant, options
+
+```
+str?
+```
+
+The XKB keyboard layout used to turn characters in `send()` into keys. Defaults to the global
+default (see [map2.default](/map2/en/api/map2#defaultoptions)).
+
+
+## Framing and key state
+
+Events are written in the frames they arrive in, so mouse motion stays smooth and gamepad axes
+change together. Events without a frame end (for example from `send()`) are ended automatically.
+
+The writer keeps track of which keys it holds. `release_all()` and `close()` release them, and so
+does the end of the script.
+
+
+## Properties
+
+### pressed_keys
+
+```
+list[str]
+```
+
+Keys currently held on the virtual device, e.g. `["leftctrl", "a"]`.
+
+### closed
+
+```
+bool
+```
+
+Whether the writer was closed.
 
 
 ## Methods
 
 ### send(input)
 
-Sends input events as if they were received through an input node.
+Emits the [key sequence](/map2/en/basics/keys-and-key-sequences) `input`.
 
-- **input**: key_sequence
+### release_all(timeout=1.0)
+
+Releases every key this writer holds (after the events already queued) and waits until that is
+written, or `timeout` seconds pass.
+
+### flush(timeout=1.0)
+
+Waits until every queued event is written. Returns `False` on timeout.
+
+### close(timeout=1.0)
+
+Writes what is queued, releases every held key and removes the virtual device. Safe to call more
+than once. Using the writer afterwards raises [`map2.NodeClosed`](/map2/en/api/errors).
+
+### link_from(node), unlink_from(node), unlink_from_all(), prev()
+
+See [Routing](/map2/en/basics/routing).

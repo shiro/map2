@@ -1,0 +1,3342 @@
+[
+  {
+    "aliases": [],
+    "code": 0,
+    "evdev": "KEY_RESERVED",
+    "name": "reserved"
+  },
+  {
+    "aliases": [
+      "escape"
+    ],
+    "code": 1,
+    "evdev": "KEY_ESC",
+    "name": "esc"
+  },
+  {
+    "aliases": [],
+    "code": 2,
+    "evdev": "KEY_1",
+    "name": "1"
+  },
+  {
+    "aliases": [],
+    "code": 3,
+    "evdev": "KEY_2",
+    "name": "2"
+  },
+  {
+    "aliases": [],
+    "code": 4,
+    "evdev": "KEY_3",
+    "name": "3"
+  },
+  {
+    "aliases": [],
+    "code": 5,
+    "evdev": "KEY_4",
+    "name": "4"
+  },
+  {
+    "aliases": [],
+    "code": 6,
+    "evdev": "KEY_5",
+    "name": "5"
+  },
+  {
+    "aliases": [],
+    "code": 7,
+    "evdev": "KEY_6",
+    "name": "6"
+  },
+  {
+    "aliases": [],
+    "code": 8,
+    "evdev": "KEY_7",
+    "name": "7"
+  },
+  {
+    "aliases": [],
+    "code": 9,
+    "evdev": "KEY_8",
+    "name": "8"
+  },
+  {
+    "aliases": [],
+    "code": 10,
+    "evdev": "KEY_9",
+    "name": "9"
+  },
+  {
+    "aliases": [],
+    "code": 11,
+    "evdev": "KEY_0",
+    "name": "0"
+  },
+  {
+    "aliases": [],
+    "code": 12,
+    "evdev": "KEY_MINUS",
+    "name": "minus"
+  },
+  {
+    "aliases": [],
+    "code": 13,
+    "evdev": "KEY_EQUAL",
+    "name": "equal"
+  },
+  {
+    "aliases": [
+      "bksp"
+    ],
+    "code": 14,
+    "evdev": "KEY_BACKSPACE",
+    "name": "backspace"
+  },
+  {
+    "aliases": [],
+    "code": 15,
+    "evdev": "KEY_TAB",
+    "name": "tab"
+  },
+  {
+    "aliases": [],
+    "code": 16,
+    "evdev": "KEY_Q",
+    "name": "q"
+  },
+  {
+    "aliases": [],
+    "code": 17,
+    "evdev": "KEY_W",
+    "name": "w"
+  },
+  {
+    "aliases": [],
+    "code": 18,
+    "evdev": "KEY_E",
+    "name": "e"
+  },
+  {
+    "aliases": [],
+    "code": 19,
+    "evdev": "KEY_R",
+    "name": "r"
+  },
+  {
+    "aliases": [],
+    "code": 20,
+    "evdev": "KEY_T",
+    "name": "t"
+  },
+  {
+    "aliases": [],
+    "code": 21,
+    "evdev": "KEY_Y",
+    "name": "y"
+  },
+  {
+    "aliases": [],
+    "code": 22,
+    "evdev": "KEY_U",
+    "name": "u"
+  },
+  {
+    "aliases": [],
+    "code": 23,
+    "evdev": "KEY_I",
+    "name": "i"
+  },
+  {
+    "aliases": [],
+    "code": 24,
+    "evdev": "KEY_O",
+    "name": "o"
+  },
+  {
+    "aliases": [],
+    "code": 25,
+    "evdev": "KEY_P",
+    "name": "p"
+  },
+  {
+    "aliases": [
+      "left_brace"
+    ],
+    "code": 26,
+    "evdev": "KEY_LEFTBRACE",
+    "name": "leftbrace"
+  },
+  {
+    "aliases": [
+      "right_brace"
+    ],
+    "code": 27,
+    "evdev": "KEY_RIGHTBRACE",
+    "name": "rightbrace"
+  },
+  {
+    "aliases": [
+      "return"
+    ],
+    "code": 28,
+    "evdev": "KEY_ENTER",
+    "name": "enter"
+  },
+  {
+    "aliases": [
+      "leftctrl",
+      "lctrl",
+      "left_control",
+      "lcontrol",
+      "ctrl",
+      "control"
+    ],
+    "code": 29,
+    "evdev": "KEY_LEFTCTRL",
+    "name": "left_ctrl"
+  },
+  {
+    "aliases": [],
+    "code": 30,
+    "evdev": "KEY_A",
+    "name": "a"
+  },
+  {
+    "aliases": [],
+    "code": 31,
+    "evdev": "KEY_S",
+    "name": "s"
+  },
+  {
+    "aliases": [],
+    "code": 32,
+    "evdev": "KEY_D",
+    "name": "d"
+  },
+  {
+    "aliases": [],
+    "code": 33,
+    "evdev": "KEY_F",
+    "name": "f"
+  },
+  {
+    "aliases": [],
+    "code": 34,
+    "evdev": "KEY_G",
+    "name": "g"
+  },
+  {
+    "aliases": [],
+    "code": 35,
+    "evdev": "KEY_H",
+    "name": "h"
+  },
+  {
+    "aliases": [],
+    "code": 36,
+    "evdev": "KEY_J",
+    "name": "j"
+  },
+  {
+    "aliases": [],
+    "code": 37,
+    "evdev": "KEY_K",
+    "name": "k"
+  },
+  {
+    "aliases": [],
+    "code": 38,
+    "evdev": "KEY_L",
+    "name": "l"
+  },
+  {
+    "aliases": [],
+    "code": 39,
+    "evdev": "KEY_SEMICOLON",
+    "name": "semicolon"
+  },
+  {
+    "aliases": [],
+    "code": 40,
+    "evdev": "KEY_APOSTROPHE",
+    "name": "apostrophe"
+  },
+  {
+    "aliases": [],
+    "code": 41,
+    "evdev": "KEY_GRAVE",
+    "name": "grave"
+  },
+  {
+    "aliases": [
+      "leftshift",
+      "lshift",
+      "shift"
+    ],
+    "code": 42,
+    "evdev": "KEY_LEFTSHIFT",
+    "name": "left_shift"
+  },
+  {
+    "aliases": [],
+    "code": 43,
+    "evdev": "KEY_BACKSLASH",
+    "name": "backslash"
+  },
+  {
+    "aliases": [],
+    "code": 44,
+    "evdev": "KEY_Z",
+    "name": "z"
+  },
+  {
+    "aliases": [],
+    "code": 45,
+    "evdev": "KEY_X",
+    "name": "x"
+  },
+  {
+    "aliases": [],
+    "code": 46,
+    "evdev": "KEY_C",
+    "name": "c"
+  },
+  {
+    "aliases": [],
+    "code": 47,
+    "evdev": "KEY_V",
+    "name": "v"
+  },
+  {
+    "aliases": [],
+    "code": 48,
+    "evdev": "KEY_B",
+    "name": "b"
+  },
+  {
+    "aliases": [],
+    "code": 49,
+    "evdev": "KEY_N",
+    "name": "n"
+  },
+  {
+    "aliases": [],
+    "code": 50,
+    "evdev": "KEY_M",
+    "name": "m"
+  },
+  {
+    "aliases": [],
+    "code": 51,
+    "evdev": "KEY_COMMA",
+    "name": "comma"
+  },
+  {
+    "aliases": [],
+    "code": 52,
+    "evdev": "KEY_DOT",
+    "name": "dot"
+  },
+  {
+    "aliases": [],
+    "code": 53,
+    "evdev": "KEY_SLASH",
+    "name": "slash"
+  },
+  {
+    "aliases": [
+      "rightshift",
+      "rshift"
+    ],
+    "code": 54,
+    "evdev": "KEY_RIGHTSHIFT",
+    "name": "right_shift"
+  },
+  {
+    "aliases": [],
+    "code": 55,
+    "evdev": "KEY_KPASTERISK",
+    "name": "kpasterisk"
+  },
+  {
+    "aliases": [
+      "leftalt",
+      "lalt",
+      "alt"
+    ],
+    "code": 56,
+    "evdev": "KEY_LEFTALT",
+    "name": "left_alt"
+  },
+  {
+    "aliases": [],
+    "code": 57,
+    "evdev": "KEY_SPACE",
+    "name": "space"
+  },
+  {
+    "aliases": [
+      "caps"
+    ],
+    "code": 58,
+    "evdev": "KEY_CAPSLOCK",
+    "name": "capslock"
+  },
+  {
+    "aliases": [],
+    "code": 59,
+    "evdev": "KEY_F1",
+    "name": "f1"
+  },
+  {
+    "aliases": [],
+    "code": 60,
+    "evdev": "KEY_F2",
+    "name": "f2"
+  },
+  {
+    "aliases": [],
+    "code": 61,
+    "evdev": "KEY_F3",
+    "name": "f3"
+  },
+  {
+    "aliases": [],
+    "code": 62,
+    "evdev": "KEY_F4",
+    "name": "f4"
+  },
+  {
+    "aliases": [],
+    "code": 63,
+    "evdev": "KEY_F5",
+    "name": "f5"
+  },
+  {
+    "aliases": [],
+    "code": 64,
+    "evdev": "KEY_F6",
+    "name": "f6"
+  },
+  {
+    "aliases": [],
+    "code": 65,
+    "evdev": "KEY_F7",
+    "name": "f7"
+  },
+  {
+    "aliases": [],
+    "code": 66,
+    "evdev": "KEY_F8",
+    "name": "f8"
+  },
+  {
+    "aliases": [],
+    "code": 67,
+    "evdev": "KEY_F9",
+    "name": "f9"
+  },
+  {
+    "aliases": [],
+    "code": 68,
+    "evdev": "KEY_F10",
+    "name": "f10"
+  },
+  {
+    "aliases": [],
+    "code": 69,
+    "evdev": "KEY_NUMLOCK",
+    "name": "numlock"
+  },
+  {
+    "aliases": [],
+    "code": 70,
+    "evdev": "KEY_SCROLLLOCK",
+    "name": "scrolllock"
+  },
+  {
+    "aliases": [
+      "kp_7",
+      "keypad_7"
+    ],
+    "code": 71,
+    "evdev": "KEY_KP7",
+    "name": "kp7"
+  },
+  {
+    "aliases": [
+      "kp_8",
+      "keypad_8"
+    ],
+    "code": 72,
+    "evdev": "KEY_KP8",
+    "name": "kp8"
+  },
+  {
+    "aliases": [
+      "kp_9",
+      "keypad_9"
+    ],
+    "code": 73,
+    "evdev": "KEY_KP9",
+    "name": "kp9"
+  },
+  {
+    "aliases": [],
+    "code": 74,
+    "evdev": "KEY_KPMINUS",
+    "name": "kpminus"
+  },
+  {
+    "aliases": [
+      "kp_4",
+      "keypad_4"
+    ],
+    "code": 75,
+    "evdev": "KEY_KP4",
+    "name": "kp4"
+  },
+  {
+    "aliases": [
+      "kp_5",
+      "keypad_5"
+    ],
+    "code": 76,
+    "evdev": "KEY_KP5",
+    "name": "kp5"
+  },
+  {
+    "aliases": [
+      "kp_6",
+      "keypad_6"
+    ],
+    "code": 77,
+    "evdev": "KEY_KP6",
+    "name": "kp6"
+  },
+  {
+    "aliases": [],
+    "code": 78,
+    "evdev": "KEY_KPPLUS",
+    "name": "kpplus"
+  },
+  {
+    "aliases": [
+      "kp_1",
+      "keypad_1"
+    ],
+    "code": 79,
+    "evdev": "KEY_KP1",
+    "name": "kp1"
+  },
+  {
+    "aliases": [
+      "kp_2",
+      "keypad_2"
+    ],
+    "code": 80,
+    "evdev": "KEY_KP2",
+    "name": "kp2"
+  },
+  {
+    "aliases": [
+      "kp_3",
+      "keypad_3"
+    ],
+    "code": 81,
+    "evdev": "KEY_KP3",
+    "name": "kp3"
+  },
+  {
+    "aliases": [
+      "kp_0",
+      "keypad_0"
+    ],
+    "code": 82,
+    "evdev": "KEY_KP0",
+    "name": "kp0"
+  },
+  {
+    "aliases": [],
+    "code": 83,
+    "evdev": "KEY_KPDOT",
+    "name": "kpdot"
+  },
+  {
+    "aliases": [],
+    "code": 85,
+    "evdev": "KEY_ZENKAKUHANKAKU",
+    "name": "zenkakuhankaku"
+  },
+  {
+    "aliases": [],
+    "code": 86,
+    "evdev": "KEY_102ND",
+    "name": "102nd"
+  },
+  {
+    "aliases": [],
+    "code": 87,
+    "evdev": "KEY_F11",
+    "name": "f11"
+  },
+  {
+    "aliases": [],
+    "code": 88,
+    "evdev": "KEY_F12",
+    "name": "f12"
+  },
+  {
+    "aliases": [],
+    "code": 89,
+    "evdev": "KEY_RO",
+    "name": "ro"
+  },
+  {
+    "aliases": [],
+    "code": 90,
+    "evdev": "KEY_KATAKANA",
+    "name": "katakana"
+  },
+  {
+    "aliases": [],
+    "code": 91,
+    "evdev": "KEY_HIRAGANA",
+    "name": "hiragana"
+  },
+  {
+    "aliases": [],
+    "code": 92,
+    "evdev": "KEY_HENKAN",
+    "name": "henkan"
+  },
+  {
+    "aliases": [],
+    "code": 93,
+    "evdev": "KEY_KATAKANAHIRAGANA",
+    "name": "katakanahiragana"
+  },
+  {
+    "aliases": [],
+    "code": 94,
+    "evdev": "KEY_MUHENKAN",
+    "name": "muhenkan"
+  },
+  {
+    "aliases": [],
+    "code": 95,
+    "evdev": "KEY_KPJPCOMMA",
+    "name": "kpjpcomma"
+  },
+  {
+    "aliases": [],
+    "code": 96,
+    "evdev": "KEY_KPENTER",
+    "name": "kpenter"
+  },
+  {
+    "aliases": [
+      "rightctrl",
+      "rctrl",
+      "right_control",
+      "rcontrol"
+    ],
+    "code": 97,
+    "evdev": "KEY_RIGHTCTRL",
+    "name": "right_ctrl"
+  },
+  {
+    "aliases": [],
+    "code": 98,
+    "evdev": "KEY_KPSLASH",
+    "name": "kpslash"
+  },
+  {
+    "aliases": [
+      "print_screen",
+      "prtsc"
+    ],
+    "code": 99,
+    "evdev": "KEY_SYSRQ",
+    "name": "sysrq"
+  },
+  {
+    "aliases": [
+      "rightalt",
+      "ralt",
+      "altgr",
+      "alt_gr"
+    ],
+    "code": 100,
+    "evdev": "KEY_RIGHTALT",
+    "name": "right_alt"
+  },
+  {
+    "aliases": [],
+    "code": 101,
+    "evdev": "KEY_LINEFEED",
+    "name": "linefeed"
+  },
+  {
+    "aliases": [],
+    "code": 102,
+    "evdev": "KEY_HOME",
+    "name": "home"
+  },
+  {
+    "aliases": [],
+    "code": 103,
+    "evdev": "KEY_UP",
+    "name": "up"
+  },
+  {
+    "aliases": [
+      "pgup",
+      "page_up"
+    ],
+    "code": 104,
+    "evdev": "KEY_PAGEUP",
+    "name": "pageup"
+  },
+  {
+    "aliases": [],
+    "code": 105,
+    "evdev": "KEY_LEFT",
+    "name": "left"
+  },
+  {
+    "aliases": [],
+    "code": 106,
+    "evdev": "KEY_RIGHT",
+    "name": "right"
+  },
+  {
+    "aliases": [],
+    "code": 107,
+    "evdev": "KEY_END",
+    "name": "end"
+  },
+  {
+    "aliases": [],
+    "code": 108,
+    "evdev": "KEY_DOWN",
+    "name": "down"
+  },
+  {
+    "aliases": [
+      "pgdn",
+      "page_down"
+    ],
+    "code": 109,
+    "evdev": "KEY_PAGEDOWN",
+    "name": "pagedown"
+  },
+  {
+    "aliases": [
+      "ins"
+    ],
+    "code": 110,
+    "evdev": "KEY_INSERT",
+    "name": "insert"
+  },
+  {
+    "aliases": [
+      "del"
+    ],
+    "code": 111,
+    "evdev": "KEY_DELETE",
+    "name": "delete"
+  },
+  {
+    "aliases": [],
+    "code": 112,
+    "evdev": "KEY_MACRO",
+    "name": "macro"
+  },
+  {
+    "aliases": [],
+    "code": 113,
+    "evdev": "KEY_MUTE",
+    "name": "mute"
+  },
+  {
+    "aliases": [],
+    "code": 114,
+    "evdev": "KEY_VOLUMEDOWN",
+    "name": "volumedown"
+  },
+  {
+    "aliases": [],
+    "code": 115,
+    "evdev": "KEY_VOLUMEUP",
+    "name": "volumeup"
+  },
+  {
+    "aliases": [],
+    "code": 116,
+    "evdev": "KEY_POWER",
+    "name": "power"
+  },
+  {
+    "aliases": [],
+    "code": 117,
+    "evdev": "KEY_KPEQUAL",
+    "name": "kpequal"
+  },
+  {
+    "aliases": [],
+    "code": 118,
+    "evdev": "KEY_KPPLUSMINUS",
+    "name": "kpplusminus"
+  },
+  {
+    "aliases": [],
+    "code": 119,
+    "evdev": "KEY_PAUSE",
+    "name": "pause"
+  },
+  {
+    "aliases": [],
+    "code": 120,
+    "evdev": "KEY_SCALE",
+    "name": "scale"
+  },
+  {
+    "aliases": [],
+    "code": 121,
+    "evdev": "KEY_KPCOMMA",
+    "name": "kpcomma"
+  },
+  {
+    "aliases": [],
+    "code": 122,
+    "evdev": "KEY_HANGEUL",
+    "name": "hangeul"
+  },
+  {
+    "aliases": [],
+    "code": 123,
+    "evdev": "KEY_HANJA",
+    "name": "hanja"
+  },
+  {
+    "aliases": [],
+    "code": 124,
+    "evdev": "KEY_YEN",
+    "name": "yen"
+  },
+  {
+    "aliases": [
+      "leftmeta",
+      "lmeta",
+      "left_super",
+      "lsuper",
+      "left_win",
+      "lwin",
+      "meta",
+      "super",
+      "win"
+    ],
+    "code": 125,
+    "evdev": "KEY_LEFTMETA",
+    "name": "left_meta"
+  },
+  {
+    "aliases": [
+      "rightmeta",
+      "rmeta",
+      "right_super",
+      "rsuper",
+      "right_win",
+      "rwin"
+    ],
+    "code": 126,
+    "evdev": "KEY_RIGHTMETA",
+    "name": "right_meta"
+  },
+  {
+    "aliases": [],
+    "code": 127,
+    "evdev": "KEY_COMPOSE",
+    "name": "compose"
+  },
+  {
+    "aliases": [],
+    "code": 128,
+    "evdev": "KEY_STOP",
+    "name": "stop"
+  },
+  {
+    "aliases": [],
+    "code": 129,
+    "evdev": "KEY_AGAIN",
+    "name": "again"
+  },
+  {
+    "aliases": [],
+    "code": 130,
+    "evdev": "KEY_PROPS",
+    "name": "props"
+  },
+  {
+    "aliases": [],
+    "code": 131,
+    "evdev": "KEY_UNDO",
+    "name": "undo"
+  },
+  {
+    "aliases": [],
+    "code": 132,
+    "evdev": "KEY_FRONT",
+    "name": "front"
+  },
+  {
+    "aliases": [],
+    "code": 133,
+    "evdev": "KEY_COPY",
+    "name": "copy"
+  },
+  {
+    "aliases": [],
+    "code": 134,
+    "evdev": "KEY_OPEN",
+    "name": "open"
+  },
+  {
+    "aliases": [],
+    "code": 135,
+    "evdev": "KEY_PASTE",
+    "name": "paste"
+  },
+  {
+    "aliases": [],
+    "code": 136,
+    "evdev": "KEY_FIND",
+    "name": "find"
+  },
+  {
+    "aliases": [],
+    "code": 137,
+    "evdev": "KEY_CUT",
+    "name": "cut"
+  },
+  {
+    "aliases": [],
+    "code": 138,
+    "evdev": "KEY_HELP",
+    "name": "help"
+  },
+  {
+    "aliases": [],
+    "code": 139,
+    "evdev": "KEY_MENU",
+    "name": "menu"
+  },
+  {
+    "aliases": [],
+    "code": 140,
+    "evdev": "KEY_CALC",
+    "name": "calc"
+  },
+  {
+    "aliases": [],
+    "code": 141,
+    "evdev": "KEY_SETUP",
+    "name": "setup"
+  },
+  {
+    "aliases": [],
+    "code": 142,
+    "evdev": "KEY_SLEEP",
+    "name": "sleep"
+  },
+  {
+    "aliases": [],
+    "code": 143,
+    "evdev": "KEY_WAKEUP",
+    "name": "wakeup"
+  },
+  {
+    "aliases": [],
+    "code": 144,
+    "evdev": "KEY_FILE",
+    "name": "file"
+  },
+  {
+    "aliases": [],
+    "code": 145,
+    "evdev": "KEY_SENDFILE",
+    "name": "sendfile"
+  },
+  {
+    "aliases": [],
+    "code": 146,
+    "evdev": "KEY_DELETEFILE",
+    "name": "deletefile"
+  },
+  {
+    "aliases": [],
+    "code": 147,
+    "evdev": "KEY_XFER",
+    "name": "xfer"
+  },
+  {
+    "aliases": [],
+    "code": 148,
+    "evdev": "KEY_PROG1",
+    "name": "prog1"
+  },
+  {
+    "aliases": [],
+    "code": 149,
+    "evdev": "KEY_PROG2",
+    "name": "prog2"
+  },
+  {
+    "aliases": [],
+    "code": 150,
+    "evdev": "KEY_WWW",
+    "name": "www"
+  },
+  {
+    "aliases": [],
+    "code": 151,
+    "evdev": "KEY_MSDOS",
+    "name": "msdos"
+  },
+  {
+    "aliases": [],
+    "code": 152,
+    "evdev": "KEY_COFFEE",
+    "name": "coffee"
+  },
+  {
+    "aliases": [],
+    "code": 153,
+    "evdev": "KEY_ROTATE_DISPLAY",
+    "name": "rotate_display"
+  },
+  {
+    "aliases": [],
+    "code": 154,
+    "evdev": "KEY_CYCLEWINDOWS",
+    "name": "cyclewindows"
+  },
+  {
+    "aliases": [],
+    "code": 155,
+    "evdev": "KEY_MAIL",
+    "name": "mail"
+  },
+  {
+    "aliases": [],
+    "code": 156,
+    "evdev": "KEY_BOOKMARKS",
+    "name": "bookmarks"
+  },
+  {
+    "aliases": [],
+    "code": 157,
+    "evdev": "KEY_COMPUTER",
+    "name": "computer"
+  },
+  {
+    "aliases": [],
+    "code": 158,
+    "evdev": "KEY_BACK",
+    "name": "back"
+  },
+  {
+    "aliases": [],
+    "code": 159,
+    "evdev": "KEY_FORWARD",
+    "name": "forward"
+  },
+  {
+    "aliases": [],
+    "code": 160,
+    "evdev": "KEY_CLOSECD",
+    "name": "closecd"
+  },
+  {
+    "aliases": [],
+    "code": 161,
+    "evdev": "KEY_EJECTCD",
+    "name": "ejectcd"
+  },
+  {
+    "aliases": [],
+    "code": 162,
+    "evdev": "KEY_EJECTCLOSECD",
+    "name": "ejectclosecd"
+  },
+  {
+    "aliases": [],
+    "code": 163,
+    "evdev": "KEY_NEXTSONG",
+    "name": "nextsong"
+  },
+  {
+    "aliases": [],
+    "code": 164,
+    "evdev": "KEY_PLAYPAUSE",
+    "name": "playpause"
+  },
+  {
+    "aliases": [],
+    "code": 165,
+    "evdev": "KEY_PREVIOUSSONG",
+    "name": "previoussong"
+  },
+  {
+    "aliases": [],
+    "code": 166,
+    "evdev": "KEY_STOPCD",
+    "name": "stopcd"
+  },
+  {
+    "aliases": [],
+    "code": 167,
+    "evdev": "KEY_RECORD",
+    "name": "record"
+  },
+  {
+    "aliases": [],
+    "code": 168,
+    "evdev": "KEY_REWIND",
+    "name": "rewind"
+  },
+  {
+    "aliases": [],
+    "code": 169,
+    "evdev": "KEY_PHONE",
+    "name": "phone"
+  },
+  {
+    "aliases": [],
+    "code": 170,
+    "evdev": "KEY_ISO",
+    "name": "iso"
+  },
+  {
+    "aliases": [],
+    "code": 171,
+    "evdev": "KEY_CONFIG",
+    "name": "config"
+  },
+  {
+    "aliases": [],
+    "code": 172,
+    "evdev": "KEY_HOMEPAGE",
+    "name": "homepage"
+  },
+  {
+    "aliases": [],
+    "code": 173,
+    "evdev": "KEY_REFRESH",
+    "name": "refresh"
+  },
+  {
+    "aliases": [],
+    "code": 174,
+    "evdev": "KEY_EXIT",
+    "name": "exit"
+  },
+  {
+    "aliases": [],
+    "code": 175,
+    "evdev": "KEY_MOVE",
+    "name": "move"
+  },
+  {
+    "aliases": [],
+    "code": 176,
+    "evdev": "KEY_EDIT",
+    "name": "edit"
+  },
+  {
+    "aliases": [],
+    "code": 177,
+    "evdev": "KEY_SCROLLUP",
+    "name": "scrollup"
+  },
+  {
+    "aliases": [],
+    "code": 178,
+    "evdev": "KEY_SCROLLDOWN",
+    "name": "scrolldown"
+  },
+  {
+    "aliases": [],
+    "code": 179,
+    "evdev": "KEY_KPLEFTPAREN",
+    "name": "kpleftparen"
+  },
+  {
+    "aliases": [],
+    "code": 180,
+    "evdev": "KEY_KPRIGHTPAREN",
+    "name": "kprightparen"
+  },
+  {
+    "aliases": [],
+    "code": 181,
+    "evdev": "KEY_NEW",
+    "name": "new"
+  },
+  {
+    "aliases": [],
+    "code": 182,
+    "evdev": "KEY_REDO",
+    "name": "redo"
+  },
+  {
+    "aliases": [],
+    "code": 183,
+    "evdev": "KEY_F13",
+    "name": "f13"
+  },
+  {
+    "aliases": [],
+    "code": 184,
+    "evdev": "KEY_F14",
+    "name": "f14"
+  },
+  {
+    "aliases": [],
+    "code": 185,
+    "evdev": "KEY_F15",
+    "name": "f15"
+  },
+  {
+    "aliases": [],
+    "code": 186,
+    "evdev": "KEY_F16",
+    "name": "f16"
+  },
+  {
+    "aliases": [],
+    "code": 187,
+    "evdev": "KEY_F17",
+    "name": "f17"
+  },
+  {
+    "aliases": [],
+    "code": 188,
+    "evdev": "KEY_F18",
+    "name": "f18"
+  },
+  {
+    "aliases": [],
+    "code": 189,
+    "evdev": "KEY_F19",
+    "name": "f19"
+  },
+  {
+    "aliases": [],
+    "code": 190,
+    "evdev": "KEY_F20",
+    "name": "f20"
+  },
+  {
+    "aliases": [],
+    "code": 191,
+    "evdev": "KEY_F21",
+    "name": "f21"
+  },
+  {
+    "aliases": [],
+    "code": 192,
+    "evdev": "KEY_F22",
+    "name": "f22"
+  },
+  {
+    "aliases": [],
+    "code": 193,
+    "evdev": "KEY_F23",
+    "name": "f23"
+  },
+  {
+    "aliases": [],
+    "code": 194,
+    "evdev": "KEY_F24",
+    "name": "f24"
+  },
+  {
+    "aliases": [],
+    "code": 200,
+    "evdev": "KEY_PLAYCD",
+    "name": "playcd"
+  },
+  {
+    "aliases": [],
+    "code": 201,
+    "evdev": "KEY_PAUSECD",
+    "name": "pausecd"
+  },
+  {
+    "aliases": [],
+    "code": 202,
+    "evdev": "KEY_PROG3",
+    "name": "prog3"
+  },
+  {
+    "aliases": [],
+    "code": 203,
+    "evdev": "KEY_PROG4",
+    "name": "prog4"
+  },
+  {
+    "aliases": [],
+    "code": 204,
+    "evdev": "KEY_DASHBOARD",
+    "name": "dashboard"
+  },
+  {
+    "aliases": [],
+    "code": 205,
+    "evdev": "KEY_SUSPEND",
+    "name": "suspend"
+  },
+  {
+    "aliases": [],
+    "code": 206,
+    "evdev": "KEY_CLOSE",
+    "name": "close"
+  },
+  {
+    "aliases": [],
+    "code": 207,
+    "evdev": "KEY_PLAY",
+    "name": "play"
+  },
+  {
+    "aliases": [],
+    "code": 208,
+    "evdev": "KEY_FASTFORWARD",
+    "name": "fastforward"
+  },
+  {
+    "aliases": [],
+    "code": 209,
+    "evdev": "KEY_BASSBOOST",
+    "name": "bassboost"
+  },
+  {
+    "aliases": [],
+    "code": 210,
+    "evdev": "KEY_PRINT",
+    "name": "print"
+  },
+  {
+    "aliases": [],
+    "code": 211,
+    "evdev": "KEY_HP",
+    "name": "hp"
+  },
+  {
+    "aliases": [],
+    "code": 212,
+    "evdev": "KEY_CAMERA",
+    "name": "camera"
+  },
+  {
+    "aliases": [],
+    "code": 213,
+    "evdev": "KEY_SOUND",
+    "name": "sound"
+  },
+  {
+    "aliases": [],
+    "code": 214,
+    "evdev": "KEY_QUESTION",
+    "name": "question"
+  },
+  {
+    "aliases": [],
+    "code": 215,
+    "evdev": "KEY_EMAIL",
+    "name": "email"
+  },
+  {
+    "aliases": [],
+    "code": 216,
+    "evdev": "KEY_CHAT",
+    "name": "chat"
+  },
+  {
+    "aliases": [],
+    "code": 217,
+    "evdev": "KEY_SEARCH",
+    "name": "search"
+  },
+  {
+    "aliases": [],
+    "code": 218,
+    "evdev": "KEY_CONNECT",
+    "name": "connect"
+  },
+  {
+    "aliases": [],
+    "code": 219,
+    "evdev": "KEY_FINANCE",
+    "name": "finance"
+  },
+  {
+    "aliases": [],
+    "code": 220,
+    "evdev": "KEY_SPORT",
+    "name": "sport"
+  },
+  {
+    "aliases": [],
+    "code": 221,
+    "evdev": "KEY_SHOP",
+    "name": "shop"
+  },
+  {
+    "aliases": [],
+    "code": 222,
+    "evdev": "KEY_ALTERASE",
+    "name": "alterase"
+  },
+  {
+    "aliases": [],
+    "code": 223,
+    "evdev": "KEY_CANCEL",
+    "name": "cancel"
+  },
+  {
+    "aliases": [],
+    "code": 224,
+    "evdev": "KEY_BRIGHTNESSDOWN",
+    "name": "brightnessdown"
+  },
+  {
+    "aliases": [],
+    "code": 225,
+    "evdev": "KEY_BRIGHTNESSUP",
+    "name": "brightnessup"
+  },
+  {
+    "aliases": [],
+    "code": 226,
+    "evdev": "KEY_MEDIA",
+    "name": "media"
+  },
+  {
+    "aliases": [],
+    "code": 227,
+    "evdev": "KEY_SWITCHVIDEOMODE",
+    "name": "switchvideomode"
+  },
+  {
+    "aliases": [],
+    "code": 228,
+    "evdev": "KEY_KBDILLUMTOGGLE",
+    "name": "kbdillumtoggle"
+  },
+  {
+    "aliases": [],
+    "code": 229,
+    "evdev": "KEY_KBDILLUMDOWN",
+    "name": "kbdillumdown"
+  },
+  {
+    "aliases": [],
+    "code": 230,
+    "evdev": "KEY_KBDILLUMUP",
+    "name": "kbdillumup"
+  },
+  {
+    "aliases": [],
+    "code": 231,
+    "evdev": "KEY_SEND",
+    "name": "send"
+  },
+  {
+    "aliases": [],
+    "code": 232,
+    "evdev": "KEY_REPLY",
+    "name": "reply"
+  },
+  {
+    "aliases": [],
+    "code": 233,
+    "evdev": "KEY_FORWARDMAIL",
+    "name": "forwardmail"
+  },
+  {
+    "aliases": [],
+    "code": 234,
+    "evdev": "KEY_SAVE",
+    "name": "save"
+  },
+  {
+    "aliases": [],
+    "code": 235,
+    "evdev": "KEY_DOCUMENTS",
+    "name": "documents"
+  },
+  {
+    "aliases": [],
+    "code": 236,
+    "evdev": "KEY_BATTERY",
+    "name": "battery"
+  },
+  {
+    "aliases": [],
+    "code": 237,
+    "evdev": "KEY_BLUETOOTH",
+    "name": "bluetooth"
+  },
+  {
+    "aliases": [],
+    "code": 238,
+    "evdev": "KEY_WLAN",
+    "name": "wlan"
+  },
+  {
+    "aliases": [],
+    "code": 239,
+    "evdev": "KEY_UWB",
+    "name": "uwb"
+  },
+  {
+    "aliases": [],
+    "code": 240,
+    "evdev": "KEY_UNKNOWN",
+    "name": "unknown"
+  },
+  {
+    "aliases": [],
+    "code": 241,
+    "evdev": "KEY_VIDEO_NEXT",
+    "name": "video_next"
+  },
+  {
+    "aliases": [],
+    "code": 242,
+    "evdev": "KEY_VIDEO_PREV",
+    "name": "video_prev"
+  },
+  {
+    "aliases": [],
+    "code": 243,
+    "evdev": "KEY_BRIGHTNESS_CYCLE",
+    "name": "brightness_cycle"
+  },
+  {
+    "aliases": [],
+    "code": 244,
+    "evdev": "KEY_BRIGHTNESS_AUTO",
+    "name": "brightness_auto"
+  },
+  {
+    "aliases": [],
+    "code": 245,
+    "evdev": "KEY_DISPLAY_OFF",
+    "name": "display_off"
+  },
+  {
+    "aliases": [],
+    "code": 246,
+    "evdev": "KEY_WWAN",
+    "name": "wwan"
+  },
+  {
+    "aliases": [],
+    "code": 247,
+    "evdev": "KEY_RFKILL",
+    "name": "rfkill"
+  },
+  {
+    "aliases": [],
+    "code": 248,
+    "evdev": "KEY_MICMUTE",
+    "name": "micmute"
+  },
+  {
+    "aliases": [],
+    "code": 256,
+    "evdev": "BTN_0",
+    "name": "btn_0"
+  },
+  {
+    "aliases": [],
+    "code": 257,
+    "evdev": "BTN_1",
+    "name": "btn_1"
+  },
+  {
+    "aliases": [],
+    "code": 258,
+    "evdev": "BTN_2",
+    "name": "btn_2"
+  },
+  {
+    "aliases": [],
+    "code": 259,
+    "evdev": "BTN_3",
+    "name": "btn_3"
+  },
+  {
+    "aliases": [],
+    "code": 260,
+    "evdev": "BTN_4",
+    "name": "btn_4"
+  },
+  {
+    "aliases": [],
+    "code": 261,
+    "evdev": "BTN_5",
+    "name": "btn_5"
+  },
+  {
+    "aliases": [],
+    "code": 262,
+    "evdev": "BTN_6",
+    "name": "btn_6"
+  },
+  {
+    "aliases": [],
+    "code": 263,
+    "evdev": "BTN_7",
+    "name": "btn_7"
+  },
+  {
+    "aliases": [],
+    "code": 264,
+    "evdev": "BTN_8",
+    "name": "btn_8"
+  },
+  {
+    "aliases": [],
+    "code": 265,
+    "evdev": "BTN_9",
+    "name": "btn_9"
+  },
+  {
+    "aliases": [],
+    "code": 272,
+    "evdev": "BTN_LEFT",
+    "name": "btn_left"
+  },
+  {
+    "aliases": [],
+    "code": 273,
+    "evdev": "BTN_RIGHT",
+    "name": "btn_right"
+  },
+  {
+    "aliases": [],
+    "code": 274,
+    "evdev": "BTN_MIDDLE",
+    "name": "btn_middle"
+  },
+  {
+    "aliases": [],
+    "code": 275,
+    "evdev": "BTN_SIDE",
+    "name": "btn_side"
+  },
+  {
+    "aliases": [],
+    "code": 276,
+    "evdev": "BTN_EXTRA",
+    "name": "btn_extra"
+  },
+  {
+    "aliases": [],
+    "code": 277,
+    "evdev": "BTN_FORWARD",
+    "name": "btn_forward"
+  },
+  {
+    "aliases": [],
+    "code": 278,
+    "evdev": "BTN_BACK",
+    "name": "btn_back"
+  },
+  {
+    "aliases": [],
+    "code": 279,
+    "evdev": "BTN_TASK",
+    "name": "btn_task"
+  },
+  {
+    "aliases": [],
+    "code": 288,
+    "evdev": "BTN_TRIGGER",
+    "name": "btn_trigger"
+  },
+  {
+    "aliases": [],
+    "code": 289,
+    "evdev": "BTN_THUMB",
+    "name": "btn_thumb"
+  },
+  {
+    "aliases": [],
+    "code": 290,
+    "evdev": "BTN_THUMB2",
+    "name": "btn_thumb2"
+  },
+  {
+    "aliases": [],
+    "code": 291,
+    "evdev": "BTN_TOP",
+    "name": "btn_top"
+  },
+  {
+    "aliases": [],
+    "code": 292,
+    "evdev": "BTN_TOP2",
+    "name": "btn_top2"
+  },
+  {
+    "aliases": [],
+    "code": 293,
+    "evdev": "BTN_PINKIE",
+    "name": "btn_pinkie"
+  },
+  {
+    "aliases": [],
+    "code": 294,
+    "evdev": "BTN_BASE",
+    "name": "btn_base"
+  },
+  {
+    "aliases": [],
+    "code": 295,
+    "evdev": "BTN_BASE2",
+    "name": "btn_base2"
+  },
+  {
+    "aliases": [],
+    "code": 296,
+    "evdev": "BTN_BASE3",
+    "name": "btn_base3"
+  },
+  {
+    "aliases": [],
+    "code": 297,
+    "evdev": "BTN_BASE4",
+    "name": "btn_base4"
+  },
+  {
+    "aliases": [],
+    "code": 298,
+    "evdev": "BTN_BASE5",
+    "name": "btn_base5"
+  },
+  {
+    "aliases": [],
+    "code": 299,
+    "evdev": "BTN_BASE6",
+    "name": "btn_base6"
+  },
+  {
+    "aliases": [],
+    "code": 303,
+    "evdev": "BTN_DEAD",
+    "name": "btn_dead"
+  },
+  {
+    "aliases": [],
+    "code": 304,
+    "evdev": "BTN_SOUTH",
+    "name": "btn_south"
+  },
+  {
+    "aliases": [],
+    "code": 305,
+    "evdev": "BTN_EAST",
+    "name": "btn_east"
+  },
+  {
+    "aliases": [],
+    "code": 306,
+    "evdev": "BTN_C",
+    "name": "btn_c"
+  },
+  {
+    "aliases": [],
+    "code": 307,
+    "evdev": "BTN_NORTH",
+    "name": "btn_north"
+  },
+  {
+    "aliases": [],
+    "code": 308,
+    "evdev": "BTN_WEST",
+    "name": "btn_west"
+  },
+  {
+    "aliases": [],
+    "code": 309,
+    "evdev": "BTN_Z",
+    "name": "btn_z"
+  },
+  {
+    "aliases": [],
+    "code": 310,
+    "evdev": "BTN_TL",
+    "name": "btn_tl"
+  },
+  {
+    "aliases": [],
+    "code": 311,
+    "evdev": "BTN_TR",
+    "name": "btn_tr"
+  },
+  {
+    "aliases": [],
+    "code": 312,
+    "evdev": "BTN_TL2",
+    "name": "btn_tl2"
+  },
+  {
+    "aliases": [],
+    "code": 313,
+    "evdev": "BTN_TR2",
+    "name": "btn_tr2"
+  },
+  {
+    "aliases": [],
+    "code": 314,
+    "evdev": "BTN_SELECT",
+    "name": "btn_select"
+  },
+  {
+    "aliases": [],
+    "code": 315,
+    "evdev": "BTN_START",
+    "name": "btn_start"
+  },
+  {
+    "aliases": [],
+    "code": 316,
+    "evdev": "BTN_MODE",
+    "name": "btn_mode"
+  },
+  {
+    "aliases": [],
+    "code": 317,
+    "evdev": "BTN_THUMBL",
+    "name": "btn_thumbl"
+  },
+  {
+    "aliases": [],
+    "code": 318,
+    "evdev": "BTN_THUMBR",
+    "name": "btn_thumbr"
+  },
+  {
+    "aliases": [],
+    "code": 320,
+    "evdev": "BTN_TOOL_PEN",
+    "name": "btn_tool_pen"
+  },
+  {
+    "aliases": [],
+    "code": 321,
+    "evdev": "BTN_TOOL_RUBBER",
+    "name": "btn_tool_rubber"
+  },
+  {
+    "aliases": [],
+    "code": 322,
+    "evdev": "BTN_TOOL_BRUSH",
+    "name": "btn_tool_brush"
+  },
+  {
+    "aliases": [],
+    "code": 323,
+    "evdev": "BTN_TOOL_PENCIL",
+    "name": "btn_tool_pencil"
+  },
+  {
+    "aliases": [],
+    "code": 324,
+    "evdev": "BTN_TOOL_AIRBRUSH",
+    "name": "btn_tool_airbrush"
+  },
+  {
+    "aliases": [],
+    "code": 325,
+    "evdev": "BTN_TOOL_FINGER",
+    "name": "btn_tool_finger"
+  },
+  {
+    "aliases": [],
+    "code": 326,
+    "evdev": "BTN_TOOL_MOUSE",
+    "name": "btn_tool_mouse"
+  },
+  {
+    "aliases": [],
+    "code": 327,
+    "evdev": "BTN_TOOL_LENS",
+    "name": "btn_tool_lens"
+  },
+  {
+    "aliases": [],
+    "code": 328,
+    "evdev": "BTN_TOOL_QUINTTAP",
+    "name": "btn_tool_quinttap"
+  },
+  {
+    "aliases": [],
+    "code": 330,
+    "evdev": "BTN_TOUCH",
+    "name": "btn_touch"
+  },
+  {
+    "aliases": [],
+    "code": 331,
+    "evdev": "BTN_STYLUS",
+    "name": "btn_stylus"
+  },
+  {
+    "aliases": [],
+    "code": 332,
+    "evdev": "BTN_STYLUS2",
+    "name": "btn_stylus2"
+  },
+  {
+    "aliases": [],
+    "code": 333,
+    "evdev": "BTN_TOOL_DOUBLETAP",
+    "name": "btn_tool_doubletap"
+  },
+  {
+    "aliases": [],
+    "code": 334,
+    "evdev": "BTN_TOOL_TRIPLETAP",
+    "name": "btn_tool_tripletap"
+  },
+  {
+    "aliases": [],
+    "code": 335,
+    "evdev": "BTN_TOOL_QUADTAP",
+    "name": "btn_tool_quadtap"
+  },
+  {
+    "aliases": [],
+    "code": 336,
+    "evdev": "BTN_GEAR_DOWN",
+    "name": "btn_gear_down"
+  },
+  {
+    "aliases": [],
+    "code": 337,
+    "evdev": "BTN_GEAR_UP",
+    "name": "btn_gear_up"
+  },
+  {
+    "aliases": [],
+    "code": 352,
+    "evdev": "KEY_OK",
+    "name": "ok"
+  },
+  {
+    "aliases": [],
+    "code": 353,
+    "evdev": "KEY_SELECT",
+    "name": "select"
+  },
+  {
+    "aliases": [],
+    "code": 354,
+    "evdev": "KEY_GOTO",
+    "name": "goto"
+  },
+  {
+    "aliases": [],
+    "code": 355,
+    "evdev": "KEY_CLEAR",
+    "name": "clear"
+  },
+  {
+    "aliases": [],
+    "code": 356,
+    "evdev": "KEY_POWER2",
+    "name": "power2"
+  },
+  {
+    "aliases": [],
+    "code": 357,
+    "evdev": "KEY_OPTION",
+    "name": "option"
+  },
+  {
+    "aliases": [],
+    "code": 358,
+    "evdev": "KEY_INFO",
+    "name": "info"
+  },
+  {
+    "aliases": [],
+    "code": 359,
+    "evdev": "KEY_TIME",
+    "name": "time"
+  },
+  {
+    "aliases": [],
+    "code": 360,
+    "evdev": "KEY_VENDOR",
+    "name": "vendor"
+  },
+  {
+    "aliases": [],
+    "code": 361,
+    "evdev": "KEY_ARCHIVE",
+    "name": "archive"
+  },
+  {
+    "aliases": [],
+    "code": 362,
+    "evdev": "KEY_PROGRAM",
+    "name": "program"
+  },
+  {
+    "aliases": [],
+    "code": 363,
+    "evdev": "KEY_CHANNEL",
+    "name": "channel"
+  },
+  {
+    "aliases": [],
+    "code": 364,
+    "evdev": "KEY_FAVORITES",
+    "name": "favorites"
+  },
+  {
+    "aliases": [],
+    "code": 365,
+    "evdev": "KEY_EPG",
+    "name": "epg"
+  },
+  {
+    "aliases": [],
+    "code": 366,
+    "evdev": "KEY_PVR",
+    "name": "pvr"
+  },
+  {
+    "aliases": [],
+    "code": 367,
+    "evdev": "KEY_MHP",
+    "name": "mhp"
+  },
+  {
+    "aliases": [],
+    "code": 368,
+    "evdev": "KEY_LANGUAGE",
+    "name": "language"
+  },
+  {
+    "aliases": [],
+    "code": 369,
+    "evdev": "KEY_TITLE",
+    "name": "title"
+  },
+  {
+    "aliases": [],
+    "code": 370,
+    "evdev": "KEY_SUBTITLE",
+    "name": "subtitle"
+  },
+  {
+    "aliases": [],
+    "code": 371,
+    "evdev": "KEY_ANGLE",
+    "name": "angle"
+  },
+  {
+    "aliases": [],
+    "code": 372,
+    "evdev": "KEY_ZOOM",
+    "name": "zoom"
+  },
+  {
+    "aliases": [],
+    "code": 373,
+    "evdev": "KEY_MODE",
+    "name": "mode"
+  },
+  {
+    "aliases": [],
+    "code": 374,
+    "evdev": "KEY_KEYBOARD",
+    "name": "keyboard"
+  },
+  {
+    "aliases": [],
+    "code": 375,
+    "evdev": "KEY_SCREEN",
+    "name": "screen"
+  },
+  {
+    "aliases": [],
+    "code": 376,
+    "evdev": "KEY_PC",
+    "name": "pc"
+  },
+  {
+    "aliases": [],
+    "code": 377,
+    "evdev": "KEY_TV",
+    "name": "tv"
+  },
+  {
+    "aliases": [],
+    "code": 378,
+    "evdev": "KEY_TV2",
+    "name": "tv2"
+  },
+  {
+    "aliases": [],
+    "code": 379,
+    "evdev": "KEY_VCR",
+    "name": "vcr"
+  },
+  {
+    "aliases": [],
+    "code": 380,
+    "evdev": "KEY_VCR2",
+    "name": "vcr2"
+  },
+  {
+    "aliases": [],
+    "code": 381,
+    "evdev": "KEY_SAT",
+    "name": "sat"
+  },
+  {
+    "aliases": [],
+    "code": 382,
+    "evdev": "KEY_SAT2",
+    "name": "sat2"
+  },
+  {
+    "aliases": [],
+    "code": 383,
+    "evdev": "KEY_CD",
+    "name": "cd"
+  },
+  {
+    "aliases": [],
+    "code": 384,
+    "evdev": "KEY_TAPE",
+    "name": "tape"
+  },
+  {
+    "aliases": [],
+    "code": 385,
+    "evdev": "KEY_RADIO",
+    "name": "radio"
+  },
+  {
+    "aliases": [],
+    "code": 386,
+    "evdev": "KEY_TUNER",
+    "name": "tuner"
+  },
+  {
+    "aliases": [],
+    "code": 387,
+    "evdev": "KEY_PLAYER",
+    "name": "player"
+  },
+  {
+    "aliases": [],
+    "code": 388,
+    "evdev": "KEY_TEXT",
+    "name": "text"
+  },
+  {
+    "aliases": [],
+    "code": 389,
+    "evdev": "KEY_DVD",
+    "name": "dvd"
+  },
+  {
+    "aliases": [],
+    "code": 390,
+    "evdev": "KEY_AUX",
+    "name": "aux"
+  },
+  {
+    "aliases": [],
+    "code": 391,
+    "evdev": "KEY_MP3",
+    "name": "mp3"
+  },
+  {
+    "aliases": [],
+    "code": 392,
+    "evdev": "KEY_AUDIO",
+    "name": "audio"
+  },
+  {
+    "aliases": [],
+    "code": 393,
+    "evdev": "KEY_VIDEO",
+    "name": "video"
+  },
+  {
+    "aliases": [],
+    "code": 394,
+    "evdev": "KEY_DIRECTORY",
+    "name": "directory"
+  },
+  {
+    "aliases": [],
+    "code": 395,
+    "evdev": "KEY_LIST",
+    "name": "list"
+  },
+  {
+    "aliases": [],
+    "code": 396,
+    "evdev": "KEY_MEMO",
+    "name": "memo"
+  },
+  {
+    "aliases": [],
+    "code": 397,
+    "evdev": "KEY_CALENDAR",
+    "name": "calendar"
+  },
+  {
+    "aliases": [],
+    "code": 398,
+    "evdev": "KEY_RED",
+    "name": "red"
+  },
+  {
+    "aliases": [],
+    "code": 399,
+    "evdev": "KEY_GREEN",
+    "name": "green"
+  },
+  {
+    "aliases": [],
+    "code": 400,
+    "evdev": "KEY_YELLOW",
+    "name": "yellow"
+  },
+  {
+    "aliases": [],
+    "code": 401,
+    "evdev": "KEY_BLUE",
+    "name": "blue"
+  },
+  {
+    "aliases": [],
+    "code": 402,
+    "evdev": "KEY_CHANNELUP",
+    "name": "channelup"
+  },
+  {
+    "aliases": [],
+    "code": 403,
+    "evdev": "KEY_CHANNELDOWN",
+    "name": "channeldown"
+  },
+  {
+    "aliases": [],
+    "code": 404,
+    "evdev": "KEY_FIRST",
+    "name": "first"
+  },
+  {
+    "aliases": [],
+    "code": 405,
+    "evdev": "KEY_LAST",
+    "name": "last"
+  },
+  {
+    "aliases": [],
+    "code": 406,
+    "evdev": "KEY_AB",
+    "name": "ab"
+  },
+  {
+    "aliases": [],
+    "code": 407,
+    "evdev": "KEY_NEXT",
+    "name": "next"
+  },
+  {
+    "aliases": [],
+    "code": 408,
+    "evdev": "KEY_RESTART",
+    "name": "restart"
+  },
+  {
+    "aliases": [],
+    "code": 409,
+    "evdev": "KEY_SLOW",
+    "name": "slow"
+  },
+  {
+    "aliases": [],
+    "code": 410,
+    "evdev": "KEY_SHUFFLE",
+    "name": "shuffle"
+  },
+  {
+    "aliases": [],
+    "code": 411,
+    "evdev": "KEY_BREAK",
+    "name": "break"
+  },
+  {
+    "aliases": [],
+    "code": 412,
+    "evdev": "KEY_PREVIOUS",
+    "name": "previous"
+  },
+  {
+    "aliases": [],
+    "code": 413,
+    "evdev": "KEY_DIGITS",
+    "name": "digits"
+  },
+  {
+    "aliases": [],
+    "code": 414,
+    "evdev": "KEY_TEEN",
+    "name": "teen"
+  },
+  {
+    "aliases": [],
+    "code": 415,
+    "evdev": "KEY_TWEN",
+    "name": "twen"
+  },
+  {
+    "aliases": [],
+    "code": 416,
+    "evdev": "KEY_VIDEOPHONE",
+    "name": "videophone"
+  },
+  {
+    "aliases": [],
+    "code": 417,
+    "evdev": "KEY_GAMES",
+    "name": "games"
+  },
+  {
+    "aliases": [],
+    "code": 418,
+    "evdev": "KEY_ZOOMIN",
+    "name": "zoomin"
+  },
+  {
+    "aliases": [],
+    "code": 419,
+    "evdev": "KEY_ZOOMOUT",
+    "name": "zoomout"
+  },
+  {
+    "aliases": [],
+    "code": 420,
+    "evdev": "KEY_ZOOMRESET",
+    "name": "zoomreset"
+  },
+  {
+    "aliases": [],
+    "code": 421,
+    "evdev": "KEY_WORDPROCESSOR",
+    "name": "wordprocessor"
+  },
+  {
+    "aliases": [],
+    "code": 422,
+    "evdev": "KEY_EDITOR",
+    "name": "editor"
+  },
+  {
+    "aliases": [],
+    "code": 423,
+    "evdev": "KEY_SPREADSHEET",
+    "name": "spreadsheet"
+  },
+  {
+    "aliases": [],
+    "code": 424,
+    "evdev": "KEY_GRAPHICSEDITOR",
+    "name": "graphicseditor"
+  },
+  {
+    "aliases": [],
+    "code": 425,
+    "evdev": "KEY_PRESENTATION",
+    "name": "presentation"
+  },
+  {
+    "aliases": [],
+    "code": 426,
+    "evdev": "KEY_DATABASE",
+    "name": "database"
+  },
+  {
+    "aliases": [],
+    "code": 427,
+    "evdev": "KEY_NEWS",
+    "name": "news"
+  },
+  {
+    "aliases": [],
+    "code": 428,
+    "evdev": "KEY_VOICEMAIL",
+    "name": "voicemail"
+  },
+  {
+    "aliases": [],
+    "code": 429,
+    "evdev": "KEY_ADDRESSBOOK",
+    "name": "addressbook"
+  },
+  {
+    "aliases": [],
+    "code": 430,
+    "evdev": "KEY_MESSENGER",
+    "name": "messenger"
+  },
+  {
+    "aliases": [],
+    "code": 431,
+    "evdev": "KEY_DISPLAYTOGGLE",
+    "name": "displaytoggle"
+  },
+  {
+    "aliases": [],
+    "code": 432,
+    "evdev": "KEY_SPELLCHECK",
+    "name": "spellcheck"
+  },
+  {
+    "aliases": [],
+    "code": 433,
+    "evdev": "KEY_LOGOFF",
+    "name": "logoff"
+  },
+  {
+    "aliases": [],
+    "code": 434,
+    "evdev": "KEY_DOLLAR",
+    "name": "dollar"
+  },
+  {
+    "aliases": [],
+    "code": 435,
+    "evdev": "KEY_EURO",
+    "name": "euro"
+  },
+  {
+    "aliases": [],
+    "code": 436,
+    "evdev": "KEY_FRAMEBACK",
+    "name": "frameback"
+  },
+  {
+    "aliases": [],
+    "code": 437,
+    "evdev": "KEY_FRAMEFORWARD",
+    "name": "frameforward"
+  },
+  {
+    "aliases": [],
+    "code": 438,
+    "evdev": "KEY_CONTEXT_MENU",
+    "name": "context_menu"
+  },
+  {
+    "aliases": [],
+    "code": 439,
+    "evdev": "KEY_MEDIA_REPEAT",
+    "name": "media_repeat"
+  },
+  {
+    "aliases": [],
+    "code": 440,
+    "evdev": "KEY_10CHANNELSUP",
+    "name": "10channelsup"
+  },
+  {
+    "aliases": [],
+    "code": 441,
+    "evdev": "KEY_10CHANNELSDOWN",
+    "name": "10channelsdown"
+  },
+  {
+    "aliases": [],
+    "code": 442,
+    "evdev": "KEY_IMAGES",
+    "name": "images"
+  },
+  {
+    "aliases": [],
+    "code": 448,
+    "evdev": "KEY_DEL_EOL",
+    "name": "del_eol"
+  },
+  {
+    "aliases": [],
+    "code": 449,
+    "evdev": "KEY_DEL_EOS",
+    "name": "del_eos"
+  },
+  {
+    "aliases": [],
+    "code": 450,
+    "evdev": "KEY_INS_LINE",
+    "name": "ins_line"
+  },
+  {
+    "aliases": [],
+    "code": 451,
+    "evdev": "KEY_DEL_LINE",
+    "name": "del_line"
+  },
+  {
+    "aliases": [],
+    "code": 464,
+    "evdev": "KEY_FN",
+    "name": "fn"
+  },
+  {
+    "aliases": [],
+    "code": 465,
+    "evdev": "KEY_FN_ESC",
+    "name": "fn_esc"
+  },
+  {
+    "aliases": [],
+    "code": 466,
+    "evdev": "KEY_FN_F1",
+    "name": "fn_f1"
+  },
+  {
+    "aliases": [],
+    "code": 467,
+    "evdev": "KEY_FN_F2",
+    "name": "fn_f2"
+  },
+  {
+    "aliases": [],
+    "code": 468,
+    "evdev": "KEY_FN_F3",
+    "name": "fn_f3"
+  },
+  {
+    "aliases": [],
+    "code": 469,
+    "evdev": "KEY_FN_F4",
+    "name": "fn_f4"
+  },
+  {
+    "aliases": [],
+    "code": 470,
+    "evdev": "KEY_FN_F5",
+    "name": "fn_f5"
+  },
+  {
+    "aliases": [],
+    "code": 471,
+    "evdev": "KEY_FN_F6",
+    "name": "fn_f6"
+  },
+  {
+    "aliases": [],
+    "code": 472,
+    "evdev": "KEY_FN_F7",
+    "name": "fn_f7"
+  },
+  {
+    "aliases": [],
+    "code": 473,
+    "evdev": "KEY_FN_F8",
+    "name": "fn_f8"
+  },
+  {
+    "aliases": [],
+    "code": 474,
+    "evdev": "KEY_FN_F9",
+    "name": "fn_f9"
+  },
+  {
+    "aliases": [],
+    "code": 475,
+    "evdev": "KEY_FN_F10",
+    "name": "fn_f10"
+  },
+  {
+    "aliases": [],
+    "code": 476,
+    "evdev": "KEY_FN_F11",
+    "name": "fn_f11"
+  },
+  {
+    "aliases": [],
+    "code": 477,
+    "evdev": "KEY_FN_F12",
+    "name": "fn_f12"
+  },
+  {
+    "aliases": [],
+    "code": 478,
+    "evdev": "KEY_FN_1",
+    "name": "fn_1"
+  },
+  {
+    "aliases": [],
+    "code": 479,
+    "evdev": "KEY_FN_2",
+    "name": "fn_2"
+  },
+  {
+    "aliases": [],
+    "code": 480,
+    "evdev": "KEY_FN_D",
+    "name": "fn_d"
+  },
+  {
+    "aliases": [],
+    "code": 481,
+    "evdev": "KEY_FN_E",
+    "name": "fn_e"
+  },
+  {
+    "aliases": [],
+    "code": 482,
+    "evdev": "KEY_FN_F",
+    "name": "fn_f"
+  },
+  {
+    "aliases": [],
+    "code": 483,
+    "evdev": "KEY_FN_S",
+    "name": "fn_s"
+  },
+  {
+    "aliases": [],
+    "code": 484,
+    "evdev": "KEY_FN_B",
+    "name": "fn_b"
+  },
+  {
+    "aliases": [],
+    "code": 497,
+    "evdev": "KEY_BRL_DOT1",
+    "name": "brl_dot1"
+  },
+  {
+    "aliases": [],
+    "code": 498,
+    "evdev": "KEY_BRL_DOT2",
+    "name": "brl_dot2"
+  },
+  {
+    "aliases": [],
+    "code": 499,
+    "evdev": "KEY_BRL_DOT3",
+    "name": "brl_dot3"
+  },
+  {
+    "aliases": [],
+    "code": 500,
+    "evdev": "KEY_BRL_DOT4",
+    "name": "brl_dot4"
+  },
+  {
+    "aliases": [],
+    "code": 501,
+    "evdev": "KEY_BRL_DOT5",
+    "name": "brl_dot5"
+  },
+  {
+    "aliases": [],
+    "code": 502,
+    "evdev": "KEY_BRL_DOT6",
+    "name": "brl_dot6"
+  },
+  {
+    "aliases": [],
+    "code": 503,
+    "evdev": "KEY_BRL_DOT7",
+    "name": "brl_dot7"
+  },
+  {
+    "aliases": [],
+    "code": 504,
+    "evdev": "KEY_BRL_DOT8",
+    "name": "brl_dot8"
+  },
+  {
+    "aliases": [],
+    "code": 505,
+    "evdev": "KEY_BRL_DOT9",
+    "name": "brl_dot9"
+  },
+  {
+    "aliases": [],
+    "code": 506,
+    "evdev": "KEY_BRL_DOT10",
+    "name": "brl_dot10"
+  },
+  {
+    "aliases": [],
+    "code": 512,
+    "evdev": "KEY_NUMERIC_0",
+    "name": "numeric_0"
+  },
+  {
+    "aliases": [],
+    "code": 513,
+    "evdev": "KEY_NUMERIC_1",
+    "name": "numeric_1"
+  },
+  {
+    "aliases": [],
+    "code": 514,
+    "evdev": "KEY_NUMERIC_2",
+    "name": "numeric_2"
+  },
+  {
+    "aliases": [],
+    "code": 515,
+    "evdev": "KEY_NUMERIC_3",
+    "name": "numeric_3"
+  },
+  {
+    "aliases": [],
+    "code": 516,
+    "evdev": "KEY_NUMERIC_4",
+    "name": "numeric_4"
+  },
+  {
+    "aliases": [],
+    "code": 517,
+    "evdev": "KEY_NUMERIC_5",
+    "name": "numeric_5"
+  },
+  {
+    "aliases": [],
+    "code": 518,
+    "evdev": "KEY_NUMERIC_6",
+    "name": "numeric_6"
+  },
+  {
+    "aliases": [],
+    "code": 519,
+    "evdev": "KEY_NUMERIC_7",
+    "name": "numeric_7"
+  },
+  {
+    "aliases": [],
+    "code": 520,
+    "evdev": "KEY_NUMERIC_8",
+    "name": "numeric_8"
+  },
+  {
+    "aliases": [],
+    "code": 521,
+    "evdev": "KEY_NUMERIC_9",
+    "name": "numeric_9"
+  },
+  {
+    "aliases": [],
+    "code": 522,
+    "evdev": "KEY_NUMERIC_STAR",
+    "name": "numeric_star"
+  },
+  {
+    "aliases": [],
+    "code": 523,
+    "evdev": "KEY_NUMERIC_POUND",
+    "name": "numeric_pound"
+  },
+  {
+    "aliases": [],
+    "code": 524,
+    "evdev": "KEY_NUMERIC_A",
+    "name": "numeric_a"
+  },
+  {
+    "aliases": [],
+    "code": 525,
+    "evdev": "KEY_NUMERIC_B",
+    "name": "numeric_b"
+  },
+  {
+    "aliases": [],
+    "code": 526,
+    "evdev": "KEY_NUMERIC_C",
+    "name": "numeric_c"
+  },
+  {
+    "aliases": [],
+    "code": 527,
+    "evdev": "KEY_NUMERIC_D",
+    "name": "numeric_d"
+  },
+  {
+    "aliases": [],
+    "code": 528,
+    "evdev": "KEY_CAMERA_FOCUS",
+    "name": "camera_focus"
+  },
+  {
+    "aliases": [],
+    "code": 529,
+    "evdev": "KEY_WPS_BUTTON",
+    "name": "wps_button"
+  },
+  {
+    "aliases": [],
+    "code": 530,
+    "evdev": "KEY_TOUCHPAD_TOGGLE",
+    "name": "touchpad_toggle"
+  },
+  {
+    "aliases": [],
+    "code": 531,
+    "evdev": "KEY_TOUCHPAD_ON",
+    "name": "touchpad_on"
+  },
+  {
+    "aliases": [],
+    "code": 532,
+    "evdev": "KEY_TOUCHPAD_OFF",
+    "name": "touchpad_off"
+  },
+  {
+    "aliases": [],
+    "code": 533,
+    "evdev": "KEY_CAMERA_ZOOMIN",
+    "name": "camera_zoomin"
+  },
+  {
+    "aliases": [],
+    "code": 534,
+    "evdev": "KEY_CAMERA_ZOOMOUT",
+    "name": "camera_zoomout"
+  },
+  {
+    "aliases": [],
+    "code": 535,
+    "evdev": "KEY_CAMERA_UP",
+    "name": "camera_up"
+  },
+  {
+    "aliases": [],
+    "code": 536,
+    "evdev": "KEY_CAMERA_DOWN",
+    "name": "camera_down"
+  },
+  {
+    "aliases": [],
+    "code": 537,
+    "evdev": "KEY_CAMERA_LEFT",
+    "name": "camera_left"
+  },
+  {
+    "aliases": [],
+    "code": 538,
+    "evdev": "KEY_CAMERA_RIGHT",
+    "name": "camera_right"
+  },
+  {
+    "aliases": [],
+    "code": 539,
+    "evdev": "KEY_ATTENDANT_ON",
+    "name": "attendant_on"
+  },
+  {
+    "aliases": [],
+    "code": 540,
+    "evdev": "KEY_ATTENDANT_OFF",
+    "name": "attendant_off"
+  },
+  {
+    "aliases": [],
+    "code": 541,
+    "evdev": "KEY_ATTENDANT_TOGGLE",
+    "name": "attendant_toggle"
+  },
+  {
+    "aliases": [],
+    "code": 542,
+    "evdev": "KEY_LIGHTS_TOGGLE",
+    "name": "lights_toggle"
+  },
+  {
+    "aliases": [],
+    "code": 544,
+    "evdev": "BTN_DPAD_UP",
+    "name": "btn_dpad_up"
+  },
+  {
+    "aliases": [],
+    "code": 545,
+    "evdev": "BTN_DPAD_DOWN",
+    "name": "btn_dpad_down"
+  },
+  {
+    "aliases": [],
+    "code": 546,
+    "evdev": "BTN_DPAD_LEFT",
+    "name": "btn_dpad_left"
+  },
+  {
+    "aliases": [],
+    "code": 547,
+    "evdev": "BTN_DPAD_RIGHT",
+    "name": "btn_dpad_right"
+  },
+  {
+    "aliases": [],
+    "code": 560,
+    "evdev": "KEY_ALS_TOGGLE",
+    "name": "als_toggle"
+  },
+  {
+    "aliases": [],
+    "code": 576,
+    "evdev": "KEY_BUTTONCONFIG",
+    "name": "buttonconfig"
+  },
+  {
+    "aliases": [],
+    "code": 577,
+    "evdev": "KEY_TASKMANAGER",
+    "name": "taskmanager"
+  },
+  {
+    "aliases": [],
+    "code": 578,
+    "evdev": "KEY_JOURNAL",
+    "name": "journal"
+  },
+  {
+    "aliases": [],
+    "code": 579,
+    "evdev": "KEY_CONTROLPANEL",
+    "name": "controlpanel"
+  },
+  {
+    "aliases": [],
+    "code": 580,
+    "evdev": "KEY_APPSELECT",
+    "name": "appselect"
+  },
+  {
+    "aliases": [],
+    "code": 581,
+    "evdev": "KEY_SCREENSAVER",
+    "name": "screensaver"
+  },
+  {
+    "aliases": [],
+    "code": 582,
+    "evdev": "KEY_VOICECOMMAND",
+    "name": "voicecommand"
+  },
+  {
+    "aliases": [],
+    "code": 592,
+    "evdev": "KEY_BRIGHTNESS_MIN",
+    "name": "brightness_min"
+  },
+  {
+    "aliases": [],
+    "code": 608,
+    "evdev": "KEY_KBDINPUTASSIST_PREV",
+    "name": "kbdinputassist_prev"
+  },
+  {
+    "aliases": [],
+    "code": 609,
+    "evdev": "KEY_KBDINPUTASSIST_NEXT",
+    "name": "kbdinputassist_next"
+  },
+  {
+    "aliases": [],
+    "code": 610,
+    "evdev": "KEY_KBDINPUTASSIST_PREVGROUP",
+    "name": "kbdinputassist_prevgroup"
+  },
+  {
+    "aliases": [],
+    "code": 611,
+    "evdev": "KEY_KBDINPUTASSIST_NEXTGROUP",
+    "name": "kbdinputassist_nextgroup"
+  },
+  {
+    "aliases": [],
+    "code": 612,
+    "evdev": "KEY_KBDINPUTASSIST_ACCEPT",
+    "name": "kbdinputassist_accept"
+  },
+  {
+    "aliases": [],
+    "code": 613,
+    "evdev": "KEY_KBDINPUTASSIST_CANCEL",
+    "name": "kbdinputassist_cancel"
+  },
+  {
+    "aliases": [],
+    "code": 614,
+    "evdev": "KEY_RIGHT_UP",
+    "name": "right_up"
+  },
+  {
+    "aliases": [],
+    "code": 615,
+    "evdev": "KEY_RIGHT_DOWN",
+    "name": "right_down"
+  },
+  {
+    "aliases": [],
+    "code": 616,
+    "evdev": "KEY_LEFT_UP",
+    "name": "left_up"
+  },
+  {
+    "aliases": [],
+    "code": 617,
+    "evdev": "KEY_LEFT_DOWN",
+    "name": "left_down"
+  },
+  {
+    "aliases": [],
+    "code": 618,
+    "evdev": "KEY_ROOT_MENU",
+    "name": "root_menu"
+  },
+  {
+    "aliases": [],
+    "code": 619,
+    "evdev": "KEY_MEDIA_TOP_MENU",
+    "name": "media_top_menu"
+  },
+  {
+    "aliases": [],
+    "code": 620,
+    "evdev": "KEY_NUMERIC_11",
+    "name": "numeric_11"
+  },
+  {
+    "aliases": [],
+    "code": 621,
+    "evdev": "KEY_NUMERIC_12",
+    "name": "numeric_12"
+  },
+  {
+    "aliases": [],
+    "code": 622,
+    "evdev": "KEY_AUDIO_DESC",
+    "name": "audio_desc"
+  },
+  {
+    "aliases": [],
+    "code": 623,
+    "evdev": "KEY_3D_MODE",
+    "name": "3d_mode"
+  },
+  {
+    "aliases": [],
+    "code": 624,
+    "evdev": "KEY_NEXT_FAVORITE",
+    "name": "next_favorite"
+  },
+  {
+    "aliases": [],
+    "code": 625,
+    "evdev": "KEY_STOP_RECORD",
+    "name": "stop_record"
+  },
+  {
+    "aliases": [],
+    "code": 626,
+    "evdev": "KEY_PAUSE_RECORD",
+    "name": "pause_record"
+  },
+  {
+    "aliases": [],
+    "code": 627,
+    "evdev": "KEY_VOD",
+    "name": "vod"
+  },
+  {
+    "aliases": [],
+    "code": 628,
+    "evdev": "KEY_UNMUTE",
+    "name": "unmute"
+  },
+  {
+    "aliases": [],
+    "code": 629,
+    "evdev": "KEY_FASTREVERSE",
+    "name": "fastreverse"
+  },
+  {
+    "aliases": [],
+    "code": 630,
+    "evdev": "KEY_SLOWREVERSE",
+    "name": "slowreverse"
+  },
+  {
+    "aliases": [],
+    "code": 631,
+    "evdev": "KEY_DATA",
+    "name": "data"
+  },
+  {
+    "aliases": [],
+    "code": 704,
+    "evdev": "BTN_TRIGGER_HAPPY1",
+    "name": "btn_trigger_happy1"
+  },
+  {
+    "aliases": [],
+    "code": 705,
+    "evdev": "BTN_TRIGGER_HAPPY2",
+    "name": "btn_trigger_happy2"
+  },
+  {
+    "aliases": [],
+    "code": 706,
+    "evdev": "BTN_TRIGGER_HAPPY3",
+    "name": "btn_trigger_happy3"
+  },
+  {
+    "aliases": [],
+    "code": 707,
+    "evdev": "BTN_TRIGGER_HAPPY4",
+    "name": "btn_trigger_happy4"
+  },
+  {
+    "aliases": [],
+    "code": 708,
+    "evdev": "BTN_TRIGGER_HAPPY5",
+    "name": "btn_trigger_happy5"
+  },
+  {
+    "aliases": [],
+    "code": 709,
+    "evdev": "BTN_TRIGGER_HAPPY6",
+    "name": "btn_trigger_happy6"
+  },
+  {
+    "aliases": [],
+    "code": 710,
+    "evdev": "BTN_TRIGGER_HAPPY7",
+    "name": "btn_trigger_happy7"
+  },
+  {
+    "aliases": [],
+    "code": 711,
+    "evdev": "BTN_TRIGGER_HAPPY8",
+    "name": "btn_trigger_happy8"
+  },
+  {
+    "aliases": [],
+    "code": 712,
+    "evdev": "BTN_TRIGGER_HAPPY9",
+    "name": "btn_trigger_happy9"
+  },
+  {
+    "aliases": [],
+    "code": 713,
+    "evdev": "BTN_TRIGGER_HAPPY10",
+    "name": "btn_trigger_happy10"
+  },
+  {
+    "aliases": [],
+    "code": 714,
+    "evdev": "BTN_TRIGGER_HAPPY11",
+    "name": "btn_trigger_happy11"
+  },
+  {
+    "aliases": [],
+    "code": 715,
+    "evdev": "BTN_TRIGGER_HAPPY12",
+    "name": "btn_trigger_happy12"
+  },
+  {
+    "aliases": [],
+    "code": 716,
+    "evdev": "BTN_TRIGGER_HAPPY13",
+    "name": "btn_trigger_happy13"
+  },
+  {
+    "aliases": [],
+    "code": 717,
+    "evdev": "BTN_TRIGGER_HAPPY14",
+    "name": "btn_trigger_happy14"
+  },
+  {
+    "aliases": [],
+    "code": 718,
+    "evdev": "BTN_TRIGGER_HAPPY15",
+    "name": "btn_trigger_happy15"
+  },
+  {
+    "aliases": [],
+    "code": 719,
+    "evdev": "BTN_TRIGGER_HAPPY16",
+    "name": "btn_trigger_happy16"
+  },
+  {
+    "aliases": [],
+    "code": 720,
+    "evdev": "BTN_TRIGGER_HAPPY17",
+    "name": "btn_trigger_happy17"
+  },
+  {
+    "aliases": [],
+    "code": 721,
+    "evdev": "BTN_TRIGGER_HAPPY18",
+    "name": "btn_trigger_happy18"
+  },
+  {
+    "aliases": [],
+    "code": 722,
+    "evdev": "BTN_TRIGGER_HAPPY19",
+    "name": "btn_trigger_happy19"
+  },
+  {
+    "aliases": [],
+    "code": 723,
+    "evdev": "BTN_TRIGGER_HAPPY20",
+    "name": "btn_trigger_happy20"
+  },
+  {
+    "aliases": [],
+    "code": 724,
+    "evdev": "BTN_TRIGGER_HAPPY21",
+    "name": "btn_trigger_happy21"
+  },
+  {
+    "aliases": [],
+    "code": 725,
+    "evdev": "BTN_TRIGGER_HAPPY22",
+    "name": "btn_trigger_happy22"
+  },
+  {
+    "aliases": [],
+    "code": 726,
+    "evdev": "BTN_TRIGGER_HAPPY23",
+    "name": "btn_trigger_happy23"
+  },
+  {
+    "aliases": [],
+    "code": 727,
+    "evdev": "BTN_TRIGGER_HAPPY24",
+    "name": "btn_trigger_happy24"
+  },
+  {
+    "aliases": [],
+    "code": 728,
+    "evdev": "BTN_TRIGGER_HAPPY25",
+    "name": "btn_trigger_happy25"
+  },
+  {
+    "aliases": [],
+    "code": 729,
+    "evdev": "BTN_TRIGGER_HAPPY26",
+    "name": "btn_trigger_happy26"
+  },
+  {
+    "aliases": [],
+    "code": 730,
+    "evdev": "BTN_TRIGGER_HAPPY27",
+    "name": "btn_trigger_happy27"
+  },
+  {
+    "aliases": [],
+    "code": 731,
+    "evdev": "BTN_TRIGGER_HAPPY28",
+    "name": "btn_trigger_happy28"
+  },
+  {
+    "aliases": [],
+    "code": 732,
+    "evdev": "BTN_TRIGGER_HAPPY29",
+    "name": "btn_trigger_happy29"
+  },
+  {
+    "aliases": [],
+    "code": 733,
+    "evdev": "BTN_TRIGGER_HAPPY30",
+    "name": "btn_trigger_happy30"
+  },
+  {
+    "aliases": [],
+    "code": 734,
+    "evdev": "BTN_TRIGGER_HAPPY31",
+    "name": "btn_trigger_happy31"
+  },
+  {
+    "aliases": [],
+    "code": 735,
+    "evdev": "BTN_TRIGGER_HAPPY32",
+    "name": "btn_trigger_happy32"
+  },
+  {
+    "aliases": [],
+    "code": 736,
+    "evdev": "BTN_TRIGGER_HAPPY33",
+    "name": "btn_trigger_happy33"
+  },
+  {
+    "aliases": [],
+    "code": 737,
+    "evdev": "BTN_TRIGGER_HAPPY34",
+    "name": "btn_trigger_happy34"
+  },
+  {
+    "aliases": [],
+    "code": 738,
+    "evdev": "BTN_TRIGGER_HAPPY35",
+    "name": "btn_trigger_happy35"
+  },
+  {
+    "aliases": [],
+    "code": 739,
+    "evdev": "BTN_TRIGGER_HAPPY36",
+    "name": "btn_trigger_happy36"
+  },
+  {
+    "aliases": [],
+    "code": 740,
+    "evdev": "BTN_TRIGGER_HAPPY37",
+    "name": "btn_trigger_happy37"
+  },
+  {
+    "aliases": [],
+    "code": 741,
+    "evdev": "BTN_TRIGGER_HAPPY38",
+    "name": "btn_trigger_happy38"
+  },
+  {
+    "aliases": [],
+    "code": 742,
+    "evdev": "BTN_TRIGGER_HAPPY39",
+    "name": "btn_trigger_happy39"
+  },
+  {
+    "aliases": [],
+    "code": 743,
+    "evdev": "BTN_TRIGGER_HAPPY40",
+    "name": "btn_trigger_happy40"
+  }
+]

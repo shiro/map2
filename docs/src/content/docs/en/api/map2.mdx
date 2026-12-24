@@ -7,48 +7,113 @@ description: 'map2 | map2 API documentation'
 ```python
 import map2
 
-# speicfy the default XKB keyboard layout
-map2.default(layout = "us")
+# specify the default XKB keyboard layout
+map2.default(layout="us")
 
-# everything will use the default layout unless specified otherwise
-reader = map2.Reader()
+# everything uses the default layout unless specified otherwise
+reader = map2.Reader(kind="keyboard")
 mapper = map2.Mapper()
-writer = map2.Writer(capabilities = {"keys": True)
+writer = map2.Writer(capabilities={"keys": True})
 
 # define the event flow
 map2.link([reader, mapper, writer])
+
+# run until Ctrl+C / SIGTERM; cleanup happens automatically
+map2.wait()
 ```
 
 
-A collection of global functions that interact with other objects.
+Global functions.
 
 
-Supported on:
-- ✅ Hyprland
-- ✅ X11
-- ✅ Gnome (wayland)
-- ✅ KDE plasma (wayland)
+## Functions
 
+### default(\*\*options)
 
-## Options
+Sets global default values such as the keyboard layout. Without this, map2 uses `us`, or the
+`XKB_DEFAULT_LAYOUT` (and `_MODEL`, `_VARIANT`, `_OPTIONS`) environment variables if set.
 
-This object has no options.
-
-
-
-## Methods
-
-### default(**options)
-
-Sets global default values such as keyboard layout.
-
-- **options.model**: string?
-- **options.layout**: string?
-- **options.variant**: string?
-- **options.options**: string?
+- **model**: `str?`
+- **layout**: `str?`
+- **variant**: `str?`
+- **options**: `str?`
 
 ### link(path)
 
-Links objects and defines the event flow.
+Links nodes in order and defines the event flow: `map2.link([a, b, c])` is `a.link_to(b)` then
+`b.link_to(c)`.
 
-- **path**: ([Reader](map2/en/api/reader) | [Mapper](map2/en/api/mapper) | [Writer](map2/en/api/writer))[]
+- **path**: a list whose first element is a source ([Reader](/map2/en/api/reader),
+  [Device](/map2/en/api/device) or a mapper), whose last element is a destination (a mapper or a
+  [Writer](/map2/en/api/writer)), and whose other elements are mappers
+  ([Mapper](/map2/en/api/mapper), [TextMapper](/map2/en/api/text-mapper),
+  [ChordMapper](/map2/en/api/chord-mapper), [ModifierMapper](/map2/en/api/modifier-mapper)).
+
+### unlink(path)
+
+Removes the links `link(path)` created.
+
+### wait(\*, signals=("SIGINT", "SIGTERM", "SIGHUP"), timeout=None, raise_errors=False)
+
+Blocks until one of `signals` arrives, `timeout` seconds pass, or `map2.exit()` is called from a
+callback.
+
+- Returns the signal name (e.g. `"SIGINT"`), or `None` on timeout. Code after `wait()` runs, and
+  cleanup (see [shutdown](#shutdowntimeout10)) happens when the script ends.
+- After `map2.exit(code)` from a callback it shuts down and raises `SystemExit(code)`.
+- With `raise_errors=True`, the first exception raised by a callback in the background is re-raised
+  here (see [Errors](/map2/en/api/errors)).
+
+### exit(code=None)
+
+Ends the script cleanly with exit status `code` (default 0): map2 shuts down (releasing keys,
+ungrabbing devices), then `SystemExit(code)` is raised in the main thread. Works from callbacks.
+
+### shutdown(timeout=1.0)
+
+Releases every key map2 pressed, ungrabs and closes all devices and removes all virtual devices.
+Runs `on_shutdown` hooks first. Safe to call more than once. It runs automatically when the script
+ends (normally, by exception, Ctrl+C, SIGTERM or SIGHUP), so you rarely need to call it.
+
+Order: `on_shutdown` hooks → readers release held keys and ungrab → pending events are processed →
+writers release anything still held and are destroyed. Pressing Ctrl+C again while this runs skips the
+waiting and exits right away (status 130).
+
+### on_shutdown(callback)
+
+Registers `callback()` to run at the start of shutdown, while writers still work (it may send keys).
+Returns `callback`, so it can be used as a decorator:
+
+```python
+@map2.on_shutdown
+def bye():
+    print("map2 stopping")
+```
+
+### session(\*, timeout=1.0)
+
+A context manager that shuts map2 down when the block ends, whatever the cause:
+
+```python
+with map2.session():
+    map2.link([map2.Reader(kind="keyboard"), mapper, writer])
+    map2.wait()
+# here: keys released, devices ungrabbed, virtual devices removed
+```
+
+### on_error(handler)
+
+Installs `handler(exc, ctx)` for exceptions raised by callbacks; `None` restores the default (log
+the traceback). Returns the previous handler. See [Errors](/map2/en/api/errors).
+
+### list_devices(filter=None, \*\*shortcuts)
+
+Lists input devices without opening them, see [Device](/map2/en/api/device#map2list_devicesfilternone--name-kind-vendor-product-path).
+
+
+## Signals
+
+The first time a Reader or Writer is created, map2 makes SIGTERM and SIGHUP raise `SystemExit` (if no
+other handler is installed), so `finally` blocks, `with` statements and the automatic cleanup run when
+the process is stopped. If the process is killed hard (`kill -9`), the kernel removes map2's virtual
+devices and the desktop releases their keys.

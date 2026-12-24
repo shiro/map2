@@ -112,7 +112,8 @@ Change the contents of `/etc/udev/rules.d/999-map2.rules` to:
 SUBSYSTEM=="misc", KERNEL=="uinput", MODE="0660", GROUP="map2"
 
 # Assign specific input devices to the group 'map2'
-ATTRS{name}=="Gaming Keyboard", SUBSYSTEM=="input", MODE="0644", GROUP="map2"
+# (0640: readable by the group only; 0644 would let every local program read your keystrokes)
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{name}=="Gaming Keyboard", MODE="0640", GROUP="map2"
 ```
 
 And modify the filter rules to match the devices you want to grant access to. There are lots of

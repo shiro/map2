@@ -5,20 +5,31 @@ description: 'Reader | map2 API documentation'
 
 
 ```python
+import re
 import map2
 
-# readers intercept all keyboard inputs and forward them
-reader = map2.Reader(patterns=["/dev/input/by-id/my-keyboard"])
+# every keyboard whose name contains "Keychron", including ones plugged in later
+reader = map2.Reader(name=re.compile("Keychron"), kind="keyboard")
+
+# one specific device (symlinks such as /dev/input/by-id/... are resolved)
+reader = map2.Reader(filter="/dev/input/by-id/usb-My_Keyboard-event-kbd")
+
+# any Python check
+reader = map2.Reader(filter=lambda info: info.vendor == 0x046d and "keyboard" in info.kind)
 
 # send keys as if they were read from a physical device
 reader.send("{ctrl down}a{ctrl up}")
 ```
 
+A Reader is a live group of [Devices](/map2/en/api/device): it opens every input device that matches its
+filter, including devices that are plugged in later, and passes their events to the nodes it is linked
+to. Nodes linked to the Reader receive events from all of its devices, current and future.
 
+By default the devices are *grabbed*: map2 takes them for itself, so the desktop only sees what map2
+sends through a [Writer](/map2/en/api/writer). If you grab your only keyboard and don't link it to a
+writer, you can't type until the script stops, so be careful while testing.
 
-All devices matching a pattern will be *grabbed*, meaning all events will be intercepted by map2
-and not forwarded to the system. If events are not passed to an output device such as [Writer](/map2/en/api/writer),
-they will be lost, please avoid locking your only keyboard when testing.
+A Reader without a filter doesn't read any device; it is still useful as a source for `send()`.
 
 
 Supported on:
@@ -31,23 +42,150 @@ Supported on:
 ## Options
 
 
-### patterns
+### filter
 
 ```
-string[]?
+str | re.Pattern | dict | Callable[[DeviceInfo], bool] | list[...]?
 ```
 
-A list of file descriptors to intercept events from.
+Which devices to open:
 
-The patterns are regular expressions, if you are not familiar with them, consider reading a
-[quick tutorial](https://www.regular-expressions.info/quickstart.html).
+- **`str`**: an exact device path, e.g. `"/dev/input/event3"` or a `/dev/input/by-id/...` symlink.
+  This is *not* a regular expression.
+- **`re.Pattern`**: matched against the device **name** with `search` (unanchored).
+- **`dict`**: all keys must match. Values are `str` (exact match), `re.Pattern` (`search`) or, for
+  `vendor`, `product` and `bustype`, an `int`.
 
-Some quick examples:
+  | key | matches |
+  |---|---|
+  | `path` | the device node, e.g. `/dev/input/event3` |
+  | `name` | the device name, e.g. `"Keychron K2"` |
+  | `phys` | the physical location, e.g. `"usb-0000:00:14.0-2/input0"` |
+  | `uniq` | the unique id (serial number), if the device has one |
+  | `vendor`, `product`, `bustype` | USB/Bluetooth ids, e.g. `{"vendor": 0x046d}` |
+  | `kind` | one of `keyboard`, `key`, `mouse`, `touchpad`, `touchscreen`, `tablet`, `tablet_pad`, `joystick`, `pointingstick`, `trackball`, `switch`, `accelerometer` |
+  | `properties` | a dict of udev properties, e.g. `{"ID_INPUT_KEYBOARD": "1"}` |
 
-- `/dev/input5`: The specific device on `/dev/input5`
-- `/dev/input\d+`: All input devices
-- `/dev/input/by-id/.*Gaming_Keyboard.*`: All devices who's ID contains `Gaming_Keyboard`
+- **callable**: called with a [DeviceInfo](/map2/en/api/device#deviceinfo) before the device is opened;
+  return `True` to use it. A callable that raises counts as "no match" and the error is reported (see
+  [Errors](/map2/en/api/errors)).
+- **list** of the above: a device is used if **any** of them matches.
 
+Unknown keys and empty filters raise `TypeError`: an empty filter would match every input device,
+including your mouse and the power button.
+
+To see names and ids, run `print(map2.list_devices())` or `libinput list-devices`.
+
+`filters=` (the 2.x name) still works for now but emits a `DeprecationWarning`.
+
+
+### name, kind, vendor, product, path
+
+Shortcuts that build one dict filter: `map2.Reader(name="Keychron K2", kind="keyboard")` is the same as
+`map2.Reader(filter={"name": "Keychron K2", "kind": "keyboard"})`. When `filter` is also given, both
+must match.
+
+
+### grab
+
+```
+"when_idle" | "immediate" | False
+```
+
+How map2 takes the devices. Default: `"when_idle"`.
+
+| Mode | What it does | When to use |
+|---|---|---|
+| `"when_idle"` | Waits until no key on the device is held, then grabs it (at most 2 seconds). | Normal use. When you start a script from a terminal, Enter is still held; grabbing right away would leave it "stuck" on the desktop. |
+| `"immediate"` | Grabs right away. `True` means the same. | You know no keys are held. |
+| `False` | Doesn't grab (read-only). The desktop **and** map2 see every event, and several programs can listen at once. | Hotkeys that run code without changing keys. Don't link a writer, or keys arrive twice. |
+
+```python
+# read-only hotkeys: the desktop still gets every key
+watch = map2.Reader(kind="keyboard", grab=False)
+hotkeys = map2.Mapper()
+watch.link_to(hotkeys)
+hotkeys.map("^!t", lambda key, state: state == "down" and open_terminal())
+```
+
+
+### node_name
+
+```
+str?
+```
+
+A name for this node, used in error messages (`name=` is the device-name filter).
+
+
+### model, layout, variant, options
+
+```
+str?
+```
+
+The XKB keyboard layout used to interpret characters in `send()`. Defaults to the global default
+(see [map2.default](/map2/en/api/map2#defaultoptions)).
+
+
+## Per-device routing
+
+Events from a device go to the nodes linked to the device **and** to the nodes linked to the Reader
+(each node gets every event once). Link devices in `on_connect` to give them their own mappings:
+
+```python
+kbds = map2.Reader(kind="keyboard")
+out = map2.Writer(capabilities={"keys": True})
+laptop, external = map2.Mapper(), map2.Mapper()
+laptop.link_to(out)
+external.link_to(out)
+
+def route(dev):
+    if "HHKB" in dev.name:
+        dev.link_to(external)
+    else:
+        dev.link_to(laptop)
+
+kbds.on_connect(route)  # runs before the device's first event is delivered
+map2.wait()
+```
+
+
+## Unplugging and closing
+
+When a device is unplugged, map2 sends a release for every key that was held on it, so keys and
+modifiers never stay stuck. The same happens when the reader is closed or the script ends.
+
+An open Reader stays alive until `close()` is called or the script ends, even if you don't keep a
+variable for it, so `map2.link([map2.Reader(kind="keyboard"), mapper, writer])` works.
+
+
+## Errors
+
+- If none of the devices present at construction can be opened, the constructor raises a
+  [DeviceError](/map2/en/api/errors) subclass, e.g. `DevicePermissionError` (see
+  [Secure setup](/map2/en/advanced/secure-setup)) or `DeviceBusy` (another program grabbed it).
+- Devices that fail later (plugged in later, or when some others worked) are reported through the
+  `logging` logger `"map2"`.
+
+
+## Properties
+
+### devices
+
+```
+list[Device]
+```
+
+The [Devices](/map2/en/api/device) currently open.
+
+### closed
+
+```
+bool
+```
+
+Whether `close()` was called.
 
 
 ## Methods
@@ -56,4 +194,41 @@ Some quick examples:
 
 Sends keys as if they were read from a physical device.
 
-- **input**: key_sequence
+- **input**: [key sequence](/map2/en/basics/keys-and-key-sequences)
+
+### on_connect(callback)
+
+Calls `callback(device)` when a matching device is opened, before its first event is delivered (events
+wait until the callback returns). It is also called right away for devices that are already open.
+Return `False` to reject the device: it is closed and ungrabbed. `None` removes the callback.
+
+### on_disconnect(callback)
+
+Calls `callback(device)` after a device was unplugged (or the reader closed). The releases for its
+held keys have already been sent, and `device.connected` is `False`. `None` removes the callback.
+
+### pressed_keys()
+
+Keys held on any of the devices, e.g. `["left_ctrl", "a"]`.
+
+### is_pressed(key)
+
+Whether `key` is held on any of the devices.
+
+### grab()
+
+Grabs all devices now; devices that connect later are grabbed too.
+
+### ungrab(release=True)
+
+Ungrabs all devices; devices that connect later aren't grabbed. With `release=True`, keys map2 had
+forwarded as held are released first. Events keep flowing to the linked nodes.
+
+### close()
+
+Stops reading: releases keys held on the devices, ungrabs and closes them and stops watching for new
+devices. Safe to call more than once.
+
+### link_to(node), unlink_to(node), unlink_to_all(), insert_after(node), next()
+
+See [Routing](/map2/en/basics/routing). Links apply to all current and future devices.

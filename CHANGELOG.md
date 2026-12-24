@@ -7,6 +7,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+3.0 is a breaking release. See the "Migrating to 3.0" docs page.
+
+### Added
+
+- Grab modes: `Reader(grab="when_idle")` (new default: waits until no key on the device is held,
+  so keys held while starting a script no longer get stuck), `grab="immediate"` and `grab=False`
+  (read-only: events are not consumed and other programs keep receiving them).
+- `map2.Device` (one open device: `pressed_keys()`, `is_pressed()`, `abs_value()`, `grab()`,
+  `ungrab()`, `close()`, `send()`, per-device links), `map2.DeviceInfo` and `map2.list_devices()`.
+  `Device.open(filter)` opens exactly one device.
+- `Reader` is a live group of Devices: `reader.devices` are Device objects, `on_connect(device)` runs
+  before the device's first event (return `False` to reject it), plus `grab()`, `ungrab()`,
+  `pressed_keys()`, `is_pressed()`. Events go to the device's own links and the Reader's links.
+- `Reader(filter=...)` accepts a path, a `re.Pattern` (device name), a dict (keys `path`, `name`,
+  `phys`, `uniq`, `vendor`, `product`, `bustype`, `kind`, `properties`), a callable
+  `(DeviceInfo) -> bool` or a list of these; shortcuts `name=`, `kind=`, `vendor=`, `product=`,
+  `path=`.
+- `Mapper(modifier_scope="shared" | "physical" | "node")`: modifiers per physical device or node.
+- `map2.shutdown()`, `map2.on_shutdown(fn)`, `with map2.session():`, `map2.wait(signals=...,
+  timeout=..., raise_errors=...)`, `map2.on_error(handler)`, `map2.reset_all()`.
+- `Writer(clone_from=...)` accepts a Device or a Reader.
+- `Reader.close()`, `Writer.close()`, `Watcher.close()`, `Window.close()`.
+- `Writer.release_all()`, `Writer.flush()`, `Writer.pressed_keys`, `closed` properties.
+- Exception hierarchy: `map2.Error`, `ParseError`, `DeviceError` (`DeviceNotFound`,
+  `DevicePermissionError`, `DeviceBusy`, `DeviceDisconnected`), `BackendUnavailable`, `NodeClosed`;
+  each also subclasses the matching builtin (`ValueError`, `OSError`, `PermissionError`,
+  `RuntimeError`).
+- `map2.testing`: deterministic in-memory testing (ships in the wheel).
+- Window focus callbacks get the current window right away on X11 too.
+- `Window.on("focus" | "blur", callback)` / `Window.off(subscription)` (since 2.1.1).
+- `map2.Watcher` for device hotplug notifications without grabbing (since 2.1.1).
+
+### Changed
+
+- Unplugging a device (or closing a Reader) releases every key it was holding; keys no longer get
+  stuck. Releases lost in a kernel buffer overflow (`SYN_DROPPED`) are forwarded.
+- Device removal is detected (udev monitor instead of inotify); `on_disconnect` works.
+- `on_connect` is also called for devices that are already connected when it is set, and device
+  events are held back until it returns. Hotplug callbacks no longer deadlock when they use the
+  Reader.
+- Open Readers stay alive until `close()` or exit, even without a variable, so
+  `map2.link([map2.Reader(...), mapper, writer])` works.
+- Writer: events are written in the frames they arrive in (smooth diagonal mouse motion,
+  multitouch, gamepad axes); no 1 ms delay per key; `send()` never panics on long strings.
+- `Writer(capabilities={"abs": True})` works (it enables the non-multitouch axes).
+- `filters=` is renamed `filter=` (`filters=` still works with a `DeprecationWarning`). The
+  Reader's own node name is `node_name=` (`name=` filters by device name).
+- `map2.wait()` returns the signal name instead of exiting the process; cleanup runs at exit, also
+  on SIGTERM/SIGHUP and exceptions. `map2.exit(code)` works from callbacks.
+- Watcher callbacks get `DeviceInfo` objects (`info["path"]` still works).
+- Unknown keyword arguments, unknown filter keys and empty filters raise `TypeError` (before, a
+  typo could silently grab every input device). `patterns=` is rejected with a hint to use
+  `filters=`.
+- Errors raise Python exceptions instead of exiting the process or raising `PanicException`:
+  unsupported window platform (`BackendUnavailable`), missing virtual-keyboard protocol for
+  `VirtualWriter`, device permission problems (`DevicePermissionError` with a hint), invalid
+  `clone_from` paths, invalid capabilities.
+- Diagnostics go through Python's `logging` module (logger `"map2"`).
+- `Window.on("foo", ...)` raises `ValueError`; `Window.off()` actually unsubscribes; deprecated
+  window methods emit `DeprecationWarning`.
+- Python 3.10 or newer is required.
+- Rust edition 2024, pyo3 0.25.
+
+### Fixed
+
+- Use-after-free and type-confusion soundness bugs in the vendored evdev bindings, and a
+  dangling pointer when enabling absolute axes.
+- X11 window backend no longer blocks a runtime worker or opens a connection per event; the
+  Hyprland backend stops when the Window is dropped and works for any user id.
+
+### Removed
+
+- The pre-release `hyprland` crate and many unused dependencies.
+
 ## [2.1.1] - 2024-08-08
 
 ### Added

@@ -1,0 +1,73 @@
+---
+title: 'Modifier Mapper'
+description: 'ModifierMapper | map2 API documentation'
+---
+
+
+```python
+import map2
+
+# use capslock as an extra modifier: capslock + h/j/k/l = arrow keys
+nav = map2.ModifierMapper("capslock")
+nav.map("h", "left")
+nav.map("j", "down")
+nav.map("k", "up")
+nav.map("l", "right")
+
+# tapping capslock alone sends escape
+nav.map_click("esc")
+
+map2.link([map2.Reader(kind="keyboard"), nav, map2.Writer(capabilities={"keys": True})])
+map2.wait()
+```
+
+Turns a key into a modifier of its own. While the trigger key is held, other keys use this node's
+mappings; tapping the trigger alone does something else (by default, it taps the trigger key). Keys
+pressed without the trigger pass through unchanged.
+
+Supported on:
+- ✅ Hyprland
+- ✅ X11
+- ✅ Gnome (wayland)
+- ✅ KDE plasma (wayland)
+
+
+## Options
+
+### key
+
+```
+str
+```
+
+The trigger key (positional), e.g. `"capslock"` or `"space"`.
+
+### name, model, layout, variant, options, modifier_scope
+
+Keyword-only, as for [Mapper](/map2/en/api/mapper#options).
+
+
+## Methods
+
+### map(src, dst), map_key(src, dst)
+
+Mappings active while the trigger is held. Same syntax, semantics and [callbacks](/map2/en/api/mapper#callbacks)
+as `Mapper.map`.
+
+### map_click(dst)
+
+What tapping the trigger alone does: a key sequence or a callable `callback(key, state)` (called with
+state `"up"`). Default: tap the trigger key.
+
+### map_fallback(handler)
+
+Calls `handler(key, state)` for keys pressed while the trigger is held that have no mapping.
+
+### nop(src), snapshot(existing=None), clear_mappings(), send(input), send_after(input)
+
+As for [Mapper](/map2/en/api/mapper#methods).
+
+### State and control
+
+`state()`, `modifiers`, `pressed_keys`, `output_keys`, `is_held()`, `press()`, `release()`, `tap()`,
+`reset()`, `release_all()`, `sync()` work as for [Mapper](/map2/en/api/mapper#state-and-control).
