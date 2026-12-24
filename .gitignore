@@ -1,4 +1,4 @@
-.idea/workspace.xml
+.idea/
 
 local
 target
@@ -9,3 +9,5 @@ venv*
 *.tar.gz
 dist
 .vim/
+__pycache__/
+*.pyc
