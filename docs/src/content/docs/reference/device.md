@@ -61,14 +61,13 @@ class DeviceInfo: ...  # not constructible from Python
 
 Read-only description of an input device node; no need to open it. Returned by `list_devices()`,
 [`Watcher.devices`](/map2/reference/watcher/#devices) and [`Device.info`](#info), and passed to filter
-callables and Watcher callbacks. Hashable and comparable. `info["path"]` works like the 2.x info dicts
-(an unknown field raises `KeyError`).
+callables and Watcher callbacks. Hashable and comparable.
 
 ```python
 import map2
 
 info = map2.list_devices("/dev/input/by-id/my-keyboard")[0]
-print(info.name, info.kind, info["vendor"])
+print(info.name, info.kind, info.vendor)
 ```
 
 ### Properties

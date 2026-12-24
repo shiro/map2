@@ -154,21 +154,6 @@ To switch whole mapper chains instead of mappings, re-link nodes in the focus ca
 the mappings differ.
 :::
 
-## Deprecated: `on_window_change`
-
-map2 2.x had `window.on_window_change(callback)`. It still works but emits a `DeprecationWarning`.
-As in 2.x, its callback gets the window **class as a string**, not the dict. Replace it with
-`on("focus", ...)`:
-
-```py
-# 2.x
-window.on_window_change(lambda cls: print(cls))
-# 3.x
-window.on("focus", lambda info: print(info["class"]))
-```
-
-`remove_on_window_change(subscription)` is likewise replaced by `off(subscription)`.
-
 ## See also
 
 - [Window reference](/map2/reference/window/)

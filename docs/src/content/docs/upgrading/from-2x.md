@@ -30,8 +30,8 @@ Check these if they apply to your script:
   [Details](#errors-are-exceptions)
 - You pass `name=` to `Writer` to name the virtual device: use `device_name=`.
   [Details](#writername-is-now-the-node-name)
-- You use `Window.on_window_change`: it still works, but is deprecated in favour of
-  `Window.on("focus", ...)`. [Details](#windows)
+- You use `Window.on_window_change`: use `Window.on("focus", ...)`, whose callback gets a dict
+  instead of the class string. [Details](#windows)
 - You compare axis names in `map_relative`/`map_absolute` handlers: they're now `"rel_x"`,
   `"abs_x"`, .... [Details](#axis-names-in-relative-and-absolute-handlers)
 - You relied on the device being grabbed instantly, or on keys being written with a delay.
@@ -75,7 +75,7 @@ import map2
 reader = map2.Reader(filter={"properties": {"DEVLINKS": re.compile(r"by-id/.*Logitech.*-event-kbd")}})
 ```
 
-Passing `patterns=` raises `TypeError` with these hints. All filter forms are on
+All filter forms are on
 [Devices](/map2/guides/devices/#filter).
 
 New in 3.x: a Reader picks up matching devices plugged in later, gives you `reader.devices`,
@@ -236,9 +236,9 @@ the virtual device by name somewhere else, e.g. in a udev rule or your composito
 
 ## Windows
 
-`on_window_change(callback)` still works, passes the window class string as in 2.x, and emits a
-`DeprecationWarning`. Its replacement, `on("focus", callback)`, passes a dict with `class`,
-`instance` and `title`, and is called right away with the current window:
+`on_window_change(callback)` and `remove_on_window_change(subscription)` are gone. Use
+`on("focus", callback)` and `off(subscription)`. The callback gets a dict with `class`, `instance` and
+`title` instead of the class string, and is called right away with the current window:
 
 ```py
 # 2.x

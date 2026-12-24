@@ -310,8 +310,7 @@ pub struct Reader {
     transformer: Arc<XKBTransformer>,
 }
 
-const READER_KWARGS: &[&str] =
-    &["filter", "name", "grab", "grab_immediately", "model", "layout", "variant", "options", "filters"];
+const READER_KWARGS: &[&str] = &["filter", "name", "grab", "grab_immediately", "model", "layout", "variant", "options"];
 
 #[pymethods]
 impl Reader {
@@ -322,10 +321,9 @@ impl Reader {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
-        matcher::reject_removed_kwargs(&options, "Reader", true)?;
-        check_kwargs(&options, READER_KWARGS, &[("patterns", "filter")], "Reader")?;
+        check_kwargs(&options, READER_KWARGS, "Reader")?;
 
-        let filter = matcher::filter_from_kwargs(py, &options, "Reader")?;
+        let filter = matcher::filter_from_kwargs(&options)?;
         let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), "Reader")?;
         crate::shutdown::install_signal_handlers(py);
 

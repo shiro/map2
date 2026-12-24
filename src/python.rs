@@ -30,7 +30,7 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         Some(py_dict) => py_dict.extract()?,
         None => HashMap::new(),
     };
-    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options"], &[], "default")?;
+    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options"], "default")?;
 
     let string =
         |key: &str| -> PyResult<Option<String>> { crate::conversions::extract_with_error::<String>(&options, key) };

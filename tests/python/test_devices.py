@@ -34,7 +34,6 @@ def test_device_info_fields(kbd):
     assert info.name == "Fake Keyboard"
     assert (info.vendor, info.product) == (0x1234, 0x5678)
     assert "keyboard" in info.kind
-    assert info["path"] == kbd.path  # dict-style access kept for back-compat
 
 
 def test_list_devices_filters(kbd, mouse):
@@ -70,17 +69,12 @@ def test_reader_receives_only_from_matching_devices(kbd, mouse, kwargs):
     assert t.drain(w) == "a"
 
 
-def test_filters_kwarg_deprecated(kbd):
-    with pytest.warns(DeprecationWarning, match="filter"):
-        r = map2.Reader(filters=[kbd.path])
-    t.settle()
-    assert len(r.devices) == 1
-
-
 @pytest.mark.parametrize(
     "kwargs, exc, match",
     [
-        ({"patterns": ["/dev/input/x"]}, TypeError, "filter"),
+        ({"patterns": ["/dev/input/x"]}, TypeError, "'patterns'"),
+        ({"filters": ["/dev/input/x"]}, TypeError, "'filters'"),
+        ({"node_name": "x"}, TypeError, "'node_name'"),
         ({"nmae": "x"}, TypeError, "nmae"),
         ({"filter": {"nmae": "x"}}, TypeError, "nmae"),
         ({"filter": {}}, TypeError, "empty"),
@@ -96,15 +90,15 @@ def test_reader_rejects_bad_kwargs(kwargs, exc, match):
 @pytest.mark.parametrize("key, value", [("kind", "keyboard"), ("vendor", 0x1234), ("product", 1), ("path", "/x")])
 @pytest.mark.parametrize("make", [map2.Reader, map2.Watcher, map2.list_devices, map2.Device.open],
                          ids=["Reader", "Watcher", "list_devices", "Device.open"])
-def test_removed_filter_shortcuts_point_to_filter(kbd, make, key, value):
-    with pytest.raises(TypeError, match=rf"'{key}'.*use filter=\{{\"{key}\": \.\.\.\}}"):
+def test_filter_fields_are_not_kwargs(kbd, make, key, value):
+    with pytest.raises(TypeError, match=rf"'{key}'"):
         make(**{key: value})
     assert kbd.open_handles == 0
 
 
 @pytest.mark.parametrize("make", [map2.list_devices, map2.Device.open], ids=["list_devices", "Device.open"])
 def test_name_is_not_a_filter_on_functions(kbd, make):
-    with pytest.raises(TypeError, match=r"'name'.*use filter=\{\"name\""):
+    with pytest.raises(TypeError, match="'name'"):
         make(name="Fake Keyboard")
 
 
@@ -112,10 +106,8 @@ def test_name_is_not_a_filter_on_functions(kbd, make):
 def test_name_is_the_node_name(kbd, make):
     node = make(name="kbd node")
     assert node.name == "kbd node"
-    with pytest.raises(TypeError, match=r"node's own name.*filter=re\.compile"):
+    with pytest.raises(TypeError):
         make(name=re.compile("Keyboard"))
-    with pytest.raises(TypeError, match="name="):
-        make(node_name="kbd node")
 
 
 def test_reader_without_filter_only_sends(kbd):

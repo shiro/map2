@@ -106,7 +106,7 @@ A filter callable that raises counts as "no match", and the exception is reporte
 
 :::caution
 `filter=` is the only way to select devices. `name=` is the node's own name for error messages, not
-a device filter, and the 2.x `patterns=` argument raises `TypeError`.
+a device filter.
 :::
 
 ## Grab

@@ -51,9 +51,8 @@ All arguments are keyword-only.
 
 Raises:
 
-- `TypeError`: unknown keyword argument (including the removed `kind=`/`vendor=`/`product=`/`path=`
-  shortcuts and `node_name=`), invalid filter, a non-`str` `name`, or `grab`/`grab_immediately` not a
-  bool.
+- `TypeError`: unknown keyword argument, invalid filter, a non-`str` `name`, or
+  `grab`/`grab_immediately` not a bool.
 - `ValueError`: `grab=False, grab_immediately=True`, or unknown `kind` in a dict filter.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
   `DevicePermissionError` (see [Secure setup](/map2/guides/secure-setup/)) or `DeviceBusy`.
@@ -94,8 +93,7 @@ Which devices to read. This is the only way to select devices; see
 - a non-empty list/tuple of the above: a device is used if **any** of them matches.
 
 Unknown dict keys and an empty dict raise `TypeError`. `None` (the default) opens no devices: the
-Reader only emits what you [`send()`](#sendval). map2 2.x's `patterns=` raises `TypeError`, see
-[Upgrading from 2.x](/map2/upgrading/from-2x/).
+Reader only emits what you [`send()`](#sendval).
 
 ```python
 import re
@@ -150,13 +148,6 @@ grab_immediately=True` raises `ValueError`.
 - Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options) values
 
 XKB keyboard layout used to parse [`send()`](#sendval) sequences.
-
-### `filters`
-
-- Type: `DeviceFilter | None`
-- Default: `None`
-
-Deprecated alias of [`filter`](#filter) (emits `DeprecationWarning`).
 
 ## Properties
 

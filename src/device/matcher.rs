@@ -256,65 +256,9 @@ pub fn parse_device_filter(filter: &Bound<PyAny>) -> PyResult<DeviceFilter> {
     }
 }
 
-/// Device-matching kwargs that are not accepted (devices are only chosen with `filter=`).
-const REMOVED_SHORTCUTS: &[&str] = &["name", "kind", "vendor", "product", "path"];
-
-/// Rejects the removed filter shortcut kwargs (`kind=`, `vendor=`, ...) and `node_name=` with a
-/// `TypeError` that shows the `filter=` equivalent. With `name_is_node_name`, `name=` is the node's
-/// own name and only rejected when it isn't a `str` (e.g. a `re.Pattern` meant as a device filter).
-pub fn reject_removed_kwargs(
-    options: &std::collections::HashMap<String, Bound<PyAny>>,
-    ctor: &str,
-    name_is_node_name: bool,
-) -> PyResult<()> {
-    if options.contains_key("node_name") {
-        return Err(PyTypeError::new_err(format!(
-            "{ctor}() got an unexpected keyword argument 'node_name': the node's own name is name= in map2 3.0"
-        )));
-    }
-    for key in REMOVED_SHORTCUTS {
-        let Some(value) = options.get(*key) else { continue };
-        if *key == "name" && name_is_node_name {
-            if value.downcast::<pyo3::types::PyString>().is_ok() || value.is_none() {
-                continue;
-            }
-            return Err(PyTypeError::new_err(format!(
-                "{ctor}(name=...) is the node's own name and expects a str, not {}; to match devices by name \
-                 use filter=re.compile(...) or filter={{\"name\": ...}}",
-                crate::conversions::get_py_type(value)
-            )));
-        }
-        return Err(PyTypeError::new_err(format!(
-            "{ctor}() got an unexpected keyword argument '{key}': devices are chosen with filter= only; \
-             use filter={{\"{key}\": ...}} instead"
-        )));
-    }
-    Ok(())
-}
-
-/// The device filter of a constructor: `filter=` (or the deprecated `filters=`). `None` if not given.
-pub fn filter_from_kwargs(
-    py: Python,
-    options: &std::collections::HashMap<String, Bound<PyAny>>,
-    ctor: &str,
-) -> PyResult<Option<DeviceFilter>> {
-    let explicit = match (options.get("filter"), options.get("filters")) {
-        (Some(_), Some(_)) => {
-            return Err(PyTypeError::new_err(format!(
-                "{ctor}() got both 'filter' and 'filters'; use 'filter' ('filters' is deprecated)"
-            )));
-        }
-        (Some(f), None) => Some(f),
-        (None, Some(f)) => {
-            let category = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
-            let msg = std::ffi::CString::new(format!("{ctor}(filters=...) is deprecated, use {ctor}(filter=...)"))
-                .unwrap_or_default();
-            PyErr::warn(py, &category, &msg, 1)?;
-            Some(f)
-        }
-        (None, None) => None,
-    };
-    explicit.filter(|f| !f.is_none()).map(parse_device_filter).transpose()
+/// The device filter of a constructor (`filter=`). `None` if not given.
+pub fn filter_from_kwargs(options: &std::collections::HashMap<String, Bound<PyAny>>) -> PyResult<Option<DeviceFilter>> {
+    options.get("filter").filter(|f| !f.is_none()).map(parse_device_filter).transpose()
 }
 
 #[cfg(test)]

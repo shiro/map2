@@ -103,12 +103,3 @@ window.off(subscription)
 ### `close()`
 
 Stops watching the active window. Idempotent.
-
-### `on_window_change(callback)`
-
-Deprecated: use `on("focus", callback)` (emits `DeprecationWarning`). As in map2 2.x, `callback` gets the
-window class (a `str`), not the window dict. Returns a subscription.
-
-### `remove_on_window_change(subscription)`
-
-Deprecated: use `off(subscription)` (emits `DeprecationWarning`).

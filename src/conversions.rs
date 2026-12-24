@@ -103,23 +103,11 @@ pub fn suggest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Raises `TypeError` for any kwarg not in `allowed`, with a "did you mean" hint.
-/// `aliases` maps known wrong names to the right one (e.g. `("patterns", "filters")`).
-pub fn check_kwargs(
-    options: &HashMap<String, Bound<PyAny>>,
-    allowed: &[&str],
-    aliases: &[(&str, &str)],
-    ctor: &str,
-) -> PyResult<()> {
+pub fn check_kwargs(options: &HashMap<String, Bound<PyAny>>, allowed: &[&str], ctor: &str) -> PyResult<()> {
     let mut unknown: Vec<&String> = options.keys().filter(|k| !allowed.contains(&k.as_str())).collect();
     unknown.sort();
     if let Some(key) = unknown.first() {
-        let hint = aliases
-            .iter()
-            .find(|(wrong, _)| wrong == key)
-            .map(|(_, right)| *right)
-            .or_else(|| suggest(key, allowed))
-            .map(|s| format!(" (did you mean '{s}'?)"))
-            .unwrap_or_default();
+        let hint = suggest(key, allowed).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
         if allowed.is_empty() {
             return Err(PyTypeError::new_err(format!("{ctor}() takes no keyword arguments (got '{key}')")));
         }

@@ -18,8 +18,7 @@ These changes can break 2.x scripts:
 
 - `Reader(patterns=[...])` is replaced by `Reader(filter=...)`. A device path works as is
   (`filter="/dev/input/by-id/my-keyboard"`, or a list of paths); see `filter=` below for regexes.
-  Passing `patterns=` raises `TypeError` with the replacement. (`filters=`, used by unreleased
-  development builds, still works with a `DeprecationWarning`.)
+  Passing `patterns=` raises `TypeError`.
 - A Python function mapped to a key is called on **every** key state (down, repeat, up) as
   `callback(key, state)`; in 2.x it was called once, on down, with no arguments. Callbacks that take
   fewer parameters still work (`lambda: ...`), so check `state` if you only want to act once.
@@ -38,6 +37,9 @@ These changes can break 2.x scripts:
   errors are `map2.ParseError` (a `ValueError`) instead of `RuntimeError`.
 - Unknown keyword arguments, unknown filter keys and empty filters raise `TypeError` (in 2.x a typo
   was silently ignored).
+- `Window.on_window_change(cb)` is replaced by `Window.on("focus", cb)`, and
+  `remove_on_window_change(s)` by `Window.off(s)`. The callback gets a dict with `class`, `instance`
+  and `title` instead of the class string, so `cls == "firefox"` becomes `win["class"] == "firefox"`.
 - Stricter key-sequence parsing: `\` escapes exactly one character (`\\` is a backslash), `"\n"`
   types Enter, modifier flags on motion actions (`"^{relative X 5}"`) and trailing input after a
   single key are errors, and number overflow is reported.
@@ -99,13 +101,6 @@ These changes can break 2.x scripts:
   backend, virtual clock); ships in the wheel.
 - Type stubs (`py.typed`) that match the bindings, with docstrings.
 
-### Deprecated
-
-- `Window.on_window_change(cb)` and `remove_on_window_change(s)`: use `Window.on("focus", cb)`
-  (which passes a dict with `class`, `instance` and `title`) and `Window.off(s)`. The old methods
-  still work, emit a `DeprecationWarning` and pass the window class string, as in 2.x.
-- `filters=` (from unreleased development builds): use `filter=`.
-
 ### Fixed
 
 - Stuck keys: when modifiers change while a remapped key is held, on unplug, on exit, and for keys
@@ -129,6 +124,8 @@ These changes can break 2.x scripts:
 ### Removed
 
 - `Reader(patterns=...)` (see Changed).
+- `Window.on_window_change()` and `Window.remove_on_window_change()` (see Changed).
+- Dict-style access to device info (`info["path"]`): use attributes (`info.path`).
 - The pre-release `hyprland` crate and many unused dependencies.
 
 ## [2.1.1] - 2024-08-08

@@ -80,23 +80,7 @@ fn properties_dict<'py>(py: Python<'py>, info: &DeviceInfo) -> PyResult<Bound<'p
     Ok(d)
 }
 
-/// The attribute names readable on DeviceInfo/Device and through `info["..."]`.
-const INFO_FIELDS: &[&str] = &[
-    "path",
-    "sys_path",
-    "name",
-    "phys",
-    "uniq",
-    "vendor",
-    "product",
-    "bustype",
-    "version",
-    "kind",
-    "physical_id",
-    "properties",
-    "capabilities",
-];
-
+/// One DeviceInfo/Device attribute as a Python object.
 fn info_field(py: Python, info: &DeviceInfo, field: &str) -> PyResult<PyObject> {
     Ok(match field {
         "path" => info.path.to_string_lossy().into_pyobject(py)?.into_any().unbind(),
@@ -108,16 +92,11 @@ fn info_field(py: Python, info: &DeviceInfo, field: &str) -> PyResult<PyObject> 
         "product" => info.product.into_pyobject(py)?.into_any().unbind(),
         "bustype" => info.bustype.into_pyobject(py)?.into_any().unbind(),
         "version" => info.version.into_pyobject(py)?.into_any().unbind(),
-        "kind" | "kinds" => kinds_set(py, info)?.into_any().unbind(),
+        "kind" => kinds_set(py, info)?.into_any().unbind(),
         "physical_id" => info.physical_id.clone().into_pyobject(py)?.into_any().unbind(),
         "properties" => properties_dict(py, info)?.into_any().unbind(),
         "capabilities" => capabilities_dict(py, info)?.into_any().unbind(),
-        _ => {
-            return Err(pyo3::exceptions::PyKeyError::new_err(format!(
-                "'{field}'; DeviceInfo fields: {}",
-                INFO_FIELDS.join(", ")
-            )));
-        }
+        _ => unreachable!("unknown DeviceInfo field '{field}'"),
     })
 }
 
@@ -210,10 +189,6 @@ impl DeviceInfoPy {
     #[getter]
     fn capabilities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         capabilities_dict(py, &self.info)
-    }
-    /// Back-compat with the 2.x info dicts: info["path"].
-    fn __getitem__(&self, py: Python, key: &str) -> PyResult<PyObject> {
-        info_field(py, &self.info, key)
     }
     fn __repr__(&self) -> String {
         format!("DeviceInfo({})", info_repr(&self.info))
@@ -342,36 +317,28 @@ fn devices_matching(py: Python, filter: Option<&DeviceFilter>) -> PyResult<Vec<D
 }
 
 fn filter_arg(
-    py: Python,
     filter: Option<Bound<PyAny>>,
     kwargs: Option<Bound<PyDict>>,
-    allow_grab: bool,
     ctor: &str,
 ) -> PyResult<(Option<DeviceFilter>, GrabMode)> {
     let mut options: HashMap<String, Bound<PyAny>> = match kwargs {
         Some(d) => d.extract()?,
         None => HashMap::new(),
     };
-    let allowed: &[&str] = if allow_grab { &["filter", "grab", "grab_immediately"] } else { &["filter"] };
-    matcher::reject_removed_kwargs(&options, ctor, false)?;
-    crate::conversions::check_kwargs(&options, allowed, &[("filters", "filter")], ctor)?;
+    crate::conversions::check_kwargs(&options, &["grab", "grab_immediately"], ctor)?;
     if let Some(f) = filter {
         options.insert("filter".into(), f);
     }
-    let parsed = matcher::filter_from_kwargs(py, &options, ctor)?;
+    let parsed = matcher::filter_from_kwargs(&options)?;
     let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), ctor)?;
     Ok((parsed, mode))
 }
 
 /// Lists input devices (without opening them), optionally filtered like `Reader(filter=...)`.
 #[pyfunction]
-#[pyo3(signature = (filter=None, **kwargs))]
-pub fn list_devices(
-    py: Python,
-    filter: Option<Bound<PyAny>>,
-    kwargs: Option<Bound<PyDict>>,
-) -> PyResult<Vec<PyObject>> {
-    let (filter, _) = filter_arg(py, filter, kwargs, false, "list_devices")?;
+#[pyo3(signature = (filter=None))]
+pub fn list_devices(py: Python, filter: Option<Bound<PyAny>>) -> PyResult<Vec<PyObject>> {
+    let filter = filter.filter(|f| !f.is_none()).map(|f| matcher::parse_device_filter(&f)).transpose()?;
     devices_matching(py, filter.as_ref())?.into_iter().map(|info| DeviceInfoPy::new_py(py, info)).collect()
 }
 
@@ -449,7 +416,7 @@ impl DevicePy {
     #[staticmethod]
     #[pyo3(signature = (filter=None, **kwargs))]
     fn open(py: Python, filter: Option<Bound<PyAny>>, kwargs: Option<Bound<PyDict>>) -> PyResult<Py<DevicePy>> {
-        let (filter, mode) = filter_arg(py, filter, kwargs, true, "Device.open")?;
+        let (filter, mode) = filter_arg(filter, kwargs, "Device.open")?;
         let Some(filter) = filter else {
             return Err(PyTypeError::new_err("Device.open() needs a filter, e.g. Device.open(\"/dev/input/event3\")"));
         };

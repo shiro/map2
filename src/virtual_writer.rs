@@ -39,7 +39,7 @@ impl VirtualWriter {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
-        crate::conversions::check_kwargs(&options, &[], &[], "VirtualWriter")?;
+        crate::conversions::check_kwargs(&options, &[], "VirtualWriter")?;
         let keyboard = VirtualKeyboard::new()?;
         Ok(Self { keyboard })
     }

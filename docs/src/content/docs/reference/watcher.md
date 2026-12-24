@@ -33,8 +33,7 @@ Without filters it reports every input device.
 
 Raises:
 
-- `TypeError`: unknown keyword argument (including the removed `kind=`/`vendor=`/`product=`/`path=`
-  shortcuts and `node_name=`), invalid filter or a non-`str` `name`.
+- `TypeError`: unknown keyword argument, invalid filter or a non-`str` `name`.
 - `ValueError`: unknown `kind` in a dict filter.
 
 ## Options
@@ -53,13 +52,6 @@ Which devices to report; same forms as [`Reader(filter=...)`](/map2/reference/re
 - Default: an automatic name (`"Watcher 1"`, ...)
 
 Name of this watcher, used in error messages (not a device filter).
-
-### `filters`
-
-- Type: `DeviceFilter | None`
-- Default: `None`
-
-Deprecated alias of [`filter`](#filter).
 
 ## Properties
 

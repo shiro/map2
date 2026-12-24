@@ -398,7 +398,7 @@ impl Writer {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
-        check_kwargs(&options, WRITER_KWARGS, &[], "Writer")?;
+        check_kwargs(&options, WRITER_KWARGS, "Writer")?;
         crate::shutdown::install_signal_handlers(py);
 
         let name = extract_with_error::<String>(&options, "name")?

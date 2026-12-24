@@ -434,8 +434,7 @@ class DeviceInfo:
     """Read-only description of an input device node (no need to open it).
 
     Returned by :func:`list_devices`, :attr:`Watcher.devices`, :attr:`Device.info` and passed to
-    filter callables. Hashable and comparable; ``info["path"]`` works like the 2.x info dicts.
-    Not constructible from Python.
+    filter callables. Hashable and comparable. Not constructible from Python.
     """
 
     @property
@@ -477,12 +476,6 @@ class DeviceInfo:
     @property
     def capabilities(self) -> DeviceCapabilities:
         """Supported event codes: {"keys": [...], "rel": [...], "abs": [...], "sw": [...]}."""
-    def __getitem__(self, key: str, /) -> Any:
-        """Back-compat with the 2.x info dicts: ``info["path"]``.
-
-        Raises:
-            KeyError: Unknown field.
-        """
     def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -658,7 +651,6 @@ class Reader:
         layout: str = ...,
         variant: str = ...,
         options: str = ...,
-        filters: DeviceFilter | None = None,
     ) -> Reader:
         """Create a Reader.
 
@@ -674,12 +666,10 @@ class Reader:
             layout: XKB layout.
             variant: XKB variant.
             options: XKB options.
-            filters: Deprecated alias of ``filter`` (emits ``DeprecationWarning``).
 
         Raises:
-            TypeError: Unknown keyword argument (including the removed ``kind=``/``vendor=``/
-                ``product=``/``path=`` shortcuts and ``node_name=``), invalid filter, a non-``str``
-                ``name``, or ``grab``/``grab_immediately`` not a bool.
+            TypeError: Unknown keyword argument, invalid filter, a non-``str`` ``name``, or
+                ``grab``/``grab_immediately`` not a bool.
             ValueError: ``grab=False, grab_immediately=True``, or unknown ``kind`` in a dict filter.
             DeviceError: Devices match but none could be opened (the first error; subclass by errno).
             RuntimeError: Invalid keyboard layout.
@@ -785,18 +775,15 @@ class Watcher:
         *,
         filter: DeviceFilter | None = None,
         name: str = ...,
-        filters: DeviceFilter | None = None,
     ) -> Watcher:
         """Create a Watcher; without filters it reports every input device.
 
         Args:
             filter: Which devices to report (see :data:`DeviceFilter`).
             name: Name of this watcher, used in error messages (not a device filter).
-            filters: Deprecated alias of ``filter``.
 
         Raises:
-            TypeError: Unknown keyword argument (including the removed ``kind=``/``vendor=``/
-                ``product=``/``path=`` shortcuts and ``node_name=``), invalid filter or a non-``str`` ``name``.
+            TypeError: Unknown keyword argument, invalid filter or a non-``str`` ``name``.
             ValueError: Unknown ``kind`` in a dict filter.
         """
     @property
@@ -1483,9 +1470,5 @@ class Window:
         Raises:
             NodeClosed: The window watcher was closed.
         """
-    def on_window_change(self, callback: Callable[[WindowInfo], object]) -> _WindowSubscription:
-        """Deprecated: use ``on("focus", callback)`` (emits ``DeprecationWarning``)."""
-    def remove_on_window_change(self, subscription: _WindowSubscription) -> None:
-        """Deprecated: use ``off(subscription)`` (emits ``DeprecationWarning``)."""
     def close(self) -> None:
         """Stops watching the active window. Idempotent."""

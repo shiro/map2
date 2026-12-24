@@ -93,34 +93,40 @@ fn detect_backend() -> PyResult<Arc<dyn WindowBackend>> {
 
 enum DispatchMsg {
     Active(Option<ActiveWindowInfo>, crate::testing::Token),
-    Subscribe(u32, Py<PyAny>, WindowEventType, crate::testing::Token),
+    Subscribe(u32, Subscription, crate::testing::Token),
     Unsubscribe(u32),
     Exit,
 }
 
-fn call(py: Python, callback: &Py<PyAny>, info: &ActiveWindowInfo, what: &str) {
+/// One `on()` registration.
+struct Subscription {
+    callback: Py<PyAny>,
+    kind: WindowEventType,
+}
+
+fn call(py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str) {
     let _scope = crate::testing::errors::callback_scope();
-    let res = info.to_py(py).and_then(|arg| callback.call1(py, (arg,)));
+    let res = info.to_py(py).and_then(|arg| sub.callback.call1(py, (arg,)));
     if let Err(err) = res {
         crate::error::report_callback_error(py, err, &format!("Window {what} callback"));
     }
 }
 
 fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
-    let mut subscriptions: BTreeMap<u32, (Py<PyAny>, WindowEventType)> = BTreeMap::new();
+    let mut subscriptions: BTreeMap<u32, Subscription> = BTreeMap::new();
     let mut current: Option<ActiveWindowInfo> = None;
 
     while let Ok(msg) = rx.recv() {
         match msg {
             DispatchMsg::Exit => break,
-            DispatchMsg::Subscribe(id, cb, kind, _token) => {
+            DispatchMsg::Subscribe(id, sub, _token) => {
                 // a new focus callback learns the current window right away
-                if kind == WindowEventType::Focus
+                if sub.kind == WindowEventType::Focus
                     && let Some(info) = &current
                 {
-                    Python::with_gil(|py| call(py, &cb, info, "focus"));
+                    Python::with_gil(|py| call(py, &sub, info, "focus"));
                 }
-                subscriptions.insert(id, (cb, kind));
+                subscriptions.insert(id, sub);
             }
             DispatchMsg::Unsubscribe(id) => {
                 subscriptions.remove(&id);
@@ -136,8 +142,12 @@ fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
                     (None, Some(old)) => (WindowEventType::Blur, old),
                     (None, None) => continue,
                 };
-                let callbacks: Vec<_> = Python::with_gil(|py| {
-                    subscriptions.values().filter(|(_, k)| *k == kind).map(|(cb, _)| cb.clone_ref(py)).collect()
+                let callbacks: Vec<Subscription> = Python::with_gil(|py| {
+                    subscriptions
+                        .values()
+                        .filter(|s| s.kind == kind)
+                        .map(|s| Subscription { callback: s.callback.clone_ref(py), kind: s.kind })
+                        .collect()
                 });
                 if callbacks.is_empty() {
                     continue;
@@ -170,7 +180,7 @@ impl Window {
             Some(py_dict) => py_dict.extract()?,
             None => Default::default(),
         };
-        crate::conversions::check_kwargs(&options, &[], &[], "Window")?;
+        crate::conversions::check_kwargs(&options, &[], "Window")?;
 
         let backend = detect_backend()?;
         let (tx, rx) = std_mpsc::channel::<DispatchMsg>();
@@ -201,6 +211,27 @@ impl Window {
     /// current window) or `"blur"` (focus moved to no window). `window` is a dict with `class`,
     /// `instance` and `title`. Returns a subscription for `off()`.
     fn on(&self, py: Python, event: &str, callback: PyObject) -> PyResult<WindowSubscription> {
+        self.subscribe(py, event, callback)
+    }
+
+    /// Removes a subscription returned by `on()`.
+    fn off(&self, subscription: &WindowSubscription) -> PyResult<()> {
+        self.tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(DispatchMsg::Unsubscribe(subscription.id))
+            .map_err(|_| crate::error::node_closed("Window"))
+    }
+
+    /// Stops watching the active window. Idempotent.
+    fn close(&self) {
+        drop(self.backend.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(DispatchMsg::Exit);
+    }
+}
+
+impl Window {
+    fn subscribe(&self, py: Python, event: &str, callback: PyObject) -> PyResult<WindowSubscription> {
         let kind = match event {
             "focus" => WindowEventType::Focus,
             "blur" => WindowEventType::Blur,
@@ -224,43 +255,10 @@ impl Window {
         self.tx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .send(DispatchMsg::Subscribe(id, callback, kind, crate::testing::Token::new()))
+            .send(DispatchMsg::Subscribe(id, Subscription { callback, kind }, crate::testing::Token::new()))
             .map_err(|_| crate::error::node_closed("Window"))?;
         Ok(WindowSubscription { id })
     }
-
-    /// Removes a subscription returned by `on()`.
-    fn off(&self, subscription: &WindowSubscription) -> PyResult<()> {
-        self.tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .send(DispatchMsg::Unsubscribe(subscription.id))
-            .map_err(|_| crate::error::node_closed("Window"))
-    }
-
-    /// Deprecated: use `on("focus", callback)`.
-    fn on_window_change(&self, py: Python, callback: PyObject) -> PyResult<WindowSubscription> {
-        deprecated(py, "Window.on_window_change(cb) is deprecated, use Window.on('focus', cb)")?;
-        self.on(py, "focus", callback)
-    }
-
-    /// Deprecated: use `off(subscription)`.
-    fn remove_on_window_change(&self, py: Python, subscription: &WindowSubscription) -> PyResult<()> {
-        deprecated(py, "Window.remove_on_window_change(s) is deprecated, use Window.off(s)")?;
-        self.off(subscription)
-    }
-
-    /// Stops watching the active window. Idempotent.
-    fn close(&self) {
-        drop(self.backend.lock().unwrap_or_else(|e| e.into_inner()).take());
-        let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(DispatchMsg::Exit);
-    }
-}
-
-fn deprecated(py: Python, msg: &str) -> PyResult<()> {
-    let category = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
-    let msg = std::ffi::CString::new(msg).unwrap_or_default();
-    PyErr::warn(py, &category, &msg, 1)
 }
 
 impl Drop for Window {
