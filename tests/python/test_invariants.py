@@ -14,6 +14,9 @@ import pytest
 import map2
 from map2 import testing as t
 
+# random mappings include destinations such as "^c" that map() warns about on purpose
+pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
+
 KEYS = ["a", "b", "q", "x", "left_shift", "right_shift", "left_ctrl", "left_meta", "capslock"]
 SEEDS = range(40)
 

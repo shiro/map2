@@ -41,7 +41,7 @@ mapper = map2.Mapper()
 mapper.map("a", "b")             # b held while a is held
 mapper.map("^!u", "W")           # ctrl+alt+u -> shift+w, held
 mapper.map("f1", "{left}")       # the left arrow key, held
-mapper.map("f2", "left")         # types l, e, f, t
+mapper.map("f2", "\\left")       # types l, e, f, t (a plain "left" warns)
 mapper.map("f3", "{ctrl down}{tab}{ctrl up}")  # ctrl+tab, typed on press
 ```
 

@@ -458,6 +458,7 @@ impl ChordMapper {
             Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
+        warn_literal_destination(to, "ChordMapper.map(...)")?;
         let name = keys.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join("+");
         drop(edit(&self.link.table, |t| t.mappings.insert(set, Chord { action, name })));
         Ok(())

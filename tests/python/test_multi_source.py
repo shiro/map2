@@ -15,6 +15,9 @@ from map2 import testing as t
 
 from test_invariants import FACTORIES, check
 
+# the random chains from test_invariants include destinations such as "^c" that map() warns about on purpose
+pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
+
 
 def write(dev, events):
     dev.write(events)

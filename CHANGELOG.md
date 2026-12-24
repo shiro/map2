@@ -147,6 +147,10 @@ These changes can break 2.x scripts:
   virtual) is released.
 - `map2.__version__`, the installed version (handy in bug reports).
 - `ChordMapper(timeout_ms=50)`: the time window for the keys of a chord (it was fixed at 50 ms).
+- `map()` (Mapper, ModifierMapper, ChordMapper, `map_click`) warns with a `UserWarning` when the
+  destination is most likely a mistake: a bare key name (`"esc"` types e-s-c, use `"{esc}"`), a bare
+  virtual name (`"%launch"`, use `"{%launch}"`) or a modifier combination (`"^c"` types ^ and c, use
+  `map_key()`). TextMapper doesn't warn.
 
 ### Fixed
 

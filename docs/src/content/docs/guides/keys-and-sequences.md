@@ -39,14 +39,17 @@ type raise [`map2.ParseError`](#errors). Inside a sequence, `"\n"` types Enter a
 ## Named keys
 
 Wrap a key name in braces to use it in a sequence: `{enter}`, `{tab}`, `{left}`, `{f13}`,
-`{btn_left}`. Without braces, a name is just letters: `"left"` types l-e-f-t.
+`{btn_left}`. Without braces, a name is just letters: `"left"` types l-e-f-t. Because that's
+usually a mistake, `map()` warns (`UserWarning`) when a destination is exactly a key name, or a
+modifier prefix plus a key (`"^c"`, see [Modifiers](#modifiers)). To type such a word on purpose,
+escape a letter (`"\\left"`) or silence the warning with `warnings.filterwarnings`.
 
 ```python
 import map2
 
 mapper = map2.Mapper()
 mapper.map("f1", "{home}{shift down}{end}{shift up}")  # select the current line
-mapper.map("f2", "left")    # types the word "left"
+mapper.map("f2", "\\left")  # types the word "left" (escaped: no warning)
 mapper.map("f3", "{left}")  # presses the left arrow key
 ```
 

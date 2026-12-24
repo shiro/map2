@@ -184,9 +184,10 @@ impl Mapper {
     /// Callables are called on every state as `callback(key, state)` (see the module docs for return values);
     /// `async def` callables run on map2's asyncio loop and the node waits for them before handling its next event.
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
-        let src = parse_source(src, &self.link.transformer)?;
-        let dst = parse_destination(dst, &self.link.transformer)?;
-        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
+        let src_parsed = parse_source(src, &self.link.transformer)?;
+        let parsed = parse_destination(dst, &self.link.transformer)?;
+        warn_literal_destination(dst, &format!("Mapper.map({src:?}, ...)"))?;
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src_parsed, parsed)).map(drop)
     }
 
     /// Map a key to a single key action (`map_key("a", "b")`, `map_key("a down", "{b down}")`).

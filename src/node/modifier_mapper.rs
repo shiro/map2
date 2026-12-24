@@ -278,9 +278,10 @@ impl ModifierMapper {
 
     /// Map `src` to `dst` while the trigger key is held (same syntax and semantics as `Mapper.map`).
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
-        let src = parse_source(src, &self.link.transformer)?;
-        let dst = parse_destination(dst, &self.link.transformer)?;
-        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
+        let src_parsed = parse_source(src, &self.link.transformer)?;
+        let parsed = parse_destination(dst, &self.link.transformer)?;
+        warn_literal_destination(dst, &format!("ModifierMapper.map({src:?}, ...)"))?;
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src_parsed, parsed)).map(drop)
     }
 
     /// Map a key to a single key action while the trigger is held (see `Mapper.map_key`).
@@ -297,6 +298,7 @@ impl ModifierMapper {
             Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
+        warn_literal_destination(dst, "ModifierMapper.map_click(...)")?;
         drop(edit(&self.link.table, |t| t.click_action.replace(action)));
         Ok(())
     }

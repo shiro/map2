@@ -199,3 +199,50 @@ def test_axis_handler_ctx_has_the_value(io):
     x.nodes[0].map_relative(h)
     x("rel:x:5")
     assert seen == [{"node": "mouse", "key": "rel_x", "state": "", "value": 5}]
+
+
+# --- warnings for destinations that are probably mistakes ------------------------------------------------
+
+
+@pytest.mark.parametrize("dst, match", [("esc", r"\{esc\}"), ("left", r"\{left\}"), ("^c", "map_key"), ("#{left}", "map_key")])
+def test_map_warns_for_literal_key_names_and_combos(dst, match):
+    with pytest.warns(UserWarning, match=match):
+        map2.Mapper().map("a", dst)
+
+
+@pytest.mark.parametrize("dst", ["b", "hello", "{esc}", "+1", "#1", "hello world!", "{ctrl down}c{ctrl up}"])
+def test_map_does_not_warn_for_normal_sequences(dst, recwarn):
+    map2.Mapper().map("a", dst)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_literal_warning_on_other_mappers_but_not_text_mapper(recwarn):
+    with pytest.warns(UserWarning):
+        map2.ModifierMapper("capslock").map("h", "left")
+    with pytest.warns(UserWarning):
+        map2.ModifierMapper("capslock").map_click("esc")
+    with pytest.warns(UserWarning):
+        map2.ChordMapper().map(["j", "k"], "esc")
+    recwarn.clear()
+    map2.TextMapper().map("lft", "left")  # typing words is what TextMapper is for
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_literal_warning_still_maps(io):
+    x = io(map2.Mapper())
+    with pytest.warns(UserWarning):
+        x.nodes[0].map("a", "esc")
+    assert x("a") == "e s c"
+
+
+@pytest.mark.parametrize("dst", ["{%launch}", "{&nav}", "{&nav}h", "{%launch down}", "{&nav down}x{&nav up}"])
+def test_map_does_not_warn_for_braced_virtual_names(dst, recwarn):
+    map2.Mapper().map("a", dst)
+    map2.ChordMapper().map(["j", "k"], dst)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+@pytest.mark.parametrize("dst, braced", [("%launch", r"\{%launch\}"), ("&nav", r"\{&nav\}")])
+def test_map_warns_for_bare_virtual_names(dst, braced):
+    with pytest.warns(UserWarning, match=braced):
+        map2.Mapper().map("a", dst)
