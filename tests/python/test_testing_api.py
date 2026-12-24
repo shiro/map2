@@ -225,3 +225,23 @@ def test_nested_session_rejected():
     with pytest.raises(RuntimeError, match="already active"):
         with t.session():
             pass
+
+
+def test_event_compares_equal_to_its_notation():
+    assert t.Event("+a") == "+a"
+    assert t.Event("+a") != "-a"
+    assert t.Event("+a") != "+a -a"  # more than one event
+    assert t.Event("+a") != "not an event"
+    assert t.Event("rel:x:5") == "rel:x:5"
+    assert "+a" == t.Event("+a")  # reflected
+    assert t.Event("+a") == t.Event(type=1, code=30, value=1)
+    assert len({t.Event("+a"), t.Event("+a"), t.Event("-a")}) == 2  # still hashable
+    assert t.Event("+a") != 5
+
+
+def test_event_equality_with_virtual_names_and_aliases():
+    assert t.Event("+&nav") == "+&nav"
+    assert t.Event("+%launch") != "+&nav"
+    assert t.Event("-%launch") == "-%launch"
+    assert t.Event("+left_ctrl") == "+leftctrl"  # aliases parse to the same event
+    assert t.Event("+&nav") != "+%launch"

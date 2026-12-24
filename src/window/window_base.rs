@@ -169,6 +169,7 @@ pub struct Window {
     tx: Mutex<std_mpsc::Sender<DispatchMsg>>,
     next_id: Mutex<u32>,
     backend: Mutex<Option<WindowBackendHandle>>,
+    closed: std::sync::atomic::AtomicBool,
 }
 
 #[pymethods]
@@ -202,7 +203,12 @@ impl Window {
             }
         };
 
-        Ok(Window { tx: Mutex::new(tx), next_id: Mutex::new(0), backend: Mutex::new(Some(handle)) })
+        Ok(Window {
+            tx: Mutex::new(tx),
+            next_id: Mutex::new(0),
+            backend: Mutex::new(Some(handle)),
+            closed: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
     /// Calls `callback(window)` on `"focus"` (a window got focus; also called right away with the
@@ -214,6 +220,7 @@ impl Window {
 
     /// Removes a subscription returned by `on()`.
     fn off(&self, subscription: &WindowSubscription) -> PyResult<()> {
+        self.check_open()?;
         self.tx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -223,13 +230,24 @@ impl Window {
 
     /// Stops watching the active window. Idempotent.
     fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(self.backend.lock().unwrap_or_else(|e| e.into_inner()).take());
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(DispatchMsg::Exit);
     }
 }
 
 impl Window {
+    /// `on()`/`off()` after `close()` raise `NodeClosed` (the dispatcher thread may still be draining, so the
+    /// channel alone can't tell).
+    fn check_open(&self) -> PyResult<()> {
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::error::node_closed("Window"));
+        }
+        Ok(())
+    }
+
     fn subscribe(&self, py: Python, event: &str, callback: PyObject) -> PyResult<WindowSubscription> {
+        self.check_open()?;
         let kind = match event {
             "focus" => WindowEventType::Focus,
             "blur" => WindowEventType::Blur,

@@ -51,3 +51,14 @@ def test_window_callback_error_is_reported():
     t.focus("x")
     with pytest.raises(RuntimeError, match="boom"):
         t.settle()
+
+
+def test_on_and_off_after_close_raise_node_closed():
+    w = map2.Window()
+    sub = w.on("focus", print)
+    w.close()
+    w.close()  # idempotent
+    with pytest.raises(map2.NodeClosed):
+        w.on("focus", print)
+    with pytest.raises(map2.NodeClosed):
+        w.off(sub)

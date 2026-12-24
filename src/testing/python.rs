@@ -40,7 +40,7 @@ fn settle_timeout_type(py: Python<'_>) -> Bound<'_, pyo3::types::PyType> {
 
 /// A single input event. Compares equal to another Event with the same type/code/value, or to a string in
 /// the event notation describing exactly this event (e.g. ``"+a"``). Timestamps are ignored.
-#[pyclass(module = "map2.testing", frozen, eq, hash)]
+#[pyclass(module = "map2.testing", frozen)]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Event {
     type_: u32,
@@ -107,6 +107,33 @@ impl Event {
     }
     fn __repr__(&self) -> String {
         format!("Event('{}')", notation::render_one(&self.to_evdev()))
+    }
+
+    /// Equal to an Event with the same type/code/value, or to a notation string describing exactly
+    /// this one event (``Event("+a") == "+a"``).
+    fn __richcmp__(&self, other: &Bound<PyAny>, op: pyo3::basic::CompareOp) -> PyObject {
+        let py = other.py();
+        let eq = if let Ok(e) = other.extract::<Event>() {
+            Some(e == *self)
+        } else if let Ok(s) = other.downcast::<PyString>() {
+            let parsed = s.to_str().ok().and_then(|s| notation::parse(s).ok());
+            Some(matches!(parsed.as_deref(), Some([one]) if Event::from_evdev(one) == *self))
+        } else {
+            None
+        };
+        match (op, eq) {
+            (pyo3::basic::CompareOp::Eq, Some(eq)) => eq.into_pyobject(py).map(|b| b.to_owned().into_any().unbind()),
+            (pyo3::basic::CompareOp::Ne, Some(eq)) => (!eq).into_pyobject(py).map(|b| b.to_owned().into_any().unbind()),
+            _ => Ok(py.NotImplemented()),
+        }
+        .unwrap_or_else(|e| match e {})
+    }
+
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut h);
+        h.finish()
     }
 }
 
