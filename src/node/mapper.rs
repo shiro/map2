@@ -80,7 +80,7 @@ impl MapperCore {
                         .replace("ev_rel(", "")
                         .replace("ev_abs(", "")
                         .replace(')', ""),
-                    state: String::new(),
+                    state: "",
                     value: Some(ev.value),
                     extra: vec![],
                 };

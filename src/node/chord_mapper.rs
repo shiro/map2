@@ -141,12 +141,12 @@ impl ChordCore {
         self.stack.clear();
     }
 
-    async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &str) {
+    async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &'static str) {
         shared.flush(self.emitter.output_mut());
         let info = CallInfo {
             node_name: shared.name.clone(),
             key: name.to_string(),
-            state: state.to_string(),
+            state,
             value: None,
             extra: vec![("chord", name.to_string())],
         };

@@ -316,7 +316,7 @@ impl KeyEngine {
         let info = CallInfo {
             node_name: shared.name.clone(),
             key: callback_key_name(&key, self.input.held_modifiers().hardware(), &shared.transformer),
-            state: state_name(value).to_string(),
+            state: state_name(value),
             value: None,
             extra: vec![],
         };

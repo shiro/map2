@@ -144,7 +144,7 @@ pub enum CallbackReturn {
 pub struct CallInfo {
     pub node_name: String,
     pub key: String,
-    pub state: String,
+    pub state: &'static str,
     /// for relative/absolute handlers: the event value, passed instead of `state`
     pub value: Option<i32>,
     /// extra `ctx` entries (string values)
@@ -164,7 +164,7 @@ impl CallInfo {
         let d = PyDict::new(py);
         d.set_item("node", &self.node_name)?;
         d.set_item("key", &self.key)?;
-        d.set_item("state", &self.state)?;
+        d.set_item("state", self.state)?;
         if let Some(v) = self.value {
             d.set_item("value", v)?;
         }
@@ -232,10 +232,10 @@ pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &Arc<XKBTransf
     Python::with_gil(|py| {
         let result = (|| -> PyResult<Called> {
             let all: [PyObject; 2] = [
-                info.key.clone().into_pyobject(py)?.into_any().unbind(),
+                info.key.as_str().into_pyobject(py)?.into_any().unbind(),
                 match info.value {
                     Some(v) => v.into_pyobject(py)?.into_any().unbind(),
-                    None => info.state.clone().into_pyobject(py)?.into_any().unbind(),
+                    None => info.state.into_pyobject(py)?.into_any().unbind(),
                 },
             ];
             let args = PyTuple::new(py, &all[..cb.nargs as usize])?;
@@ -278,10 +278,10 @@ pub fn report_error(py: Python, err: PyErr, info: &CallInfo) {
 /// workers are map2 threads, so the no-wait rule applies to the callback as before. Elsewhere (a current-thread
 /// runtime, e.g. in unit tests) it falls back to `spawn_blocking`.
 pub async fn call(cb: Arc<Callback>, info: CallInfo, transformer: Arc<XKBTransformer>) -> CallbackReturn {
-    let describe = info.describe();
     let multi_thread = tokio::runtime::Handle::try_current()
         .map(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
         .unwrap_or(false);
+    // the description is only needed if the call panics
     let res = if multi_thread {
         tokio::task::block_in_place(|| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call_blocking(&cb, &info, &transformer)))
@@ -292,15 +292,18 @@ pub async fn call(cb: Arc<Callback>, info: CallInfo, transformer: Arc<XKBTransfo
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_default();
-            format!("panicked with message {msg:?}")
+            (info.describe(), format!("panicked with message {msg:?}"))
         })
     } else {
-        tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer)).await.map_err(|e| e.to_string())
+        let describe = info.describe();
+        tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer))
+            .await
+            .map_err(|e| (describe, e.to_string()))
     };
     match res {
         Ok(Called::Ready(r)) => r,
         Ok(Called::Pending(pending)) => super::async_loop::await_result(pending).await,
-        Err(err) => {
+        Err((describe, err)) => {
             crate::testing::stats::record_panic_global();
             crate::logging::warn(format!("{describe} panicked: {err}"));
             CallbackReturn::Nothing

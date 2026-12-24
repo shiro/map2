@@ -140,7 +140,7 @@ impl ModifierMapperCore {
                         self.engine.input.held_modifiers().hardware(),
                         &shared.transformer,
                     ),
-                    state: state_name(value).to_string(),
+                    state: state_name(value),
                     value: None,
                     extra: vec![],
                 };

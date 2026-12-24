@@ -206,7 +206,7 @@ impl TextCore {
             let info = CallInfo {
                 node_name: shared.name.clone(),
                 key: text.clone(),
-                state: "down".to_string(),
+                state: "down",
                 value: None,
                 extra: vec![("text", text)],
             };
