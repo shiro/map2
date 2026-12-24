@@ -1,0 +1,11 @@
+# mypy stubtest allowlist for the `map2` package.
+# Run from the laid-out package dir: python -m mypy.stubtest map2 --allowlist <this file>
+#
+# Typing-only names defined in python/map2/__init__.pyi. They exist so scripts can annotate their
+# callbacks, filters and capability dicts (import them under `if typing.TYPE_CHECKING:`); the
+# runtime module has no equivalent objects (type aliases and TypedDicts, not runtime classes).
+map2\.(KeyState|KeyCallback|AxisCallback|DeviceKind|GrabMode|StrMatcher|DeviceMatcher|DeviceFilter|AbsSpec|Capabilities|DeviceCapabilities|WindowInfo|ActiveKey|ErrorHandler|AnyMapper|SourceNode|DestinationNode|Node)
+
+# The compiled extension module the package re-exports (`from .map2 import *`); the public API is
+# stubbed in map2/__init__.pyi, a separate map2/map2.pyi would only duplicate it.
+map2\.map2

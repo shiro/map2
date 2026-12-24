@@ -1,3 +1,46 @@
 [build-system]
-requires = ["maturin >= 1.7.8"]
+requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
+
+[project]
+name = "map2"
+description = "Linux input remapping library: remap keys, buttons and mouse/gamepad input with Python scripts"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "shiro", email = "shiro@usagi.io" }]
+keywords = ["input", "keyboard", "remap", "evdev", "uinput", "linux", "hotkey"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Desktop Environment",
+    "Topic :: System :: Hardware",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/shiro/map2"
+Documentation = "https://shiro.github.io/map2/"
+Repository = "https://github.com/shiro/map2"
+Changelog = "https://github.com/shiro/map2/blob/master/CHANGELOG.md"
+
+[tool.maturin]
+bindings = "pyo3"
+features = ["extension-module"]
+# mixed layout: python/map2/ holds __init__.py, the stubs (__init__.pyi, testing.pyi) and py.typed;
+# the compiled extension is map2/map2.*.so
+python-source = "python"
+module-name = "map2.map2"
+
+[tool.pytest.ini_options]
+markers = ["uinput: needs a real /dev/uinput (CI only)"]

@@ -1,0 +1,1486 @@
+"""map2: remap keys, buttons and other input devices on Linux with Python scripts.
+
+A script builds a graph of nodes: a :class:`Reader` (input devices) linked through mappers
+(:class:`Mapper`, :class:`ModifierMapper`, :class:`ChordMapper`, :class:`TextMapper`) to a
+:class:`Writer` (a virtual output device), then calls :func:`wait`::
+
+    import map2
+
+    reader = map2.Reader(filter={"kind": "keyboard"})
+    mapper = map2.Mapper()
+    writer = map2.Writer(clone_from=reader)
+    map2.link([reader, mapper, writer])
+
+    mapper.map("capslock", "esc")
+    map2.wait()
+
+Errors raised by map2 calls derive from :class:`Error`; errors raised by your callbacks in the
+background are reported through :func:`on_error` / logging (see :func:`wait` ``raise_errors``).
+"""
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from types import TracebackType
+from typing import Any, Literal, TypeAlias, TypedDict, TypeVar, final, overload
+
+from . import testing as testing
+
+__all__ = [
+    "BackendUnavailable",
+    "ChordMapper",
+    "Device",
+    "DeviceBusy",
+    "DeviceDisconnected",
+    "DeviceError",
+    "DeviceInfo",
+    "DeviceNotFound",
+    "DevicePermissionError",
+    "Error",
+    "Mapper",
+    "ModifierMapper",
+    "NodeClosed",
+    "NodeState",
+    "ParseError",
+    "Reader",
+    "Session",
+    "TextMapper",
+    "VirtualWriter",
+    "Watcher",
+    "Window",
+    "Writer",
+    "default",
+    "exit",
+    "link",
+    "list_devices",
+    "on_error",
+    "on_shutdown",
+    "reset_all",
+    "session",
+    "shutdown",
+    "testing",
+    "unlink",
+    "wait",
+]
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Type aliases (stub-only; they don't exist at runtime, import them under `if TYPE_CHECKING:`)
+
+KeyState: TypeAlias = Literal["down", "repeat", "up"]
+"""The state passed to key callbacks."""
+
+KeyCallback: TypeAlias = Callable[..., str | bool | None]
+"""A callback mapped to a key, chord or hotstring, or a fallback handler.
+
+Called as ``callback(key, state)`` where ``key`` is the key name (``"a"``, ``"tab"``; for
+ChordMapper the chord, e.g. ``"j+k"``; for TextMapper the matched text) and ``state`` is
+``"down"``, ``"repeat"`` or ``"up"``. Key callbacks run on every state. Callbacks that accept
+fewer positional parameters get fewer arguments (``lambda: ...`` works); a parameter named
+``ctx`` (keyword-only, or ``**kwargs``) receives a dict with ``node``, ``key``, ``state`` and
+node-specific entries.
+
+Return value: ``None`` (or ``False``) emits nothing and drops the event, a ``str`` is a key
+sequence emitted on the node's output, ``True`` forwards the original event. Any other value, an
+unparsable string or an exception is reported (see :func:`on_error`) and the event is dropped.
+``async def`` functions are rejected with ``TypeError`` when mapped.
+"""
+
+AxisCallback: TypeAlias = Callable[..., str | bool | None]
+"""A relative/absolute axis handler: ``handler(axis, value)``, e.g. ``("rel_x", 5)``.
+
+Same arity adaptation, ``ctx`` and return values as :data:`KeyCallback` (``True`` forwards the
+event).
+"""
+
+DeviceKind: TypeAlias = Literal[
+    "keyboard",
+    "key",
+    "mouse",
+    "touchpad",
+    "touchscreen",
+    "tablet",
+    "tablet_pad",
+    "joystick",
+    "pointingstick",
+    "trackball",
+    "switch",
+    "accelerometer",
+]
+"""Device kinds, derived from the udev ``ID_INPUT_*`` properties."""
+
+GrabMode: TypeAlias = Literal["when_idle", "immediate"] | bool
+"""How a Reader grabs its devices: ``"when_idle"`` (default: grab once no key is held),
+``"immediate"`` / ``True`` (grab right away) or ``False`` (read-only, don't grab)."""
+
+StrMatcher: TypeAlias = str | re.Pattern[str]
+"""An exact string or a compiled regex (matched with ``re.search``)."""
+
+class DeviceMatcher(TypedDict, total=False):
+    """A dict device filter: every given key must match (an empty dict raises ``TypeError``)."""
+
+    path: StrMatcher
+    name: StrMatcher
+    phys: StrMatcher
+    uniq: StrMatcher
+    vendor: int
+    product: int
+    bustype: int
+    kind: DeviceKind
+    properties: Mapping[str, StrMatcher]
+
+_SingleDeviceFilter: TypeAlias = str | re.Pattern[str] | DeviceMatcher | Callable[[DeviceInfo], object]
+
+DeviceFilter: TypeAlias = _SingleDeviceFilter | list[_SingleDeviceFilter] | tuple[_SingleDeviceFilter, ...]
+"""Which devices to use.
+
+- ``str``: a device path (symlinks such as ``/dev/input/by-id/...`` are resolved),
+- ``re.Pattern``: searched in the device name,
+- :class:`DeviceMatcher` dict: all keys must match,
+- ``callable(DeviceInfo) -> bool``: a filter that raises counts as "no match" (and is reported),
+- a non-empty list/tuple of the above: any of them.
+"""
+
+class AbsSpec(TypedDict, total=False):
+    """Range of one absolute axis in ``Writer(capabilities=...)``; every key defaults to 0."""
+
+    value: int
+    min: int
+    max: int
+    fuzz: int
+    flat: int
+    resolution: int
+
+class Capabilities(TypedDict, total=False):
+    """``Writer(capabilities=...)``: which events the virtual device can emit.
+
+    ``abs=True`` enables every non-multitouch axis with the range 0-255; a dict enables specific
+    axes (``"X"``, ``"HAT0X"``, ...), ``True`` for the default range or an :class:`AbsSpec`.
+    Multitouch axes need an explicit range.
+    """
+
+    keys: bool
+    buttons: bool
+    rel: bool
+    abs: bool | Mapping[str, bool | AbsSpec]
+
+class DeviceCapabilities(TypedDict):
+    """Supported event codes of a device (``DeviceInfo.capabilities``)."""
+
+    keys: list[str]
+    rel: list[str]
+    abs: list[str]
+    sw: list[str]
+
+WindowInfo = TypedDict("WindowInfo", {"class": str, "instance": str, "title": str})
+"""The window passed to :meth:`Window.on` callbacks: ``class`` (application id), ``instance``
+(X11 only, empty on Hyprland) and ``title``."""
+
+class ActiveKey(TypedDict):
+    """One entry of :attr:`NodeState.active`."""
+
+    key: str
+    source: str
+    trigger: str | None
+    kind: Literal["passthrough", "hold", "consumed", "callback", "swallowed"]
+    outputs: frozenset[str]
+    held_for: float
+
+ErrorHandler: TypeAlias = Callable[[BaseException, dict[str, Any]], object]
+"""``handler(exc, ctx)`` for :func:`on_error`; ``ctx`` has ``context`` and, for mapping callbacks,
+``node``, ``key`` and ``state``."""
+
+AnyMapper: TypeAlias = Mapper | ModifierMapper | ChordMapper | TextMapper
+SourceNode: TypeAlias = Reader | Device | AnyMapper
+"""Nodes that produce events (can be linked *from*)."""
+DestinationNode: TypeAlias = AnyMapper | Writer
+"""Nodes that receive events (can be linked *to*)."""
+Node: TypeAlias = Reader | Device | AnyMapper | Writer
+
+_F = TypeVar("_F", bound=Callable[[], object])
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Exceptions
+
+class Error(Exception):
+    """Base class of all map2 errors.
+
+    Raised directly for failures that fit no subclass, e.g. :meth:`VirtualWriter.send` failing or
+    an input queue overflowing.
+    """
+
+class ParseError(Error, ValueError):
+    """A key, key sequence or other string argument could not be parsed.
+
+    Raised by everything that takes keys or key sequences: ``map()``/``map_key()``/``nop()`` of the
+    mappers, ``ModifierMapper(key)``, ``ChordMapper.map``, ``TextMapper.map``, ``send()``,
+    ``send_after()``, ``press()``/``release()``/``tap()``, ``is_held()``, ``is_pressed()``.
+
+    Attributes:
+        input: The full string that failed to parse (None if unknown).
+        position: 0-based character offset of the problem, or None.
+        hint: A suggestion such as "did you mean 'leftmeta'?", or None.
+    """
+
+    input: str | None
+    position: int | None
+    hint: str | None
+    def __init__(
+        self, message: str, input: str | None = None, position: int | None = None, hint: str | None = None
+    ) -> None: ...
+
+class DeviceError(Error, OSError):
+    """A device could not be opened, grabbed, created or used.
+
+    Raised by ``Reader(...)`` (when devices match but none could be opened), :meth:`Device.open`,
+    and ``grab()``/``ungrab()`` of :class:`Reader` and :class:`Device`. The subclass is chosen from
+    the OS error (errno); the original ``OSError`` is chained as ``__cause__``.
+
+    Attributes:
+        message: The error message (also ``str(exc)``).
+        path: The device path involved, or None.
+        errno: The OS error number, or None.
+        strerror: The message when ``errno`` is set, else None.
+        filename: Same as ``path`` when ``errno`` is set, else None.
+    """
+
+    message: str
+    path: str | None
+    def __init__(self, message: str, errno: int | None = None, path: str | None = None) -> None: ...
+
+class DeviceNotFound(DeviceError):
+    """No such device (or it is not an input device), or nothing matches a filter.
+
+    Raised by :meth:`Device.open` when no device matches, by ``Writer(clone_from=reader)`` when the
+    Reader has no open device, and by device operations failing with ENOENT/ENXIO/ENOTTY.
+    """
+
+class DevicePermissionError(DeviceError, PermissionError):
+    """Permission denied: add your user to the 'input' group or see the secure-setup docs.
+
+    Raised when opening or grabbing a device fails with EACCES/EPERM.
+    """
+
+class DeviceBusy(DeviceError):
+    """Another program (or another Reader) has grabbed the device.
+
+    Raised when grabbing a device fails with EBUSY.
+    """
+
+class DeviceDisconnected(DeviceError):
+    """The device went away (ENODEV), e.g. it was unplugged while being opened or grabbed."""
+
+class BackendUnavailable(Error, RuntimeError):
+    """No supported backend: e.g. no window backend for this desktop, or no virtual-keyboard protocol.
+
+    Raised by ``Window()`` on an unsupported desktop, ``VirtualWriter()`` without a Wayland
+    compositor offering ``zwp_virtual_keyboard_v1``, and :func:`list_devices` / :meth:`Device.open`
+    when input devices can't be listed.
+    """
+
+class NodeClosed(Error, RuntimeError):
+    """The node was used after close() or map2 shutdown.
+
+    Raised e.g. by ``Writer.send()``/``flush()``/``release_all()`` after :meth:`Writer.close`,
+    by mapper methods that queue work once the node's queue is gone, and by
+    ``Window.on()``/``off()`` after :meth:`Window.close`.
+    """
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Module functions
+
+def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ...) -> None:
+    """Set the default XKB keyboard layout used by nodes created afterwards without explicit layout options.
+
+    Args:
+        model: XKB model, e.g. ``"pc105"``.
+        layout: XKB layout, e.g. ``"us"`` or ``"de"``.
+        variant: XKB variant, e.g. ``"dvorak"``, or None.
+        options: XKB options, e.g. ``"caps:escape"``, or None.
+
+    Raises:
+        TypeError: Unknown keyword argument or a value that isn't a ``str``.
+        ValueError: The resulting layout doesn't exist (checked right away).
+    """
+
+def link(chain: Sequence[Node]) -> None:
+    """Links nodes in order: ``link([a, b, c])`` is ``a.link_to(b)``, then ``b.link_to(c)``.
+
+    Fewer than 2 nodes do nothing.
+
+    Args:
+        chain: The first node must be a source (Reader, Device or mapper), the last a destination
+            (mapper or Writer), the ones in between mappers.
+
+    Raises:
+        TypeError: A node can't be used at its position.
+        ValueError: A link would create a cycle.
+    """
+
+def unlink(chain: Sequence[Node]) -> None:
+    """Undoes :func:`link`: calls ``a.unlink_to(b)`` for each consecutive pair.
+
+    Raises:
+        TypeError: A node can't be used at its position.
+    """
+
+def list_devices(
+    filter: DeviceFilter | None = None,
+    *,
+    name: StrMatcher = ...,
+    kind: DeviceKind = ...,
+    vendor: int = ...,
+    product: int = ...,
+    path: StrMatcher = ...,
+) -> list[DeviceInfo]:
+    """Lists input devices (without opening them), optionally filtered like ``Reader(filter=...)``.
+
+    The shortcut keywords are combined with ``filter`` (all must match).
+
+    Raises:
+        TypeError: Invalid filter or unknown keyword argument.
+        ValueError: Unknown device ``kind``.
+        BackendUnavailable: Input devices can't be listed.
+    """
+
+def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, raise_errors: bool = False) -> str | None:
+    """Blocks until one of ``signals`` arrives, ``map2.exit()`` is called from a callback, or ``timeout`` seconds pass.
+
+    Inside ``map2.testing.session()`` it returns None immediately.
+
+    Args:
+        signals: Signal names to wait for; default ``("SIGINT", "SIGTERM", "SIGHUP")``. Their
+            handlers are replaced while waiting (main thread only) and restored afterwards.
+        timeout: Seconds to wait, or None for no limit.
+        raise_errors: Re-raise the first error raised by a callback in the background (the others
+            are in its ``errors`` attribute).
+
+    Returns:
+        The signal name (e.g. ``"SIGINT"``), or None on timeout.
+
+    Raises:
+        SystemExit: After ``map2.exit(code)`` from a callback (map2 is shut down first).
+        ValueError: Unknown signal name.
+        BaseException: With ``raise_errors=True``, the first unhandled background exception.
+    """
+
+def exit(code: int | None = None) -> None:
+    """Exits the script cleanly with ``code`` (default 0).
+
+    From the main thread, shuts down and raises ``SystemExit(code)``; from a callback, makes
+    ``wait()`` (or the main thread) do that. Inside ``map2.testing.session()`` the exit is only
+    recorded.
+
+    Raises:
+        SystemExit: When called from the main thread.
+    """
+
+def shutdown(timeout: float = 1.0) -> None:
+    """Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
+
+    Runs the :func:`on_shutdown` hooks, closes every Reader (held keys are released through the
+    graph), waits for the mappers, then closes every Writer. Idempotent. Runs automatically at
+    interpreter exit.
+
+    Args:
+        timeout: Upper bound in seconds for the whole sequence.
+    """
+
+def on_shutdown(callback: _F) -> _F:
+    """Registers ``callback()`` to run at the start of shutdown (devices still grabbed, writers alive).
+
+    Returns ``callback``, so it can be used as a decorator. Errors it raises are reported like
+    other background errors.
+
+    Raises:
+        TypeError: ``callback`` is not callable.
+    """
+
+def session(*, timeout: float = 1.0) -> Session:
+    """``with map2.session(): ...`` shuts map2 down (see :func:`shutdown`) when the block ends.
+
+    Args:
+        timeout: Passed to :func:`shutdown`.
+    """
+
+def on_error(handler: ErrorHandler | None) -> ErrorHandler | None:
+    """Install a handler for errors raised in background callbacks.
+
+    Covers mapping callbacks, hotplug and window callbacks, device filters and on_shutdown hooks.
+    The handler is called as ``handler(exc, ctx)``, where ``ctx`` is a dict with ``context`` (a
+    description) and, depending on the source, ``node``, ``key``, ``state``. If the handler returns
+    normally the error is considered handled; if it raises, that exception is logged and kept for
+    ``map2.wait(raise_errors=True)``. ``None`` restores the default (log the traceback through the
+    ``logging`` logger "map2").
+
+    Returns:
+        The previous handler (or None).
+
+    Raises:
+        TypeError: ``handler`` is neither callable nor None.
+    """
+
+def reset_all(timeout: float = 1.0) -> bool:
+    """``reset()`` on every live node (mappers first, writers last) and wait for them.
+
+    Returns:
+        False if some node didn't finish within ``timeout``.
+    """
+
+@final
+class Session:
+    """Context manager returned by :func:`session`: shuts down when the block ends, whatever the cause."""
+
+    def __enter__(self) -> Session: ...
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None, /
+    ) -> Literal[False]:
+        """Runs :func:`shutdown`; never suppresses the exception."""
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Devices
+
+@final
+class DeviceInfo:
+    """Read-only description of an input device node (no need to open it).
+
+    Returned by :func:`list_devices`, :attr:`Watcher.devices`, :attr:`Device.info` and passed to
+    filter callables. Hashable and comparable; ``info["path"]`` works like the 2.x info dicts.
+    Not constructible from Python.
+    """
+
+    @property
+    def path(self) -> str:
+        """Device node, e.g. "/dev/input/event3"."""
+    @property
+    def sys_path(self) -> str:
+        """sysfs path of the event node."""
+    @property
+    def name(self) -> str | None:
+        """Device name, e.g. "Keychron K2"."""
+    @property
+    def phys(self) -> str | None:
+        """Physical location reported by the kernel, e.g. "usb-0000:00:14.0-1/input0"."""
+    @property
+    def uniq(self) -> str | None:
+        """Unique identifier (e.g. a serial or Bluetooth address), if any."""
+    @property
+    def vendor(self) -> int:
+        """USB/Bluetooth vendor id."""
+    @property
+    def product(self) -> int:
+        """Product id."""
+    @property
+    def bustype(self) -> int:
+        """Bus type (e.g. 3 = USB, 5 = Bluetooth)."""
+    @property
+    def version(self) -> int:
+        """Device version."""
+    @property
+    def kind(self) -> frozenset[str]:
+        """Device kinds, e.g. frozenset({"keyboard", "key"})."""
+    @property
+    def physical_id(self) -> str:
+        """Groups the nodes of one physical device."""
+    @property
+    def properties(self) -> dict[str, str]:
+        """udev properties of the node and its parents."""
+    @property
+    def capabilities(self) -> DeviceCapabilities:
+        """Supported event codes: {"keys": [...], "rel": [...], "abs": [...], "sw": [...]}."""
+    def __getitem__(self, key: str, /) -> Any:
+        """Back-compat with the 2.x info dicts: ``info["path"]``.
+
+        Raises:
+            KeyError: Unknown field.
+        """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@final
+class Device:
+    """One open input device node, for one connection.
+
+    Obtained from :attr:`Reader.devices`, ``Reader.on_connect`` callbacks or :meth:`Device.open`.
+    A Device is a link source: linking it routes only this device's events. Not constructible
+    from Python.
+    """
+
+    @property
+    def path(self) -> str:
+        """Device node, e.g. "/dev/input/event3"."""
+    @property
+    def sys_path(self) -> str:
+        """sysfs path of the event node."""
+    @property
+    def name(self) -> str | None:
+        """Device name."""
+    @property
+    def phys(self) -> str | None:
+        """Physical location reported by the kernel."""
+    @property
+    def uniq(self) -> str | None:
+        """Unique identifier, if any."""
+    @property
+    def vendor(self) -> int:
+        """Vendor id."""
+    @property
+    def product(self) -> int:
+        """Product id."""
+    @property
+    def bustype(self) -> int:
+        """Bus type."""
+    @property
+    def version(self) -> int:
+        """Device version."""
+    @property
+    def kind(self) -> frozenset[str]:
+        """Device kinds, e.g. frozenset({"keyboard", "key"})."""
+    @property
+    def physical_id(self) -> str:
+        """Groups the nodes of one physical device."""
+    @property
+    def properties(self) -> dict[str, str]:
+        """udev properties of the node and its parents."""
+    @property
+    def capabilities(self) -> DeviceCapabilities:
+        """Supported event codes."""
+    @property
+    def info(self) -> DeviceInfo:
+        """The device's DeviceInfo."""
+    @property
+    def connected(self) -> bool:
+        """False once the device was unplugged or closed (final)."""
+    @property
+    def grabbed(self) -> bool:
+        """Whether map2 currently holds an exclusive grab on the device."""
+    @property
+    def source_id(self) -> int:
+        """Id of this connection, as seen by mappers."""
+    @staticmethod
+    def open(
+        filter: DeviceFilter | None = None,
+        *,
+        grab: GrabMode = "when_idle",
+        name: StrMatcher = ...,
+        kind: DeviceKind = ...,
+        vendor: int = ...,
+        product: int = ...,
+        path: StrMatcher = ...,
+    ) -> Device:
+        """Opens exactly one device matching ``filter`` (same forms as ``Reader(filter=...)``).
+
+        Not hotplug-aware: the Device ends when the device is unplugged.
+
+        Raises:
+            TypeError: No filter given, invalid filter or unknown keyword argument.
+            DeviceNotFound: No device matches.
+            ValueError: Several devices match, or invalid ``grab``/``kind``.
+            DeviceError: Opening or grabbing failed (subclass by errno).
+            BackendUnavailable: Input devices can't be listed.
+        """
+    def pressed_keys(self) -> list[str]:
+        """Keys currently held on the device (forwarded or not), e.g. ["left_ctrl", "a"]."""
+    def is_pressed(self, key: str) -> bool:
+        """Whether ``key`` is held on the device.
+
+        Raises:
+            ParseError: Unknown key name.
+            ValueError: ``key`` is not a key or button.
+        """
+    def abs_value(self, axis: str) -> int | None:
+        """Last value of an absolute axis (e.g. "X", "HAT0X"), or None if the device has no such axis.
+
+        Raises:
+            ValueError: Unknown axis name.
+        """
+    def grab(self) -> None:
+        """Grabs the device now (other programs stop receiving its events).
+
+        Raises:
+            DeviceError: Grabbing failed, e.g. :class:`DeviceBusy`.
+        """
+    def ungrab(self, release: bool = True) -> None:
+        """Ungrabs the device. With ``release=True``, keys map2 forwarded as held are released first.
+
+        Events keep being read and forwarded (like ``grab=False``).
+
+        Raises:
+            DeviceError: Ungrabbing failed.
+        """
+    def close(self) -> None:
+        """Stops reading: releases held keys, ungrabs and closes the device. Idempotent."""
+    def on_disconnect(self, callback: Callable[[Device], object] | None) -> None:
+        """Calls ``callback(device)`` once the device disconnects (after its keys were released). None removes it.
+
+        Raises:
+            TypeError: ``callback`` is neither callable nor None.
+        """
+    def send(self, val: str) -> None:
+        """Injects a key sequence as if this device sent it.
+
+        Raises:
+            ParseError: Invalid key sequence.
+        """
+    def link_to(self, target: DestinationNode) -> None:
+        """Link this device's output to ``target``.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+            ValueError: The link would create a cycle.
+        """
+    def unlink_to(self, target: DestinationNode) -> bool:
+        """Remove the link to ``target``; returns whether it existed.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+        """
+    def unlink_to_all(self) -> None:
+        """Remove all outgoing links."""
+    def next(self) -> list[DestinationNode]:
+        """The nodes this device is linked to."""
+
+@final
+class Reader:
+    """Reads input events from device nodes (``/dev/input/event*``).
+
+    Devices matching the filter are opened (and grabbed, see ``grab``) when the constructor
+    returns, and hotplugged devices are opened as they appear. Without any filter the Reader opens
+    no devices and only emits what you :meth:`send`.
+    """
+
+    def __new__(
+        cls,
+        *,
+        filter: DeviceFilter | None = None,
+        name: StrMatcher = ...,
+        kind: DeviceKind = ...,
+        vendor: int = ...,
+        product: int = ...,
+        path: StrMatcher = ...,
+        grab: GrabMode = "when_idle",
+        node_name: str = ...,
+        model: str = ...,
+        layout: str = ...,
+        variant: str = ...,
+        options: str = ...,
+        filters: DeviceFilter | None = None,
+    ) -> Reader:
+        """Create a Reader.
+
+        Args:
+            filter: Which devices to read (see :data:`DeviceFilter`).
+            name: Shortcut filter on the device name (combined with ``filter``; all must match).
+            kind: Shortcut filter on the device kind.
+            vendor: Shortcut filter on the vendor id.
+            product: Shortcut filter on the product id.
+            path: Shortcut filter on the device path.
+            grab: ``"when_idle"`` (default), ``"immediate"``/``True`` or ``False`` (read-only).
+            node_name: Name of this node, used in error messages (``name`` is the device-name filter).
+            model: XKB model used to parse :meth:`send` sequences.
+            layout: XKB layout.
+            variant: XKB variant.
+            options: XKB options.
+            filters: Deprecated alias of ``filter`` (emits ``DeprecationWarning``).
+
+        Raises:
+            TypeError: Unknown keyword argument, invalid filter or wrong argument type.
+            ValueError: Invalid ``grab`` mode or unknown device ``kind``.
+            DeviceError: Devices match but none could be opened (the first error; subclass by errno).
+            RuntimeError: Invalid keyboard layout.
+        """
+    @property
+    def devices(self) -> list[Device]:
+        """The devices currently open by this reader (live ``Device`` objects)."""
+    @property
+    def closed(self) -> bool:
+        """Whether ``close()`` was called (or map2 shut down)."""
+    def on_connect(self, handler: Callable[[Device], object] | None) -> None:
+        """Sets the callback for devices that connect.
+
+        It is called right away for devices that are already connected. Device events are held
+        back until it returns. ``None`` removes it.
+
+        Raises:
+            TypeError: ``handler`` is neither callable nor None.
+        """
+    def on_disconnect(self, handler: Callable[[Device], object] | None) -> None:
+        """Sets the callback for devices that disconnect.
+
+        Releases for keys held on the device have already been sent when it runs. ``None`` removes it.
+
+        Raises:
+            TypeError: ``handler`` is neither callable nor None.
+        """
+    def link_to(self, target: DestinationNode) -> None:
+        """Link this reader's output to ``target``.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+            ValueError: The link would create a cycle.
+        """
+    def unlink_to(self, target: DestinationNode) -> bool:
+        """Remove the link to ``target``; returns whether it existed.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+        """
+    def unlink_to_all(self) -> None:
+        """Remove all outgoing links."""
+    def insert_after(self, target: AnyMapper) -> None:
+        """Insert ``target`` between this reader and the nodes it is linked to.
+
+        Raises:
+            TypeError: ``target`` is not a mapper.
+            ValueError: The insertion would create a cycle.
+        """
+    def unlink_all(self) -> None:
+        """Remove all links (same as :meth:`unlink_to_all`)."""
+    def name(self) -> str:
+        """The node name (``node_name=``, or an automatic one)."""
+    def next(self) -> list[DestinationNode]:
+        """The nodes this reader is linked to."""
+    def send(self, val: str) -> None:
+        """Emit a key sequence on this reader's output, as if a device sent it.
+
+        Raises:
+            ParseError: Invalid key sequence.
+            NodeClosed: The reader was closed.
+        """
+    def pressed_keys(self) -> list[str]:
+        """Keys currently held on any of the reader's devices."""
+    def is_pressed(self, key: str) -> bool:
+        """Whether ``key`` is held on any of the reader's devices.
+
+        Raises:
+            ParseError: Unknown key name.
+            ValueError: ``key`` is not a key or button.
+        """
+    def grab(self) -> None:
+        """Grabs every device now; devices connecting later are grabbed too (``"when_idle"``).
+
+        Raises:
+            DeviceError: Grabbing a device failed, e.g. :class:`DeviceBusy`.
+        """
+    def ungrab(self, release: bool = True) -> None:
+        """Ungrabs every device (with ``release=True``, held keys are released first).
+
+        Devices connecting later are not grabbed. Events keep flowing (read-only).
+
+        Raises:
+            DeviceError: Ungrabbing a device failed.
+        """
+    def close(self) -> None:
+        """Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching for new devices.
+
+        Idempotent.
+        """
+
+@final
+class Watcher:
+    """Reports input devices as they connect and disconnect, without opening or grabbing them."""
+
+    def __new__(
+        cls,
+        *,
+        filter: DeviceFilter | None = None,
+        name: StrMatcher = ...,
+        kind: DeviceKind = ...,
+        vendor: int = ...,
+        product: int = ...,
+        path: StrMatcher = ...,
+        node_name: str = ...,
+        filters: DeviceFilter | None = None,
+    ) -> Watcher:
+        """Create a Watcher; without filters it reports every input device.
+
+        Args:
+            filter: Which devices to report (see :data:`DeviceFilter`).
+            name: Shortcut filter on the device name.
+            kind: Shortcut filter on the device kind.
+            vendor: Shortcut filter on the vendor id.
+            product: Shortcut filter on the product id.
+            path: Shortcut filter on the device path.
+            node_name: Name of this watcher, used in error messages.
+            filters: Deprecated alias of ``filter``.
+
+        Raises:
+            TypeError: Unknown keyword argument, invalid filter or wrong argument type.
+            ValueError: Unknown device ``kind``.
+        """
+    @property
+    def devices(self) -> list[DeviceInfo]:
+        """The matching devices currently present (``DeviceInfo`` objects)."""
+    def on_connect(self, handler: Callable[[DeviceInfo], object] | None) -> None:
+        """Sets the callback for devices that connect (and calls it right away for devices already present).
+
+        ``None`` removes it.
+
+        Raises:
+            TypeError: ``handler`` is neither callable nor None.
+        """
+    def on_disconnect(self, handler: Callable[[DeviceInfo], object] | None) -> None:
+        """Sets the callback ``handler(info)`` for devices that disconnect. ``None`` removes it.
+
+        Raises:
+            TypeError: ``handler`` is neither callable nor None.
+        """
+    def name(self) -> str:
+        """The watcher's name (``node_name=``, or an automatic one)."""
+    def close(self) -> None:
+        """Stops watching. Idempotent."""
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Mappers
+
+@final
+class NodeState:
+    """Immutable, internally consistent snapshot of a node, taken after it finished processing a message.
+
+    Not synchronised with events still in flight; use ``node.sync()`` when that matters. Returned by
+    ``state()`` of the mappers; not constructible from Python.
+    """
+
+    @property
+    def seq(self) -> int:
+        """Number of messages the node has processed."""
+    @property
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys held on the input side, merged over all sources (including ones ignored after ``reset()``)."""
+    @property
+    def pressed_keys_by_source(self) -> dict[str, frozenset[str]]:
+        """Keys held on the input side per source (``"upstream"``, ``"script"``, ``"source <n>"``)."""
+    @property
+    def modifiers(self) -> frozenset[str]:
+        """Modifiers used for matching: held, not consumed by a mapping, not ignored after ``reset()``."""
+    @property
+    def output_keys(self) -> frozenset[str]:
+        """Keys this node currently holds down on its output."""
+    @property
+    def active(self) -> tuple[ActiveKey, ...]:
+        """The held input keys and what they are doing.
+
+        A tuple of dicts with ``key``, ``source``, ``trigger`` (mapping source in key syntax, or
+        None), ``kind`` (``"passthrough"``, ``"hold"``, ``"consumed"``, ``"callback"``,
+        ``"swallowed"``), ``outputs`` (keys it holds downstream) and ``held_for`` (seconds).
+        """
+    @property
+    def buffer(self) -> str | None:
+        """TextMapper: recently typed text used for matching. None for other nodes."""
+    @property
+    def pending(self) -> tuple[str, ...] | None:
+        """ChordMapper: keys buffered while waiting for the chord timeout (not yet emitted). None for other nodes."""
+    @property
+    def consumed(self) -> frozenset[str] | None:
+        """ChordMapper: keys that fired a chord; their release is swallowed. None for other nodes."""
+    @property
+    def trigger_down(self) -> bool | None:
+        """ModifierMapper: the node's trigger key is held. None for other nodes."""
+    @property
+    def tap_pending(self) -> bool | None:
+        """ModifierMapper: releasing the trigger now would fire the click action. None for other nodes."""
+
+class _MapperBase:
+    """Methods shared by Mapper, ModifierMapper, ChordMapper and TextMapper (stub-only base class)."""
+
+    @property
+    def modifiers(self) -> frozenset[str]:
+        """Modifiers used for matching (held, not consumed by a mapping), e.g. ``frozenset({'left_ctrl'})``."""
+    @property
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys held on this node's input (canonical names)."""
+    @property
+    def output_keys(self) -> frozenset[str]:
+        """Keys this node currently holds down on its output (canonical names)."""
+    def link_to(self, target: DestinationNode) -> None:
+        """Link this node's output to ``target``.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+            ValueError: The link would create a cycle (including a self-link).
+        """
+    def unlink_to(self, target: DestinationNode) -> bool:
+        """Remove the link to ``target``; returns whether it existed.
+
+        Raises:
+            TypeError: ``target`` is not a destination node.
+        """
+    def unlink_to_all(self) -> None:
+        """Remove all outgoing links."""
+    def link_from(self, target: SourceNode) -> None:
+        """Link ``target``'s output to this node.
+
+        Raises:
+            TypeError: ``target`` is not a source node.
+            ValueError: The link would create a cycle.
+        """
+    def unlink_from(self, target: SourceNode) -> bool:
+        """Remove the link from ``target``; returns whether it existed.
+
+        Raises:
+            TypeError: ``target`` is not a source node.
+        """
+    def unlink_from_all(self) -> None:
+        """Remove all incoming links."""
+    def unlink_all(self) -> None:
+        """Remove all incoming and outgoing links."""
+    def insert_before(self, target: AnyMapper) -> None:
+        """Insert ``target`` between this node and the nodes linked to it (``prev -> target -> self``).
+
+        Raises:
+            TypeError: ``target`` is not a mapper.
+            ValueError: The insertion would create a cycle.
+        """
+    def insert_after(self, target: AnyMapper) -> None:
+        """Insert ``target`` between this node and the nodes it is linked to (``self -> target -> next``).
+
+        Raises:
+            TypeError: ``target`` is not a mapper.
+            ValueError: The insertion would create a cycle.
+        """
+    def name(self) -> str:
+        """The node name (``name=``, or an automatic one)."""
+    def next(self) -> list[DestinationNode]:
+        """The nodes this node is linked to."""
+    def prev(self) -> list[SourceNode]:
+        """The nodes linked to this node."""
+    def send(self, val: str) -> None:
+        """Feed a key sequence into this node's input, as if it came from upstream (it goes through the mappings).
+
+        Keys pressed this way are tracked separately and released by ``reset()``.
+
+        Raises:
+            ParseError: Invalid key sequence.
+            NodeClosed: The node's queue is closed.
+        """
+    def send_after(self, val: str) -> None:
+        """Emit a key sequence on this node's output (bypassing the mappings).
+
+        ``{x down}`` stays held until ``{x up}`` or ``reset()``.
+
+        Raises:
+            ParseError: Invalid key sequence.
+            NodeClosed: The node's queue is closed.
+        """
+    def state(self) -> NodeState:
+        """One consistent snapshot of the node's state. Lock-free; safe from any thread and from callbacks."""
+    def is_held(self, key: str, *, side: Literal["input", "output"] = "input") -> bool:
+        """True if ``key`` is held.
+
+        Kind names (``"ctrl"``) match either side, sided names (``"left_ctrl"``) that side. On the
+        input side, modifiers are checked against ``modifiers`` (what matching sees).
+
+        Raises:
+            ParseError: Unknown key name.
+            ValueError: ``side`` is not "input" or "output".
+        """
+    def reset(self, *, wait: bool = True, timeout: float = 1.0) -> bool:
+        """Release every key this node holds downstream and clear transient state.
+
+        Keys currently held on the input are ignored until they are pressed again, and the text
+        buffer, pending chord and pending tap are cleared. Mappings are kept (see
+        ``clear_mappings()``). Doesn't wait when called from this node's own callback.
+
+        Returns:
+            False if ``wait`` timed out.
+
+        Raises:
+            NodeClosed: The node's queue is closed.
+        """
+    def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> bool:
+        """Release every key this node holds downstream and ignore keys currently held on the input until they are pressed again.
+
+        Mappings and buffers are kept.
+
+        Returns:
+            False if ``wait`` timed out.
+
+        Raises:
+            NodeClosed: The node's queue is closed.
+        """
+    def press(self, key: str) -> None:
+        """Hold ``key`` on the output side (single-key syntax, modifier flags allowed: ``"^c"``).
+
+        Tracked, so ``reset()`` releases it.
+
+        Raises:
+            ParseError: ``key`` is not a single key (with optional modifier flags).
+            NodeClosed: The node's queue is closed.
+        """
+    def release(self, key: str) -> None:
+        """Drop a hold taken with ``press()``. Keys also held by an active mapping stay down.
+
+        Raises:
+            ParseError: ``key`` is not a single key.
+            NodeClosed: The node's queue is closed.
+        """
+    def tap(self, key: str) -> None:
+        """Tap ``key`` (with modifier flags) on the output side.
+
+        Raises:
+            ParseError: ``key`` is not a single key (with optional modifier flags).
+            NodeClosed: The node's queue is closed.
+        """
+    def sync(self, timeout: float = 1.0) -> bool:
+        """Block until every event queued to this node before the call has been processed.
+
+        Returns:
+            False on timeout.
+
+        Raises:
+            NodeClosed: The node's queue is closed.
+        """
+    def clear_mappings(self) -> None:
+        """Remove all mappings and handlers. Keys held right now still release correctly."""
+
+@final
+class _MapperSnapshot:
+    """Opaque mapping snapshot returned by :meth:`Mapper.snapshot` (runtime name ``MapperSnapshot``)."""
+
+@final
+class _ModifierMapperSnapshot:
+    """Opaque mapping snapshot returned by :meth:`ModifierMapper.snapshot`."""
+
+@final
+class _ChordMapperSnapshot:
+    """Opaque mapping snapshot returned by :meth:`ChordMapper.snapshot`."""
+
+@final
+class _TextMapperSnapshot:
+    """Opaque mapping snapshot returned by :meth:`TextMapper.snapshot`."""
+
+@final
+class Mapper(_MapperBase):
+    """Remaps keys.
+
+    Mappings are looked up when a key goes down; its repeat and release always follow what the
+    press did. Callbacks mapped to a key run on every state (``down``, ``repeat``, ``up``) as
+    ``callback(key, state)`` (see :data:`KeyCallback` for arguments and return values).
+    """
+
+    def __new__(
+        cls,
+        *,
+        name: str | None = None,
+        model: str | None = None,
+        layout: str | None = None,
+        variant: str | None = None,
+        options: str | None = None,
+        modifier_scope: Literal["shared", "physical", "node"] = "shared",
+    ) -> Mapper:
+        """Create a Mapper.
+
+        Args:
+            name: Node name used in error messages and ``ctx["node"]``.
+            model: XKB model; the layout options default to ``map2.default(...)`` / ``XKB_DEFAULT_*`` / ``us``.
+            layout: XKB layout.
+            variant: XKB variant.
+            options: XKB options.
+            modifier_scope: Which held modifiers a key is matched against: ``"shared"`` (any
+                device), ``"physical"`` (same physical device, e.g. all event nodes of one
+                receiver) or ``"node"`` (same device node).
+
+        Raises:
+            ValueError: Invalid ``modifier_scope`` or keyboard layout.
+        """
+    def map(self, src: str, dst: str | KeyCallback) -> None:
+        """Map ``src`` to a key sequence string or a callable.
+
+        ``src`` is a key with optional modifiers and state, e.g. ``"a"``, ``"^a"``,
+        ``"{left_ctrl}a"``, ``"a down"``. A key without state mapped to a single key holds that key
+        while the source is held; mapped to a longer sequence, the sequence is typed on press.
+        Callables are called on every state as ``callback(key, state)``; the return value is
+        ``None``/``False`` (drop), a key sequence string (emit) or ``True`` (forward the event).
+
+        Raises:
+            ParseError: Invalid ``src`` or ``dst`` key sequence.
+            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+        """
+    def map_key(self, src: str, dst: str) -> None:
+        """Map a key to a single key action (``map_key("a", "b")``, ``map_key("a down", "{b down}")``).
+
+        Raises:
+            ParseError: Invalid ``src`` or ``dst``.
+        """
+    def map_fallback(self, handler: KeyCallback) -> None:
+        """Call ``handler(key, state)`` for every key event that has no mapping.
+
+        Return values as for ``map()`` (``True`` forwards the event, ``None`` drops it).
+
+        Raises:
+            TypeError: ``handler`` is not callable, or is an ``async`` function.
+        """
+    def map_relative(self, handler: AxisCallback) -> None:
+        """Call ``handler(axis, value)`` for relative events (``"rel_x"``, 5).
+
+        Return ``True`` to forward the event, a key sequence string to emit it, ``None`` to drop the event.
+
+        Raises:
+            TypeError: ``handler`` is not callable, or is an ``async`` function.
+        """
+    def map_absolute(self, handler: AxisCallback) -> None:
+        """Call ``handler(axis, value)`` for absolute events.
+
+        Return ``True`` to forward the event, a key sequence string to emit it, ``None`` to drop the event.
+
+        Raises:
+            TypeError: ``handler`` is not callable, or is an ``async`` function.
+        """
+    def nop(self, src: str) -> None:
+        """Make ``src`` do nothing.
+
+        Raises:
+            ParseError: Invalid ``src``.
+        """
+    @overload
+    def snapshot(self, existing: None = None) -> _MapperSnapshot:
+        """Return a snapshot of the mappings and handlers."""
+    @overload
+    def snapshot(self, existing: _MapperSnapshot) -> None:
+        """Restore a snapshot of the mappings and handlers."""
+
+@final
+class ModifierMapper(_MapperBase):
+    """Turns a key into a custom modifier.
+
+    While the trigger key is held, other keys use this node's mappings; keys pressed while it is
+    up pass through. Tapping the trigger alone runs the click action (by default it types the
+    trigger key itself). Regular modifiers always pass through and don't cancel the tap.
+    """
+
+    def __new__(
+        cls,
+        key: str,
+        *,
+        name: str | None = None,
+        model: str | None = None,
+        layout: str | None = None,
+        variant: str | None = None,
+        options: str | None = None,
+        modifier_scope: Literal["shared", "physical", "node"] = "shared",
+    ) -> ModifierMapper:
+        """Create a ModifierMapper.
+
+        Args:
+            key: The trigger key (a plain key such as ``"tab"`` or ``"capslock"``).
+            name: Node name used in error messages and ``ctx["node"]``.
+            model: XKB model.
+            layout: XKB layout.
+            variant: XKB variant.
+            options: XKB options.
+            modifier_scope: See :class:`Mapper`.
+
+        Raises:
+            ParseError: Invalid trigger ``key``.
+            ValueError: Invalid ``modifier_scope`` or keyboard layout.
+        """
+    def map(self, src: str, dst: str | KeyCallback) -> None:
+        """Map ``src`` to ``dst`` while the trigger key is held (same syntax and semantics as ``Mapper.map``).
+
+        Raises:
+            ParseError: Invalid ``src`` or ``dst`` key sequence.
+            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+        """
+    def map_key(self, src: str, dst: str) -> None:
+        """Map a key to a single key action while the trigger key is held (see ``Mapper.map_key``).
+
+        Raises:
+            ParseError: Invalid ``src`` or ``dst``.
+        """
+    def map_click(self, dst: str | KeyCallback) -> None:
+        """What tapping the trigger alone does: a key sequence string or a callable.
+
+        The callable is called as ``callback(key, state)`` with state ``"up"``. Default: tap the
+        trigger key.
+
+        Raises:
+            ParseError: Invalid key sequence.
+            TypeError: ``dst`` is neither a string nor a callable, or is an ``async`` function.
+        """
+    def map_fallback(self, handler: KeyCallback) -> None:
+        """Call ``handler(key, state)`` for keys pressed while the trigger is held that have no mapping.
+
+        Raises:
+            TypeError: ``handler`` is not callable, or is an ``async`` function.
+        """
+    def nop(self, src: str) -> None:
+        """Make ``src`` do nothing while the trigger key is held.
+
+        Raises:
+            ParseError: Invalid ``src``.
+        """
+    @overload
+    def snapshot(self, existing: None = None) -> _ModifierMapperSnapshot:
+        """Return a snapshot of the mappings and handlers (see ``Mapper.snapshot``)."""
+    @overload
+    def snapshot(self, existing: _ModifierMapperSnapshot) -> None:
+        """Restore a snapshot of the mappings and handlers."""
+
+@final
+class ChordMapper(_MapperBase):
+    """Maps chords (keys pressed together within 50 ms) to sequences or callbacks.
+
+    Keys that don't form a chord pass through. Chord callbacks are called once when the chord
+    fires, as ``callback(chord, state)``, e.g. ``("j+k", "down")``.
+    """
+
+    def __new__(
+        cls,
+        *,
+        name: str | None = None,
+        model: str | None = None,
+        layout: str | None = None,
+        variant: str | None = None,
+        options: str | None = None,
+    ) -> ChordMapper:
+        """Create a ChordMapper.
+
+        Args:
+            name: Node name used in error messages and ``ctx["node"]``.
+            model: XKB model.
+            layout: XKB layout.
+            variant: XKB variant.
+            options: XKB options.
+
+        Raises:
+            ValueError: Invalid keyboard layout.
+        """
+    def map(self, keys: Sequence[str], to: str | KeyCallback, /) -> None:
+        """Map a chord (2 or more plain keys, e.g. ``["j", "k"]``) to a key sequence string or a callable.
+
+        The callable is called as ``callback(chord, state)``; return values as for ``Mapper.map``.
+        (The runtime parameter names are ``from`` and ``to``; pass them positionally.)
+
+        Raises:
+            ParseError: Invalid key name or key sequence.
+            ValueError: Fewer than 2 different keys, or a modifier key in the chord.
+            TypeError: ``to`` is neither a string nor a callable, or is an ``async`` function.
+        """
+    @overload
+    def snapshot(self, existing: None = None) -> _ChordMapperSnapshot:
+        """Return a snapshot of the mappings (see ``Mapper.snapshot``)."""
+    @overload
+    def snapshot(self, existing: _ChordMapperSnapshot) -> None:
+        """Restore a snapshot of the mappings."""
+
+@final
+class TextMapper(_MapperBase):
+    """Hotstrings: when the typed text ends with a mapped string, it is replaced.
+
+    The text is erased with backspaces and replaced by the mapping (a key sequence), or a callback
+    ``callback(text, "down")`` runs. All input passes through unchanged. Typing with
+    ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation keys and mouse buttons reset the
+    buffer.
+    """
+
+    def __new__(
+        cls,
+        *,
+        name: str | None = None,
+        model: str | None = None,
+        layout: str | None = None,
+        variant: str | None = None,
+        options: str | None = None,
+    ) -> TextMapper:
+        """Create a TextMapper.
+
+        Args:
+            name: Node name used in error messages and ``ctx["node"]``.
+            model: XKB model.
+            layout: XKB layout (used to know which characters keys type).
+            variant: XKB variant.
+            options: XKB options.
+
+        Raises:
+            ValueError: Invalid keyboard layout.
+        """
+    def map(self, text: str, to: str | KeyCallback, /) -> None:
+        """Map typed text to a key sequence string or a callable ``callback(text, "down")``.
+
+        ``text`` is plain text, taken literally, at most 32 characters, each typeable on the node's
+        layout. (The runtime parameter names are ``from`` and ``to``; pass them positionally.)
+
+        Raises:
+            ValueError: ``text`` is empty.
+            ParseError: ``text`` is too long or contains a character the layout can't type, or
+                ``to`` is an invalid key sequence.
+            TypeError: ``to`` is neither a string nor a callable, or is an ``async`` function.
+        """
+    @overload
+    def snapshot(self, existing: None = None) -> _TextMapperSnapshot:
+        """Return a snapshot of the mappings (see ``Mapper.snapshot``)."""
+    @overload
+    def snapshot(self, existing: _TextMapperSnapshot) -> None:
+        """Restore a snapshot of the mappings."""
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Output
+
+@final
+class Writer:
+    """Writes events into a virtual output device (uinput).
+
+    Events are written in frames; ``pressed_keys`` tracks what the device holds, and held keys are
+    released on :meth:`close`/shutdown.
+    """
+
+    def __new__(
+        cls,
+        *,
+        name: str = ...,
+        device_name: str = ...,
+        capabilities: Capabilities = ...,
+        clone_from: str | Device | Reader = ...,
+        model: str = ...,
+        layout: str = ...,
+        variant: str = ...,
+        options: str = ...,
+    ) -> Writer:
+        """Create a Writer and its virtual device.
+
+        Args:
+            name: Node name used in error messages.
+            device_name: Name of the virtual device (default ``"Virtual map2 output"`` or the cloned
+                device's name).
+            capabilities: Events the device can emit (default: keys, buttons and relative axes).
+            clone_from: Copy name and capabilities of a device: a path, a :class:`Device` or a
+                :class:`Reader` (its first open device). Can't be combined with ``capabilities``.
+            model: XKB model used to turn characters in :meth:`send` into keys.
+            layout: XKB layout.
+            variant: XKB variant.
+            options: XKB options.
+
+        Raises:
+            TypeError: Unknown keyword argument, wrong type, invalid ``capabilities`` or both
+                ``clone_from`` and ``capabilities``.
+            ValueError: Invalid axis in ``capabilities``.
+            DeviceNotFound: ``clone_from`` is a Reader without an open device.
+            RuntimeError: The virtual device can't be created, or invalid keyboard layout.
+        """
+    @property
+    def pressed_keys(self) -> list[str]:
+        """Keys currently held on the output device, e.g. ``["left_ctrl", "a"]``."""
+    @property
+    def closed(self) -> bool:
+        """Whether the writer was closed."""
+    def link_from(self, target: SourceNode) -> None:
+        """Link ``target``'s output to this writer.
+
+        Raises:
+            TypeError: ``target`` is not a source node.
+            ValueError: The link would create a cycle.
+        """
+    def unlink_from(self, target: SourceNode) -> bool:
+        """Remove the link from ``target``; returns whether it existed.
+
+        Raises:
+            TypeError: ``target`` is not a source node.
+        """
+    def unlink_from_all(self) -> None:
+        """Remove all incoming links."""
+    def unlink_all(self) -> None:
+        """Remove all links (same as :meth:`unlink_from_all`)."""
+    def name(self) -> str:
+        """The node name."""
+    def prev(self) -> list[SourceNode]:
+        """The nodes linked to this writer."""
+    def send(self, val: str) -> None:
+        """Write a key sequence to the virtual device.
+
+        Raises:
+            ParseError: Invalid key sequence.
+            NodeClosed: The writer was closed.
+        """
+    def release_all(self, timeout: float = 1.0) -> bool:
+        """Releases every key this writer holds (after the events already queued).
+
+        Returns once the releases are written (True), or False after ``timeout`` seconds.
+
+        Raises:
+            NodeClosed: The writer was closed.
+        """
+    def flush(self, timeout: float = 1.0) -> bool:
+        """Waits until every event queued so far is written.
+
+        Returns:
+            False on timeout.
+
+        Raises:
+            NodeClosed: The writer was closed.
+        """
+    def close(self, timeout: float = 1.0) -> None:
+        """Writes what is queued, releases every held key and destroys the virtual device.
+
+        Idempotent; afterwards ``send()`` raises :class:`NodeClosed`.
+        """
+
+@final
+class VirtualWriter:
+    """Types text through the Wayland compositor's virtual-keyboard protocol (``zwp_virtual_keyboard_v1``).
+
+    Works on wlroots-based compositors (Sway, Hyprland, ...) without uinput access. Not a node: it
+    can't be linked.
+    """
+
+    def __new__(cls) -> VirtualWriter:
+        """Connect to the compositor and create a virtual keyboard.
+
+        Raises:
+            BackendUnavailable: No Wayland compositor, or it lacks ``zwp_virtual_keyboard_v1``.
+            TypeError: Any keyword argument (there are none).
+        """
+    def send(self, val: str) -> None:
+        """Types ``val`` through the compositor's virtual-keyboard protocol.
+
+        ``val`` is literal text (each character is typed), not a key sequence.
+
+        Raises:
+            Error: Typing failed.
+        """
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Windows
+
+@final
+class _WindowSubscription:
+    """Handle returned by :meth:`Window.on`, for :meth:`Window.off` (runtime name ``WindowSubscription``)."""
+
+@final
+class Window:
+    """Calls functions when the active window changes (Hyprland, X11).
+
+    Callbacks run one at a time, in order, on a map2 thread, and may call any map2 method.
+    """
+
+    def __new__(cls) -> Window:
+        """Start watching the active window.
+
+        Raises:
+            BackendUnavailable: Unsupported desktop/platform.
+            TypeError: Any keyword argument (there are none).
+        """
+    def on(self, event: Literal["focus", "blur"], callback: Callable[[WindowInfo], object]) -> _WindowSubscription:
+        """Calls ``callback(window)`` on ``"focus"`` or ``"blur"``.
+
+        ``"focus"``: a window got focus (also called right away with the current window).
+        ``"blur"``: focus moved to no window (called with the window that lost focus). ``window`` is
+        a dict with ``class``, ``instance`` and ``title``.
+
+        Returns:
+            A subscription for :meth:`off`.
+
+        Raises:
+            ValueError: Unknown ``event``.
+            TypeError: ``callback`` is not callable.
+            NodeClosed: The window watcher was closed.
+        """
+    def off(self, subscription: _WindowSubscription) -> None:
+        """Removes a subscription returned by ``on()``.
+
+        Raises:
+            NodeClosed: The window watcher was closed.
+        """
+    def on_window_change(self, callback: Callable[[WindowInfo], object]) -> _WindowSubscription:
+        """Deprecated: use ``on("focus", callback)`` (emits ``DeprecationWarning``)."""
+    def remove_on_window_change(self, subscription: _WindowSubscription) -> None:
+        """Deprecated: use ``off(subscription)`` (emits ``DeprecationWarning``)."""
+    def close(self) -> None:
+        """Stops watching the active window. Idempotent."""
