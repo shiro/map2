@@ -194,7 +194,8 @@ Releases every key map2 pressed, ungrabs all devices and destroys all virtual de
 graph), waits for the mappers, then closes every Writer. Finally every existing node is closed: Readers
 and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and the other
 methods that feed or drive them (configuring them with `map()` still works). Nodes created afterwards
-are open. Idempotent. Runs automatically at interpreter exit, so you rarely call it yourself. See [Shutdown](/map2/guides/shutdown/).
+are open. Idempotent. Runs automatically at interpreter exit, so you rarely call it yourself. See
+[Running and stopping](/map2/guides/shutdown/).
 
 - `timeout`: upper bound in seconds for the whole sequence.
 

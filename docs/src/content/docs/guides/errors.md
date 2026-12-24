@@ -2,7 +2,7 @@
 title: Errors
 description: Which exceptions map2 raises, where, and how to handle errors from callbacks running in the background.
 sidebar:
-  order: 7
+  order: 14
 ---
 
 map2 reports problems with ordinary Python exceptions, in two places:
@@ -25,7 +25,7 @@ builtin exception, so `except ValueError` or `except OSError` catches them as we
 | `map2.ParseError` | `ValueError` | a key, key sequence or other string can't be parsed |
 | `map2.DeviceError` | `OSError` | a device can't be opened, grabbed, created or used |
 | `map2.DeviceNotFound` | `DeviceError` | no such device, or nothing matches a filter |
-| `map2.DevicePermissionError` | `DeviceError`, `PermissionError` | no access to the device, see [Secure setup](/map2/guides/secure-setup/) |
+| `map2.DevicePermissionError` | `DeviceError`, `PermissionError` | no access to the device, see [Running without root](/map2/guides/secure-setup/) |
 | `map2.DeviceBusy` | `DeviceError` | another program (or another Reader) has grabbed the device |
 | `map2.DeviceDisconnected` | `DeviceError` | the device went away, e.g. unplugged while being grabbed |
 | `map2.BackendUnavailable` | `RuntimeError` | no supported backend: `Window()` on an unsupported desktop, `VirtualWriter()` without the virtual-keyboard protocol, input devices can't be listed |

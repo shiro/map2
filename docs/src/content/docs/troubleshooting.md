@@ -22,7 +22,7 @@ Your user can't read the input device, or can't write to `/dev/uinput` (needed b
 - If `/dev/uinput` doesn't exist at all, load the module: `sudo modprobe uinput`.
 
 For a setup that doesn't give every program access to your keystrokes, see
-[Secure setup](/map2/guides/secure-setup/). `DevicePermissionError` is also a `PermissionError`,
+[Running without root](/map2/guides/secure-setup/). `DevicePermissionError` is also a `PermissionError`,
 so `except PermissionError:` catches it.
 
 ## The device isn't found

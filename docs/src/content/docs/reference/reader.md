@@ -55,7 +55,7 @@ Raises:
   `grab`/`grab_immediately` not a bool.
 - `ValueError`: `grab=False, grab_immediately=True`, or unknown `kind` in a dict filter.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
-  `DevicePermissionError` (see [Secure setup](/map2/guides/secure-setup/)) or `DeviceBusy`.
+  `DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or `DeviceBusy`.
 - `ValueError`: invalid keyboard layout.
 
 Devices that fail to open later (hotplugged, or while others worked) are reported through the `logging`
@@ -193,7 +193,8 @@ Inside it, `device.grab()`, `device.ungrab()` and `device.inject()` work and tak
 event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
 Returning `False` (exactly `False`) rejects the device, whether it was already open or connects later:
 it is released, ungrabbed and closed, and `on_disconnect` isn't called for it. `None` removes the
-callback. See [Routing](/map2/guides/routing/) for per-device mappings.
+callback. See
+[per-device routing](/map2/guides/devices/#per-device-routing) for per-device mappings.
 
 Raises:
 

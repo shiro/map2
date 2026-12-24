@@ -94,7 +94,7 @@ The same bookkeeping makes cleanup reliable:
   pressed, ungrabs the devices and removes the virtual devices.
 - `reset()` on a node, or `map2.reset_all()`, releases what is held on demand.
 
-See [State and control](/map2/guides/state-and-control/) and [Shutdown](/map2/guides/shutdown/).
+See [State and control](/map2/guides/state-and-control/) and [Running and stopping](/map2/guides/shutdown/).
 
 ## Threads and callbacks
 

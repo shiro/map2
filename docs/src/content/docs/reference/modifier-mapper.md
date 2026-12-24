@@ -11,7 +11,7 @@ action (by default it types the trigger key itself). Regular and virtual modifie
 don't cancel the tap. With several keyboards the trigger counts as held while any of them holds it; the
 tap runs when the last one releases it, and unplugging a keyboard that holds it is never a tap. With
 [`hold`](#hold) the trigger is a dual-role key: held together with another key, it acts as the `hold` key
-(for example ctrl). See [Modifier mapper](/map2/guides/modifier-mapper/).
+(for example ctrl). See [Custom modifiers](/map2/guides/modifier-mapper/).
 
 ```python
 import map2

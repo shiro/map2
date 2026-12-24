@@ -44,7 +44,7 @@ for info in map2.list_devices():
 
 It takes the same filters as `Reader`, so you can check a filter before using it:
 `map2.list_devices({"kind": "keyboard"})`. Reading the list needs the same permissions as reading
-the devices, see [Secure setup](/map2/guides/secure-setup/).
+the devices, see [Running without root](/map2/guides/secure-setup/).
 
 From a terminal, `python -m map2 devices` prints the same list as a table, and
 `python -m map2 monitor FILTER` shows the events of the matching devices without grabbing them (see

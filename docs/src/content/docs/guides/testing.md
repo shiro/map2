@@ -2,7 +2,7 @@
 title: Testing your scripts
 description: Test map2 scripts without real devices using map2.testing, fake devices, a virtual clock and pytest.
 sidebar:
-  order: 15
+  order: 16
 ---
 
 `map2.testing` runs your mappings without touching real hardware. Inside a testing session, every
@@ -207,8 +207,8 @@ except KeyError as e:
 ```
 
 A callback that returns an invalid value (say an `int`) raises `TypeError` in the same way.
-Errors that aren't Python exceptions raise `t.CallbackError`, and `t.SettleTimeout` means map2
-didn't finish within the timeout (e.g. a callback blocks).
+Background errors that aren't Python exceptions raise `t.CallbackError`, and `t.SettleTimeout`
+means map2 didn't finish within the timeout (e.g. a callback blocks).
 
 `settle()` must not be called from inside a map2 callback (`RuntimeError`).
 

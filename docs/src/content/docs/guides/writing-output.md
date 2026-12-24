@@ -2,7 +2,7 @@
 title: Writing output
 description: Create virtual keyboards, mice and gamepads with Writer, send events yourself, and type any text with VirtualWriter.
 sidebar:
-  order: 13
+  order: 7
 ---
 
 Everything map2 emits ends up in a **Writer**: a virtual input device (created through
@@ -203,7 +203,7 @@ Limitations:
 - It is **not a node**: you can't link it. Call `send()` from a callback instead.
 - `send()` takes literal text. It raises `map2.Error` if typing fails.
 
-To keep a script working everywhere, fall back to a normal Writer:
+To keep a script working everywhere, make `VirtualWriter` optional:
 
 ```py
 import map2
@@ -226,5 +226,5 @@ types characters your layout doesn't have.
 ## See also
 
 - [Writer reference](/map2/reference/writer/), [VirtualWriter reference](/map2/reference/virtual-writer/)
-- [Secure setup](/map2/guides/secure-setup/): access to `/dev/uinput` without root
+- [Running without root](/map2/guides/secure-setup/): access to `/dev/uinput` without root
 - [Hello world example](/map2/examples/hello-world/)

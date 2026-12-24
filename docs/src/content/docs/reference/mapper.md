@@ -152,7 +152,7 @@ Maps `src` to a key sequence string or a callable.
 
 - `src`: a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`,
   `"{&nav}h"`, `"%launch"`. A leading `*` (`"*^h"`) also matches while extra modifiers are held. See
-  [Keys and sequences](/map2/guides/keys-and-sequences/), [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-)
+  [Keys and key sequences](/map2/guides/keys-and-sequences/), [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-)
   and [virtual keys and modifiers](/map2/guides/virtual-keys/).
 - `dst`: a key sequence (`str`) or a [callback](/map2/guides/callbacks/).
 

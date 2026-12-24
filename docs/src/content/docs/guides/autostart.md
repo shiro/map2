@@ -2,7 +2,7 @@
 title: Autostart
 description: Start map2 scripts automatically with systemd, restart them on failure and read their logs.
 sidebar:
-  order: 17
+  order: 18
 ---
 
 Most people want their remapping script to run all the time, starting at login or at boot. On most
@@ -128,7 +128,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now map2
 ```
 
-The [secure setup guide](/map2/guides/secure-setup/#hardening-a-systemd-service) explains the
+[Running without root](/map2/guides/secure-setup/#hardening-a-systemd-service) explains the
 hardening options. This service has no access to your desktop session, so don't use `map2.Window`
 in it.
 
@@ -164,5 +164,5 @@ key name (`ParseError`).
 ## See also
 
 - [Running without root](/map2/guides/secure-setup/)
-- [Shutdown](/map2/guides/shutdown/)
+- [Running and stopping](/map2/guides/shutdown/)
 - [Troubleshooting](/map2/troubleshooting/)

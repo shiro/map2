@@ -66,13 +66,13 @@ class ParseError(Error, ValueError):
 A key, key sequence or other string argument could not be parsed. Raised by everything that takes keys or
 key sequences: `map()`/`map_key()`/`nop()` of the mappers, `ModifierMapper(key)`, `ChordMapper.map`,
 `TextMapper.map`, `send()`, `send_after()`, `press()`/`release()`/`tap()`, `is_held()`, `is_pressed()`.
-See [Keys and sequences](/map2/guides/keys-and-sequences/).
+See [Keys and key sequences](/map2/guides/keys-and-sequences/).
 
 Attributes:
 
 - `input`: the full string that failed to parse (`None` if unknown).
 - `position`: 0-based character offset of the problem, or `None`.
-- `hint`: a suggestion such as "did you mean 'left_meta'?", or `None`.
+- `hint`: a suggestion such as `"did you mean: left_meta, left_alt, left_ctrl?"`, or `None`.
 
 ## `DeviceError`
 
@@ -112,7 +112,7 @@ operations failing with ENOENT/ENXIO/ENOTTY.
 class DevicePermissionError(DeviceError, PermissionError)
 ```
 
-Permission denied: add your user to the `input` group or see [Secure setup](/map2/guides/secure-setup/).
+Permission denied: add your user to the `input` group or see [Running without root](/map2/guides/secure-setup/).
 Raised when opening or grabbing a device fails with EACCES/EPERM.
 
 ## `DeviceBusy`

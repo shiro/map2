@@ -2,7 +2,7 @@
 title: Running and stopping
 description: Keep a script running with map2.wait(), stop it cleanly, and run your own cleanup.
 sidebar:
-  order: 8
+  order: 15
 ---
 
 A map2 script sets up its nodes, then hands control to `map2.wait()`. When the script ends, for

@@ -245,7 +245,8 @@ Raises:
 #### `link_to(target)`
 
 Links this device's output to `target` (a mapper or Writer). Only this device's events take that route;
-nodes linked to its Reader still get them too. See [Routing](/map2/guides/routing/).
+nodes linked to its Reader still get them too. See
+[Per-device routing](/map2/guides/devices/#per-device-routing) and [Routing](/map2/guides/routing/).
 
 Raises:
 

@@ -183,7 +183,7 @@ releases every key it pressed, ungrabs the devices and removes its virtual devic
 SIGHUP and exceptions. `map2.exit(code)` from a callback now exits cleanly through the same path.
 
 New: `map2.shutdown()`, `map2.on_shutdown(fn)` and `with map2.session():`. See
-[Shutdown](/map2/guides/shutdown/).
+[Running and stopping](/map2/guides/shutdown/).
 
 ## Errors are exceptions
 
@@ -268,7 +268,7 @@ window.on("focus", lambda win: print(win["class"] == "firefox"))
 ```
 
 `Window()` on an unsupported desktop (see [supported desktops](/map2/guides/windows/#supported-desktops)) raises
-`map2.BackendUnavailable` instead of exiting. See [Windows](/map2/guides/windows/).
+`map2.BackendUnavailable` instead of exiting. See [Per-application mappings](/map2/guides/windows/).
 
 ## Axis names in relative and absolute handlers
 

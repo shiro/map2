@@ -9,7 +9,7 @@ A `Window` watches the desktop's active window and calls your functions when it 
 switch mappings per application. It works on Hyprland, X11 and Wayland compositors with the
 `wlr-foreign-toplevel-management` protocol (Sway, river, Wayfire, labwc, niri, ...); elsewhere
 `map2.Window()` raises `BackendUnavailable`. Callbacks run one at a time, in order, on a map2 thread, and may call any map2
-method. See [Windows](/map2/guides/windows/).
+method. See [Per-application mappings](/map2/guides/windows/).
 
 ```python
 import map2

@@ -135,9 +135,9 @@ Any other return value (a number, a list), an unparsable string or an exception 
 
 ## Slow work and `async`
 
-Callbacks run in the background, one at a time per node. While a callback
-runs, its node processes no other events: a callback that sleeps for a second freezes your keyboard
-for a second. Keep callbacks short and start anything slow in a thread:
+Callbacks run in the background, one at a time per node. While a callback runs, its node
+processes no other events: a callback that sleeps for a second freezes your keyboard for a second.
+Keep callbacks short and start anything slow in a thread:
 
 ```python
 import subprocess
@@ -276,9 +276,8 @@ coroutines of `async def` callbacks), `on_connect` and
 `on_disconnect`, window callbacks, device filters, `on_shutdown` hooks and the `on_error` handler.
 It also holds for any other code that runs on one of map2's threads, such as a `__del__` method.
 
-Inside a callback, the node's [state](/map2/guides/state-and-control/) describes things as they
-were before the current event: `mapper.pressed_keys` doesn't contain the key that is being pressed
-yet. Use the callback's own `key` and `state` for the current event.
+Inside a callback, the node's state describes things as they were before the current event, see
+[State and control](/map2/guides/state-and-control/#snapshots-with-state).
 
 ## Errors in callbacks
 

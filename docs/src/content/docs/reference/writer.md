@@ -9,7 +9,7 @@ A `Writer` creates a virtual input device (through `/dev/uinput`) and writes the
 it. The desktop sees it as one more keyboard, mouse or gamepad. Events are written in frames;
 `pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#closetimeout10)
 and at shutdown. Writing to `/dev/uinput` needs permission, see
-[Secure setup](/map2/guides/secure-setup/) and [Writing output](/map2/guides/writing-output/).
+[Running without root](/map2/guides/secure-setup/) and [Writing output](/map2/guides/writing-output/).
 
 ```python
 import map2

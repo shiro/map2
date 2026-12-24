@@ -2,7 +2,7 @@
 title: Custom modifiers
 description: Turn any key, such as capslock or tab, into an extra modifier with ModifierMapper.
 sidebar:
-  order: 9
+  order: 8
 ---
 
 A `ModifierMapper` turns one key, the *trigger*, into a modifier of your own. While you hold the
@@ -292,4 +292,4 @@ See [state and control](/map2/guides/state-and-control/).
 - [ModifierMapper reference](/map2/reference/modifier-mapper/)
 - Examples: [custom modifier](/map2/examples/custom-modifier/),
   [multiple custom modifiers](/map2/examples/multiple-custom-modifiers/),
-  [shift tab](/map2/examples/shift-tab/)
+  [tab as hyper key](/map2/examples/shift-tab/)

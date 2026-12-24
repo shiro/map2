@@ -216,24 +216,8 @@ nav = mapper.snapshot()
 mapper.snapshot(base)  # start in the base set; f12 toggles
 ```
 
-Combined with a [Window](/map2/guides/windows/) callback, this switches mappings per
-application:
-
-```python
-import map2
-
-mapper = map2.Mapper()
-default = mapper.snapshot()
-
-mapper.map("^w", "{ctrl down}{backspace}{ctrl up}")
-terminal = mapper.snapshot()
-
-def on_focus(window):
-    mapper.snapshot(terminal if window["class"] == "kitty" else default)
-
-window = map2.Window()
-window.on("focus", on_focus)
-```
+Combined with a window callback, snapshots switch mappings per application, see
+[Per-application mappings](/map2/guides/windows/#switching-mappings-per-application).
 
 `clear_mappings()` removes everything. Held keys still release correctly either way.
 
