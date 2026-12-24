@@ -1,0 +1,120 @@
+"""Command line helpers: ``python -m map2 devices`` and ``python -m map2 monitor``.
+
+- ``devices``: list input devices (path, name, kind, vendor:product), to find what to put in
+  ``Reader(filter=...)``.
+- ``monitor [FILTER]``: print the key names and axis events of matching devices as map2 sees them,
+  without grabbing (the desktop keeps receiving the events). The names are what ``Mapper.map()``
+  accepts as a source.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import map2
+
+
+def _kinds(info: map2.DeviceInfo) -> str:
+    return ",".join(sorted(info.kind)) or "-"
+
+
+def list_devices(out: Callable[[str], object] = print) -> list[map2.DeviceInfo]:
+    """Print every input device, one per line, and return them."""
+    devices = sorted(map2.list_devices(), key=lambda d: d.path)
+    rows = [(d.path, d.name or "", _kinds(d), f"{d.vendor:04x}:{d.product:04x}") for d in devices]
+    if not rows:
+        out("no input devices found (are you in the 'input' group?)")
+        return devices
+    widths = [max(len(r[i]) for r in rows + [("PATH", "NAME", "KIND", "ID")]) for i in range(4)]
+    for row in [("PATH", "NAME", "KIND", "ID"), *rows]:
+        out("  ".join(col.ljust(w) for col, w in zip(row, widths)).rstrip())
+    return devices
+
+
+def parse_filter(spec: str | None) -> Any:
+    """``FILTER`` on the command line: a path (``/dev/...``), ``kind=keyboard``, ``vendor=0x046d``,
+    ``product=0xc31c`` or anything else as a regex searched in the device name. Several are combined
+    with commas: ``kind=keyboard,name=Logitech``."""
+    if not spec:
+        return {"kind": "keyboard"}
+    if spec.startswith("/"):
+        return spec
+    if "=" not in spec:
+        return re.compile(spec)
+    matcher: dict[str, Any] = {}
+    for part in spec.split(","):
+        key, _, value = part.partition("=")
+        key = key.strip()
+        if key in ("vendor", "product", "bustype"):
+            matcher[key] = int(value, 0)
+        elif key == "name":
+            matcher[key] = re.compile(value)
+        else:
+            matcher[key] = value
+    return matcher
+
+
+def monitor(filter: Any, out: Callable[[str], object] = print) -> tuple[map2.Reader, map2.Mapper]:
+    """Start printing the events of the devices matching ``filter`` (read-only, no grab).
+
+    Returns the nodes; call ``map2.wait()`` to keep them running.
+    """
+    reader = map2.Reader(filter=filter, grab=False, name="monitor")
+    mapper = map2.Mapper(name="monitor")
+    map2.link([reader, mapper])
+
+    def on_key(key: str, state: str) -> None:
+        if state != "repeat":
+            out(f"{state:<4} {key}")
+
+    def on_axis(axis: str, value: int) -> None:
+        out(f"     {axis} {value}")
+
+    mapper.map_fallback(on_key)
+    mapper.map_relative(on_axis)
+    mapper.map_absolute(on_axis)
+
+    def connected(device: map2.Device) -> None:
+        out(f"# reading {device.path} ({device.name}), press Ctrl+C to stop")
+
+    def disconnected(device: map2.Device) -> None:
+        out(f"# {device.path} disconnected")
+
+    reader.on_connect(connected)
+    reader.on_disconnect(disconnected)
+    return reader, mapper
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m map2", description="map2 command line helpers")
+    parser.add_argument("--version", action="version", version=f"map2 {map2.__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("devices", help="list input devices")
+    mon = sub.add_parser(
+        "monitor",
+        help="print key names and events of devices, without grabbing them",
+        description=parse_filter.__doc__,
+    )
+    mon.add_argument("filter", nargs="?", help="device path, NAME regex or key=value,... (default: kind=keyboard)")
+    args = parser.parse_args(argv)
+
+    if args.command == "devices":
+        list_devices()
+        return 0
+    try:
+        reader, _ = monitor(parse_filter(args.filter))
+    except (map2.Error, ValueError, TypeError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    if not reader.devices:
+        print("# no matching device yet, waiting (python -m map2 devices lists them)")
+    map2.wait()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

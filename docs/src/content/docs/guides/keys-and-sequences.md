@@ -36,6 +36,28 @@ writer.send("Hi!")  # shift+h, i, shift+1 on a US layout
 So `"A"` means shift+a, and as a mapping source `"A"` matches shift+a. Characters the layout can't
 type raise [`map2.ParseError`](#errors). Inside a sequence, `"\n"` types Enter and `"\t"` Tab.
 
+## Finding key names
+
+`python -m map2 monitor` prints every key you press as map2 names it, without grabbing the keyboard
+(so typing keeps working). The name it prints is what `map()` accepts as a source:
+
+```bash
+python -m map2 monitor                 # all keyboards
+python -m map2 monitor "My Keyboard"   # a device name regex, a path, or kind=mouse
+```
+
+```text
+# reading /dev/input/event3 (My Keyboard), press Ctrl+C to stop
+down left_shift
+down A
+up   A
+up   left_shift
+down f13
+up   f13
+```
+
+The full list is on the [keys page](/map2/reference/keys/).
+
 ## Named keys
 
 Wrap a key name in braces to use it in a sequence: `{enter}`, `{tab}`, `{left}`, `{f13}`,

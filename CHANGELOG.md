@@ -153,6 +153,9 @@ These changes can break 2.x scripts:
   `map_key()`). TextMapper doesn't warn.
 - A Reader whose filter matches no device when it is created logs a warning (it still waits for the
   device to be plugged in), so a wrong path or name no longer looks like a script that does nothing.
+- `python -m map2 devices` lists input devices as a table, and `python -m map2 monitor [FILTER]`
+  prints key names and axis events of matching devices without grabbing them (the names `map()`
+  accepts).
 
 ### Fixed
 

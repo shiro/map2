@@ -73,8 +73,8 @@ under X11, Wayland and on the console alike.
    python -c "import map2; print(map2.list_devices())"
    ```
 
-   You should see a list of `DeviceInfo(...)` entries. Listing doesn't open the devices, so it
-   works without permissions too. To check the permissions themselves:
+   You should see a list of `DeviceInfo(...)` entries (`python -m map2 devices` prints the same as a
+   table). Listing doesn't open the devices, so it works without permissions too. To check the permissions themselves:
 
    ```bash
    groups                                  # should include "input"
