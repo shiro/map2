@@ -1,0 +1,567 @@
+//! The generic node shell shared by Mapper, ModifierMapper, ChordMapper and TextMapper.
+//!
+//! - [`NodeShared`]: what Python handles, links and the node task share: name, links, the mapping table (behind a
+//!   short-lived `std::sync::Mutex`, never held across `.await` or a Python call), the published state snapshot and
+//!   the node's input queue.
+//! - The runtime state (input tracking, emitter, activations) is owned by the node task alone ([`NodeCore`]);
+//!   Python talks to it with in-band control messages, so every Python method is safe from any thread.
+//! - Ownership: links keep their targets alive; a node never references its own Python handle strongly (it keeps a
+//!   weak reference and can re-create a handle); `prev` links are weak.
+
+use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use pyo3::prelude::*;
+use uuid::Uuid;
+
+use super::routing::{LinkDst, LinkSrc};
+use super::state::{Control, NodeMsg, NodeSnapshot, Reply, SharedSnapshot, SourceId, new_shared_snapshot};
+use crate::event::InputEvent;
+use crate::testing::channel::{Receiver, Sender};
+use crate::testing::stats::NodeStats;
+use crate::xkb::XKBTransformer;
+use crate::*;
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A node's mapping table (mappings and handlers). `clear()` backs `clear_mappings()`.
+pub trait MappingTable: Default + Send + 'static {
+    fn clear(&mut self);
+}
+
+#[derive(Default)]
+pub struct Links {
+    pub prev: HashMap<Uuid, Weak<dyn LinkSrc>>,
+    pub next: HashMap<Uuid, Arc<dyn LinkDst>>,
+}
+
+pub type MakeHandle<M> = fn(Python, Arc<NodeShared<M>>) -> PyResult<PyObject>;
+
+pub struct NodeShared<M> {
+    pub id: Uuid,
+    pub name: String,
+    pub transformer: Arc<XKBTransformer>,
+    pub tx: Sender<NodeMsg>,
+    pub links: Mutex<Links>,
+    pub snapshot: Arc<SharedSnapshot>,
+    pub table: Mutex<M>,
+    pub stats: Arc<NodeStats>,
+    /// `weakref.ref` to the Python handle
+    py_self: Mutex<Option<PyObject>>,
+    make_handle: MakeHandle<M>,
+    weak_self: Weak<NodeShared<M>>,
+}
+
+impl<M: MappingTable> NodeShared<M> {
+    /// Creates the shared part and its queue. The caller spawns the task with [`spawn_task`].
+    pub fn new(
+        name: String,
+        transformer: Arc<XKBTransformer>,
+        make_handle: MakeHandle<M>,
+    ) -> (Arc<Self>, Receiver<NodeMsg>) {
+        let stats = crate::testing::stats::register(name.clone());
+        let (tx, rx) = crate::testing::channel::unbounded(stats.clone());
+        let shared = Arc::new_cyclic(|weak| NodeShared {
+            id: Uuid::new_v4(),
+            name,
+            transformer,
+            tx,
+            links: Mutex::new(Links::default()),
+            snapshot: new_shared_snapshot(),
+            table: Mutex::new(M::default()),
+            stats,
+            py_self: Mutex::new(None),
+            make_handle,
+            weak_self: weak.clone(),
+        });
+        (shared, rx)
+    }
+
+    /// Remembers the Python handle (weakly) so `next()`/`prev()` of other nodes return the same object.
+    pub fn set_handle(&self, py: Python, obj: &Bound<PyAny>) {
+        if let Ok(r) = py.import("weakref").and_then(|w| w.getattr("ref")).and_then(|r| r.call1((obj,))) {
+            *lock(&self.py_self) = Some(r.unbind());
+        }
+    }
+
+    pub fn handle(&self, py: Python) -> PyObject {
+        if let Some(r) = lock(&self.py_self).as_ref()
+            && let Ok(obj) = r.call0(py)
+            && !obj.is_none(py)
+        {
+            return obj;
+        }
+        // the handle was dropped while the node stays alive through links: make a new one
+        if let Some(me) = self.weak_self.upgrade()
+            && let Ok(obj) = (self.make_handle)(py, me)
+        {
+            self.set_handle(py, obj.bind(py));
+            return obj;
+        }
+        py.None()
+    }
+
+    pub fn next_links(&self) -> Vec<Arc<dyn LinkDst>> {
+        lock(&self.links).next.values().cloned().collect()
+    }
+
+    /// Sends output events to every linked destination.
+    pub fn flush(&self, out: Vec<(EvdevInputEvent, SourceId)>) {
+        if out.is_empty() {
+            return;
+        }
+        let next = self.next_links();
+        for (ev, src) in out {
+            for n in &next {
+                if n.send_from(InputEvent::Raw(ev.clone()), src).is_err() {
+                    self.stats.record_drop();
+                }
+            }
+        }
+    }
+
+    /// Queues an input event as if it came from `src`.
+    pub fn inject(&self, ev: EvdevInputEvent, src: SourceId) -> PyResult<()> {
+        self.tx
+            .send(NodeMsg::Event(InputEvent::Raw(ev), src))
+            .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))
+    }
+
+    /// Sends a control message in-band. With `wait`, blocks (GIL released) until the node processed it or `timeout`
+    /// expired; returns false on timeout. Doesn't wait when called from this node's own callback or from inside the
+    /// async runtime.
+    pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64) -> PyResult<bool> {
+        let can_wait =
+            wait && super::callback::current_node() != Some(self.id) && tokio::runtime::Handle::try_current().is_err();
+        let (reply, rx) = if can_wait {
+            let (tx, rx) = std::sync::mpsc::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        self.tx
+            .send(NodeMsg::Control(c, reply))
+            .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))?;
+        match rx {
+            Some(rx) => {
+                let timeout = Duration::from_secs_f64(timeout.max(0.0));
+                Ok(py.allow_threads(move || rx.recv_timeout(timeout).is_ok()))
+            }
+            None => Ok(true),
+        }
+    }
+
+    pub fn snapshot(&self) -> Arc<NodeSnapshot> {
+        self.snapshot.load_full()
+    }
+}
+
+impl<M: MappingTable> LinkSrc for NodeShared<M> {
+    fn id(&self) -> &Uuid {
+        &self.id
+    }
+    fn link_to(&self, node: Arc<dyn LinkDst>) -> Result<()> {
+        lock(&self.links).next.insert(*node.id(), node);
+        Ok(())
+    }
+    fn unlink_to(&self, id: &Uuid) -> Result<bool> {
+        Ok(lock(&self.links).next.remove(id).is_some())
+    }
+    fn py_object(&self) -> Arc<PyObject> {
+        Arc::new(Python::with_gil(|py| self.handle(py)))
+    }
+    fn clear_next(&self) -> Vec<Arc<dyn LinkDst>> {
+        lock(&self.links).next.drain().map(|(_, v)| v).collect()
+    }
+    fn next(&self) -> Vec<Arc<dyn LinkDst>> {
+        self.next_links()
+    }
+}
+
+impl<M: MappingTable> LinkDst for NodeShared<M> {
+    fn id(&self) -> &Uuid {
+        &self.id
+    }
+    fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()> {
+        lock(&self.links).prev.insert(*node.id(), Arc::downgrade(&node));
+        Ok(())
+    }
+    fn unlink_from(&self, id: &Uuid) -> Result<bool> {
+        Ok(lock(&self.links).prev.remove(id).is_some())
+    }
+    fn send(&self, ev: InputEvent) -> Result<()> {
+        self.send_from(ev, SourceId::UPSTREAM)
+    }
+    fn send_from(&self, ev: InputEvent, source: SourceId) -> Result<()> {
+        self.tx.send(NodeMsg::Event(ev, source)).map_err(|_| anyhow!("node '{}' is closed", self.name))
+    }
+    fn source_gone(&self, source: SourceId) {
+        let _ = self.tx.send(NodeMsg::SourceGone(source));
+    }
+    fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
+        self.next_links()
+    }
+    fn py_object(&self) -> Arc<PyObject> {
+        Arc::new(Python::with_gil(|py| self.handle(py)))
+    }
+    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        lock(&self.links).prev.drain().filter_map(|(_, v)| v.upgrade()).collect()
+    }
+    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
+        lock(&self.links).prev.values().filter_map(|v| v.upgrade()).collect()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// registry (map2.reset_all)
+
+/// Anything `map2.reset_all()` can reset. Writers should report `order() == 255` so they go last.
+pub trait ControlTarget: Send + Sync {
+    fn name(&self) -> String;
+    /// Queues a control message; false if the node is gone.
+    fn request(&self, c: Control, reply: Option<Reply>) -> bool;
+    fn order(&self) -> u8 {
+        100
+    }
+}
+
+impl<M: MappingTable> ControlTarget for NodeShared<M> {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn request(&self, c: Control, reply: Option<Reply>) -> bool {
+        self.tx.send(NodeMsg::Control(c, reply)).is_ok()
+    }
+}
+
+static REGISTRY: Mutex<Vec<Weak<dyn ControlTarget>>> = Mutex::new(Vec::new());
+
+pub fn register_node(target: Weak<dyn ControlTarget>) {
+    let mut r = lock(&REGISTRY);
+    r.retain(|w| w.strong_count() > 0);
+    r.push(target);
+}
+
+/// `map2.reset_all(timeout=1.0)`: `reset()` on every live node (mappers first, writers last) and wait for them.
+/// Returns False if some node didn't finish within `timeout`.
+#[pyfunction]
+#[pyo3(signature = (timeout = 1.0))]
+pub fn reset_all(py: Python, timeout: f64) -> bool {
+    let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
+    targets.sort_by_key(|t| t.order());
+    let can_wait = tokio::runtime::Handle::try_current().is_err();
+    let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
+    let mut ok = true;
+    // nodes are reset in order; each one is waited for before the next so writers see the releases first
+    for t in targets {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if !t.request(Control::Reset, if can_wait { Some(tx) } else { None }) || !can_wait {
+            continue;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        ok &= py.allow_threads(move || rx.recv_timeout(left).is_ok());
+    }
+    ok
+}
+
+/// Registers module-level functions of the node layer (`reset_all`).
+pub fn register(m: &Bound<PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(reset_all, m)?)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// node task
+
+/// The runtime half of a node, owned by its task.
+pub trait NodeCore: Send + 'static {
+    type Table: MappingTable;
+    /// Handles one message (control replies are sent by the runner afterwards).
+    fn handle<'a>(&'a mut self, shared: &'a Arc<NodeShared<Self::Table>>, msg: NodeMsg) -> BoxFuture<'a, ()>;
+    fn snapshot(&self, seq: u64) -> NodeSnapshot;
+    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)>;
+    /// Called after a panic while handling a message; should leave the core in a usable state.
+    fn recover(&mut self) {}
+}
+
+pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Receiver<NodeMsg>, mut core: C) {
+    let weak = Arc::downgrade(shared);
+    let stats = shared.stats.clone();
+    let name = shared.name.clone();
+    crate::python::get_runtime().spawn(async move {
+        let mut seq = 0u64;
+        while let Some((msg, token)) = rx.recv().await {
+            let Some(shared) = weak.upgrade() else { break };
+            let (msg, reply) = match msg {
+                NodeMsg::Control(c, reply) => (NodeMsg::Control(c, None), reply),
+                m => (m, None),
+            };
+            let gone = match &msg {
+                NodeMsg::SourceGone(src) => Some(*src),
+                _ => None,
+            };
+            let res = AssertUnwindSafe(core.handle(&shared, msg)).catch_unwind().await;
+            if let Err(panic) = res {
+                stats.record_panic();
+                let what = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                crate::logging::warn(format!("internal error in node '{name}' (event dropped): {what}"));
+                core.recover();
+            }
+            shared.flush(core.take_output());
+            if let Some(src) = gone {
+                // after this node released what the source held: tell downstream
+                for n in shared.next_links() {
+                    n.source_gone(src);
+                }
+            }
+            seq += 1;
+            shared.snapshot.store(Arc::new(core.snapshot(seq)));
+            if let Some(reply) = reply {
+                let _ = reply.send(());
+            }
+            drop(shared);
+            drop(token);
+        }
+    });
+}
+
+/// Starts a node timer: after `delay` (on the map2 clock), `Control::Timer(id)` is queued on the node.
+pub fn start_timer(tx: &Sender<NodeMsg>, delay: Duration, id: u64) -> tokio::task::JoinHandle<()> {
+    let tx = tx.clone();
+    crate::testing::spawn(async move {
+        crate::testing::sleep(delay).await;
+        let _ = tx.send(NodeMsg::Control(Control::Timer(id), None));
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Python helpers shared by the node classes
+
+/// Resolves a key name for `is_held` / `press` and similar: modifier kinds (`"ctrl"`) match either side.
+pub enum KeyQuery {
+    Kind(crate::modifier::ModifierKind),
+    Key(Key),
+}
+
+pub fn parse_key_query(name: &str, transformer: &XKBTransformer) -> PyResult<KeyQuery> {
+    let trimmed = name.trim();
+    let inner = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(trimmed).trim();
+    if let Some(kind) = crate::modifier::ModifierKind::from_name(inner) {
+        return Ok(KeyQuery::Kind(kind));
+    }
+    parse_key(trimmed, Some(transformer)).map(KeyQuery::Key).map_err(super::callback::parse_anyhow_to_py)
+}
+
+pub fn key_names(py: Python, keys: &[Key]) -> PyResult<PyObject> {
+    let names: Vec<String> = keys.iter().map(|k| k.canonical_name()).collect();
+    Ok(pyo3::types::PyFrozenSet::new(py, &names)?.into_any().unbind())
+}
+
+pub fn modifier_names(py: Python, mods: crate::modifier::ModifierSet) -> PyResult<PyObject> {
+    Ok(pyo3::types::PyFrozenSet::new(py, mods.names())?.into_any().unbind())
+}
+
+/// Parses a single key action with optional modifiers for `press`/`tap` (`"a"`, `"^c"`, `"{left_shift}"`).
+pub fn parse_press_key(raw: &str, transformer: &XKBTransformer) -> PyResult<(Key, crate::modifier::ModifierPattern)> {
+    match parse_key_action_with_mods(raw, Some(transformer)).map_err(super::callback::parse_anyhow_to_py)? {
+        ParsedKeyAction::KeyClickAction(a) => Ok((a.key, a.modifiers)),
+        _ => Err(crate::error::parse_error(
+            "expected a single key, optionally with modifier flags",
+            raw,
+            Some(0),
+            Some("e.g. 'a', '^c' or 'left_shift'".to_string()),
+        )),
+    }
+}
+
+/// Common Python methods of all mapping nodes. The class must have a field `link: Arc<NodeShared<_>>`.
+/// Usage: `node_pymethods! { #[pymethods] impl Mapper { /* class-specific methods */ } }`.
+#[macro_export]
+macro_rules! node_pymethods {
+    (#[$attr:meta] impl $ty:ident { $($extra:tt)* }) => {
+        // the attribute comes from the caller so pyo3's generated identifiers share the caller's hygiene
+        #[$attr]
+        impl $ty {
+            $($extra)*
+
+            /// Link this node's output to `target`. Raises ValueError if that would create a cycle.
+            pub fn link_to(&self, target: &Bound<PyAny>) -> PyResult<()> {
+                (self.link.clone() as Arc<dyn LinkSrc>).py_link_to(target)
+            }
+
+            /// Remove the link from this node to `target`. Returns False if there was none.
+            pub fn unlink_to(&self, target: &Bound<PyAny>) -> PyResult<bool> {
+                (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to(target)
+            }
+
+            /// Remove all links from this node to other nodes.
+            pub fn unlink_to_all(&self) {
+                (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to_all();
+            }
+
+            /// Link `target`'s output to this node (same as `target.link_to(self)`). Raises ValueError for cycles.
+            pub fn link_from(&self, target: &Bound<PyAny>) -> PyResult<()> {
+                (self.link.clone() as Arc<dyn LinkDst>).py_link_from(target)
+            }
+
+            /// Remove the link from `target` to this node. Returns False if there was none.
+            pub fn unlink_from(&self, target: &Bound<PyAny>) -> PyResult<bool> {
+                (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from(target)
+            }
+
+            /// Remove all links from other nodes to this node.
+            pub fn unlink_from_all(&self) {
+                (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from_all();
+            }
+
+            /// Remove all links to and from this node.
+            pub fn unlink_all(&self) {
+                self.unlink_from_all();
+                self.unlink_to_all();
+            }
+
+            /// Move this node's inputs to `target` and link `target` to this node (`a -> self` becomes
+            /// `a -> target -> self`).
+            pub fn insert_before(&self, target: &Bound<PyAny>) -> PyResult<()> {
+                (self.link.clone() as Arc<dyn LinkDst>).py_insert_before(target)
+            }
+
+            /// Move this node's outputs to `target` and link this node to `target` (`self -> b` becomes
+            /// `self -> target -> b`).
+            pub fn insert_after(&self, target: &Bound<PyAny>) -> PyResult<()> {
+                (self.link.clone() as Arc<dyn LinkSrc>).py_insert_after(target)
+            }
+
+            /// The node's name (`name=` constructor argument, or a generated one like "mapper 3").
+            pub fn name(&self) -> String {
+                self.link.name.clone()
+            }
+
+            /// The nodes this node sends its output to.
+            pub fn next(&self, py: Python) -> Vec<PyObject> {
+                self.link.next_links().into_iter().map(|v| v.py_object().clone_ref(py)).collect()
+            }
+
+            /// The nodes that send their output to this node.
+            pub fn prev(&self, py: Python) -> Vec<PyObject> {
+                (self.link.clone() as Arc<dyn LinkDst>).prev().into_iter().map(|v| v.py_object().clone_ref(py)).collect()
+            }
+
+            /// Feed a key sequence into this node's input, as if it came from upstream (it goes through the
+            /// mappings). Keys pressed this way are tracked separately and released by `reset()`.
+            pub fn send(&self, val: &str) -> PyResult<()> {
+                let actions = parse_key_sequence(val, Some(&self.link.transformer))
+                    .map_err($crate::node::callback::parse_anyhow_to_py)?
+                    .to_key_actions();
+                for action in actions {
+                    self.link.inject(action.to_input_ev(), $crate::node::state::SourceId::SCRIPT)?;
+                }
+                Ok(())
+            }
+
+            /// Emit a key sequence on this node's output (bypassing the mappings). `{x down}` stays held until
+            /// `{x up}` or `reset()`.
+            pub fn send_after(&self, py: Python, val: &str) -> PyResult<()> {
+                let seq = parse_key_sequence(val, Some(&self.link.transformer))
+                    .map_err($crate::node::callback::parse_anyhow_to_py)?
+                    .to_key_actions_with_mods();
+                self.link.control(py, $crate::node::state::Control::EmitSeq(seq), false, 0.0)?;
+                Ok(())
+            }
+
+            /// One consistent snapshot of the node's state. Lock-free; safe from any thread and from callbacks.
+            pub fn state(&self) -> $crate::node::state_py::NodeState {
+                $crate::node::state_py::NodeState::new(self.link.snapshot())
+            }
+
+            /// Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl'})`.
+            #[getter]
+            pub fn modifiers(&self, py: Python) -> PyResult<PyObject> {
+                $crate::node::shell::modifier_names(py, self.link.snapshot().modifiers)
+            }
+
+            /// Keys held on this node's input (canonical names).
+            #[getter]
+            pub fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
+                $crate::node::shell::key_names(py, &self.link.snapshot().pressed)
+            }
+
+            /// Keys this node currently holds down on its output (canonical names).
+            #[getter]
+            pub fn output_keys(&self, py: Python) -> PyResult<PyObject> {
+                $crate::node::shell::key_names(py, &self.link.snapshot().output)
+            }
+
+            /// True if `key` is held. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side.
+            /// On the input side, modifiers are checked against `modifiers` (what matching sees).
+            #[pyo3(signature = (key, *, side = "input"))]
+            pub fn is_held(&self, key: &str, side: &str) -> PyResult<bool> {
+                $crate::node::state_py::is_held(&self.link.snapshot(), key, side, &self.link.transformer)
+            }
+
+            /// Release every key this node holds downstream, ignore keys currently held on the input until they
+            /// are pressed again, and clear transient state (text buffer, pending chord, pending tap). Mappings are
+            /// kept (see `clear_mappings()`). Returns False if `wait` timed out. Doesn't wait when called from this
+            /// node's own callback.
+            #[pyo3(signature = (*, wait = true, timeout = 1.0))]
+            pub fn reset(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
+                self.link.control(py, $crate::node::state::Control::Reset, wait, timeout)
+            }
+
+            /// Release every key this node holds downstream and ignore keys currently held on the input until they
+            /// are pressed again. Mappings and buffers are kept.
+            #[pyo3(signature = (*, wait = true, timeout = 1.0))]
+            pub fn release_all(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
+                self.link.control(py, $crate::node::state::Control::ReleaseAll, wait, timeout)
+            }
+
+            /// Hold `key` on the output side (single-key syntax, modifier flags allowed: `"^c"`). Tracked, so
+            /// `reset()` releases it.
+            pub fn press(&self, py: Python, key: &str) -> PyResult<()> {
+                let (key, mods) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
+                self.link.control(py, $crate::node::state::Control::Press(key, mods), false, 0.0)?;
+                Ok(())
+            }
+
+            /// Drop a hold taken with `press()`. Keys also held by an active mapping stay down.
+            pub fn release(&self, py: Python, key: &str) -> PyResult<()> {
+                let (key, _) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
+                self.link.control(py, $crate::node::state::Control::Release(key), false, 0.0)?;
+                Ok(())
+            }
+
+            /// Tap `key` (with modifier flags) on the output side.
+            pub fn tap(&self, py: Python, key: &str) -> PyResult<()> {
+                let (key, mods) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
+                self.link.control(py, $crate::node::state::Control::Tap(key, mods), false, 0.0)?;
+                Ok(())
+            }
+
+            /// Block until every event queued to this node before the call has been processed. Returns False on
+            /// timeout.
+            #[pyo3(signature = (timeout = 1.0))]
+            pub fn sync(&self, py: Python, timeout: f64) -> PyResult<bool> {
+                self.link.control(py, $crate::node::state::Control::Sync, true, timeout)
+            }
+
+            /// Remove all mappings and handlers. Keys held right now still release correctly.
+            pub fn clear_mappings(&self) {
+                $crate::node::shell::lock(&self.link.table).clear();
+            }
+
+            fn __repr__(&self) -> String {
+                format!("<{} '{}'>", stringify!($ty), self.link.name)
+            }
+        }
+    };
+}

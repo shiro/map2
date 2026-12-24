@@ -1,739 +1,322 @@
-use self::event_loop::PythonArgument;
-use super::RuntimeAction;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use pyo3::prelude::*;
+
+use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_py};
+use super::engine::{KeyEngine, KeyTable, ModifierScope, callback_key_name, state_name};
+use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
-use super::*;
-use crate::conversions::extract_with_error;
-use crate::python::*;
-use crate::xkb::XKBTransformer;
-use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
+use super::routing::*;
+use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task, start_timer};
+use super::state::*;
+use crate::event::InputEvent;
 use crate::*;
-use evdev_rs::enums::EV_KEY;
-use futures::executor::block_on;
-use pyo3::IntoPyObjectExt;
-use tokio::sync::mpsc::Sender;
-use tokio::sync::{Mutex, MutexGuard};
 
-use ApplicationError::TooManyEvents;
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+/// How long the trigger key's own tap is held when it is released without another key in between.
+const TAP_HOLD: Duration = Duration::from_millis(50);
 
-#[derive(derive_new::new)]
-struct State {
-    name: String,
-    transformer: Arc<XKBTransformer>,
-    #[new(default)]
-    prev: HashMap<Uuid, Arc<dyn LinkSrc>>,
-    #[new(default)]
-    next: HashMap<Uuid, Arc<dyn LinkDst>>,
-    #[new(default)]
-    mappings: Mappings,
-    key: Key,
-    #[new(default)]
-    active: bool,
-    #[new(default)]
-    surpressed: bool,
-    // keys pressed down before the mod was pressed
-    #[new(default)]
-    unmodded_keys: HashSet<EV_KEY>,
-    // keys pressed down after the mod was pressed
-    #[new(default)]
-    modded_keys: HashSet<EV_KEY>,
-    #[new(default)]
-    click_action: Option<RuntimeAction>,
-    #[new(default)]
-    fallback_handler: Option<Arc<PyObject>>,
-    #[new(default)]
-    modifiers: KeyModifierFlags,
+#[derive(Default, Clone)]
+pub struct ModifierMapperTable {
+    pub mappings: Mappings,
+    pub click_action: Option<RuntimeAction>,
+    pub fallback_handler: Option<Arc<Callback>>,
 }
 
-#[pyclass]
+impl MappingTable for ModifierMapperTable {
+    fn clear(&mut self) {
+        *self = ModifierMapperTable::default();
+    }
+}
+
+impl KeyTable for ModifierMapperTable {
+    fn mappings(&self) -> &Mappings {
+        &self.mappings
+    }
+    fn fallback(&self) -> Option<Arc<Callback>> {
+        self.fallback_handler.clone()
+    }
+}
+
+pub type ModifierMapperLink = NodeShared<ModifierMapperTable>;
+
+/// Turns a key into a custom modifier: while the trigger key is held, other keys use this node's mappings; keys
+/// pressed while it is up pass through. Tapping the trigger alone runs the click action (by default it types the
+/// trigger key itself). Regular modifiers always pass through and don't cancel the tap.
+///
+/// `ModifierMapper(key, *, name=None, model=None, layout=None, variant=None, options=None,
+/// modifier_scope="shared")`: `key` is the trigger key (a plain key such as `"tab"` or `"capslock"`); see `Mapper`
+/// for the other arguments.
+#[pyclass(weakref, module = "map2")]
 pub struct ModifierMapper {
-    pub id: Uuid,
-    pub link: Arc<MapperLink>,
-    ev_tx: tokio::sync::mpsc::Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
+    pub link: Arc<ModifierMapperLink>,
 }
 
-#[pymethods]
-impl ModifierMapper {
-    #[new]
-    #[pyo3(signature = (key, **kwargs))]
-    pub fn new(py: Python, key: String, kwargs: Option<PyBound<PyDict>>) -> PyResult<Py<Self>> {
-        let options: HashMap<String, Bound<PyAny>> = match kwargs {
-            Some(py_dict) => py_dict.extract()?,
-            None => HashMap::new(),
-        };
+struct ModifierMapperCore {
+    engine: KeyEngine,
+    trigger: Key,
+    trigger_down: bool,
+    tap_pending: bool,
+    timer_id: u64,
+    tap_key_held: bool,
+}
 
-        let name = extract_with_error::<String>(&options, "name")?
-            .unwrap_or_else(|| format!("ModifierMapper {}", node_util::get_id_and_incremen(&ID_COUNTER)));
-
-        let kbd_model = extract_with_error::<String>(&options, "model")?;
-        let kbd_layout = extract_with_error::<String>(&options, "layout")?;
-        let kbd_variant = extract_with_error::<String>(&options, "variant")?;
-        let kbd_options = extract_with_error::<String>(&options, "options")?;
-
-        let transformer = XKB_TRANSFORMER_REGISTRY
-            .get(&TransformerParams::new(kbd_model, kbd_layout, kbd_variant, kbd_options))
-            .map_err(err_to_py)?;
-
-        let key = parse_key(&key, Some(&transformer)).map_err(|err| {
-            PyRuntimeError::new_err(format!("failed to parse key '{}'", ApplicationError::KeyParse(err.to_string()),))
-        })?;
-
-        let id = Uuid::new_v4();
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel(64);
-        let state = Arc::new(Mutex::new(State::new(name, transformer, key)));
-        let link = Arc::new(MapperLink::new(id, ev_tx.clone(), state.clone()));
-
-        {
-            let state = state.clone();
-            get_runtime().spawn(async move {
-                loop {
-                    let ev = ev_rx.recv().await;
-                    match ev {
-                        Some(ev) => handle(state.clone(), ev).await,
-                        None => return,
-                    }
-                }
-            });
+impl ModifierMapperCore {
+    fn release_tap(&mut self) {
+        if self.tap_key_held {
+            self.tap_key_held = false;
+            self.engine.emitter.release(HolderId::Detached, self.trigger);
         }
-
-        let _link = link.clone();
-        let _self = Py::new(py, Self { id, link, ev_tx, state })?;
-        _link.py_object.set(Arc::new(_self.clone_ref(py).into_any()));
-        Ok(_self)
     }
 
-    pub fn map(&mut self, py: Python, from: String, to: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let from = parse_key_action_with_mods(&from, Some(&state.transformer)).map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "mapping error on the 'from' side:\n{}",
-                ApplicationError::KeyParse(err.to_string()),
-            ))
-        })?;
-
-        if let Ok(to) = to.extract::<String>(py) {
-            let to = parse_key_sequence(&to, Some(&state.transformer)).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::KeySequenceParse(err.to_string()),
-                ))
-            })?;
-
-            drop(state);
-            self._map_key(from, to)?;
-            return Ok(());
-        }
-
-        let is_callable = to.bind(py).is_callable();
-
-        if is_callable {
-            drop(state);
-            self._map_callback(from, to)?;
-            return Ok(());
-        }
-
-        Err(ApplicationError::NotCallable.into())
-    }
-
-    pub fn map_key(&mut self, from: String, to: String) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let from = parse_key_action_with_mods(&from, Some(&state.transformer)).map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "mapping error on the 'from' side:\n{}",
-                ApplicationError::KeyParse(err.to_string()),
-            ))
-        })?;
-
-        let to = parse_key_action_with_mods(&to, Some(&state.transformer)).map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "mapping error on the 'to' side:\n{}",
-                ApplicationError::KeyParse(err.to_string()),
-            ))
-        })?;
-
-        drop(state);
-        self._map_key(from, vec![to])?;
-        Ok(())
-    }
-
-    pub fn map_click(&mut self, py: Python, to: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-
-        if let Ok(to) = to.extract::<String>(py) {
-            let to = parse_key_sequence(&to, Some(&state.transformer)).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::KeySequenceParse(err.to_string()),
-                ))
-            })?;
-
-            // let mut seq: Vec<RuntimeKeyActionDepr> =
-            // to.to_key_actions().into_iter().map(|action| RuntimeKeyActionDepr::KeyAction(action)).collect();
-            state.click_action = Some(RuntimeAction::ActionSequence(to.to_key_actions_with_mods()));
-            // TODO release resotre here needed?
-
-            return Ok(());
-        }
-
-        let is_callable = to.bind(py).is_callable();
-
-        if is_callable {
-            // TODO check flags field (1)
-            state.click_action = Some(RuntimeAction::PythonCallback(Arc::new(to)));
-            return Ok(());
-        }
-
-        Err(ApplicationError::NotCallable.into())
-    }
-
-    pub fn map_fallback(&mut self, py: Python, handler: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        if !handler.bind(py).is_callable() {
-            return Err(ApplicationError::NotCallable.into());
-        }
-        state.fallback_handler = Some(Arc::new(handler));
-        Ok(())
-    }
-
-    pub fn nop(&mut self, from: String) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let from = parse_key_action_with_mods(&from, Some(&state.transformer)).map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "mapping error on the 'from' side:\n{}",
-                ApplicationError::KeyParse(err.to_string()),
-            ))
-        })?;
-
-        match from {
-            ParsedKeyAction::KeyAction(from) => {
-                state.mappings.insert(from, RuntimeAction::NOP);
-            }
-            ParsedKeyAction::KeyClickAction(from) => {
-                for value in 0..=2 {
-                    let from = KeyActionWithMods::new(from.key, value, from.modifiers);
-                    state.mappings.insert(from, RuntimeAction::NOP);
+    async fn run(&mut self, shared: &Arc<ModifierMapperLink>, action: RuntimeAction, value: i32) {
+        match action {
+            RuntimeAction::NOP => {}
+            RuntimeAction::ActionSequence(seq) => self.engine.emitter.emit_seq(&seq),
+            RuntimeAction::Hold(dst) => self.engine.emitter.emit_seq(&[
+                KeyActionWithMods::new(dst.key, 1, dst.modifiers),
+                KeyActionWithMods::new(dst.key, 0, dst.modifiers),
+            ]),
+            RuntimeAction::PythonCallback(cb) => {
+                shared.flush(self.engine.emitter.take_output());
+                let info = CallInfo {
+                    node_id: shared.id,
+                    node_name: shared.name.clone(),
+                    key: callback_key_name(&self.trigger, self.engine.input.held_modifiers(), &shared.transformer),
+                    state: state_name(value).to_string(),
+                    value: None,
+                    extra: vec![],
+                };
+                match callback::call(cb, info, shared.transformer.clone()).await {
+                    CallbackReturn::Seq(seq) => self.engine.emitter.emit_seq(&seq),
+                    // forwarding the trigger itself isn't meaningful here
+                    CallbackReturn::PassThrough | CallbackReturn::Nothing => {}
                 }
             }
-            ParsedKeyAction::Action(_) => {
-                return Err(ApplicationError::NonButton.into_py());
-            }
         }
-        Ok(())
     }
 
-    #[pyo3(signature = (existing=None))]
-    pub fn snapshot(
-        &self,
-        py: Python,
-        existing: Option<&ModifierMapperSnapshot>,
-    ) -> PyResult<Option<ModifierMapperSnapshot>> {
-        let mut state = self.state.blocking_lock();
-        if let Some(existing) = existing {
-            state.mappings = existing.mappings.clone();
-            state.click_action = existing.click_action.clone();
-            state.fallback_handler = existing.fallback_handler.clone();
-            return Ok(None);
-        }
-        Ok(Some(ModifierMapperSnapshot {
-            mappings: state.mappings.clone(),
-            click_action: state.click_action.clone(),
-            fallback_handler: state.fallback_handler.clone(),
-        }))
-    }
-
-    pub fn link_to(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_link_to(target)
-    }
-
-    pub fn unlink_to(&mut self, py: Python, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to(target)
-    }
-
-    pub fn unlink_to_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to_all();
-    }
-
-    pub fn link_from(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_link_from(target)
-    }
-
-    pub fn unlink_from(&mut self, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from(target)
-    }
-
-    pub fn unlink_from_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from_all();
-    }
-
-    pub fn unlink_all(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
-
-    pub fn insert_before(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_insert_before(target)
-    }
-
-    pub fn insert_after(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_insert_after(target)
-    }
-
-    pub fn name(&self) -> String {
-        self.state.blocking_lock().name.clone()
-    }
-
-    pub fn next(&self, py: Python) -> Vec<PyObject> {
-        self.link.next().into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn prev(&self, py: Python) -> Vec<PyObject> {
-        self.link.prev().into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn reset(&mut self) {
-        self.state.blocking_lock().mappings.clear();
-    }
-
-    pub fn send(&mut self, val: String) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let actions = parse_key_sequence(val.as_str(), Some(&state.transformer))
-            .map_err(|err| ApplicationError::KeySequenceParse(err.to_string()).into_py())?
-            .to_key_actions();
-        for action in actions {
-            self.ev_tx.try_send(InputEvent::Raw(action.to_input_ev())).expect(&TooManyEvents.to_string());
-        }
-        Ok(())
-    }
-}
-
-impl ModifierMapper {
-    fn _map_callback(&mut self, from: ParsedKeyAction, to: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let to = Arc::new(to);
-        match from {
-            ParsedKeyAction::KeyAction(from) => {
-                state.mappings.insert(from, RuntimeAction::PythonCallback(to));
-            }
-            ParsedKeyAction::KeyClickAction(from) => {
-                state.mappings.insert(from.to_key_action_with_mods(1), RuntimeAction::PythonCallback(to.clone()));
-                state.mappings.insert(from.to_key_action_with_mods(0), RuntimeAction::PythonCallback(to.clone()));
-                state.mappings.insert(from.to_key_action_with_mods(2), RuntimeAction::PythonCallback(to));
-            }
-            ParsedKeyAction::Action(_) => {
-                return Err(ApplicationError::NonButton.into());
-            }
-        }
-
-        Ok(())
-    }
-
-    fn _map_key(&mut self, from: ParsedKeyAction, mut to: Vec<ParsedKeyAction>) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        match from {
-            ParsedKeyAction::KeyAction(from) => {
-                if to.len() == 1 {
-                    let to = to.remove(0);
-                    match to {
-                        // key action to click
-                        ParsedKeyAction::KeyClickAction(to) => {
-                            let mapping = map_action_to_click(&from, &to);
-                            state.mappings.insert(mapping.0, mapping.1);
-                        }
-                        // key action to key action
-                        ParsedKeyAction::KeyAction(to) => {
-                            let mapping = map_action_to_action(&from, &to);
-                            state.mappings.insert(mapping.0, mapping.1);
-                        }
-                        // key action to action
-                        ParsedKeyAction::Action(to) => {
-                            let mapping = map_action_to_action(&from, &to.to_key_action_with_mods(Default::default()));
-                            state.mappings.insert(mapping.0, mapping.1);
-                        }
-                    }
-                    return Ok(());
-                }
-
-                // action to seq
-                let mapping = map_action_to_seq(from, to);
-                state.mappings.insert(mapping.0, mapping.1);
-            }
-            ParsedKeyAction::KeyClickAction(from) => {
-                if to.len() == 1 {
-                    match to.remove(0) {
-                        // click to click
-                        ParsedKeyAction::KeyClickAction(to) => {
-                            let mappings = map_click_to_click(&from, &to);
-
-                            IntoIterator::into_iter(mappings).for_each(|(from, to)| {
-                                state.mappings.insert(from, to);
-                            });
-                        }
-                        // click to key action
-                        ParsedKeyAction::KeyAction(to) => {
-                            let mappings = map_click_to_action(&from, &to);
-                            IntoIterator::into_iter(mappings).for_each(|(from, to)| {
-                                state.mappings.insert(from, to);
-                            });
-                        }
-                        // click to action
-                        ParsedKeyAction::Action(to) => {
-                            let to = to.to_key_action_with_mods(Default::default());
-                            let mappings = map_click_to_action(&from, &to);
-                            IntoIterator::into_iter(mappings).for_each(|(from, to)| {
-                                state.mappings.insert(from, to);
-                            });
-                        }
-                    };
-                    return Ok(());
-                }
-
-                // click to seq
-                let mappings = map_click_to_seq(from, to);
-                IntoIterator::into_iter(mappings).for_each(|(from, to)| {
-                    state.mappings.insert(from, to);
-                });
-            }
-            ParsedKeyAction::Action(_) => {
-                return Err(ApplicationError::NonButton.into());
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for ModifierMapper {
-    fn drop(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
-}
-
-#[derive(Clone, derive_new::new)]
-pub struct MapperLink {
-    id: Uuid,
-    ev_tx: Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
-    #[new(default)]
-    py_object: OnceLock<Arc<PyObject>>,
-}
-
-impl LinkSrc for MapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_to(&self, node: Arc<dyn LinkDst>) -> Result<()> {
-        self.state.blocking_lock().next.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_to(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().next.remove(id).is_some())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let mut state = self.state.blocking_lock();
-        state.next.drain().map(|(_, v)| v).collect()
-    }
-    fn next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let state = self.state.blocking_lock();
-        state.next.values().cloned().collect()
-    }
-}
-
-impl LinkDst for MapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()> {
-        self.state.blocking_lock().prev.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().prev.remove(id).is_some())
-    }
-    fn send(&self, ev: InputEvent) -> Result<()> {
-        self.ev_tx.try_send(ev).map_err(|err| ApplicationError::TooManyEvents.into_py())?;
-        Ok(())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let mut state = self.state.blocking_lock();
-        state.prev.drain().map(|(_, v)| v).collect()
-    }
-    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let state = self.state.blocking_lock();
-        state.prev.values().cloned().collect()
-    }
-}
-
-#[pyclass]
-pub struct ModifierMapperSnapshot {
-    mappings: Mappings,
-    click_action: Option<RuntimeAction>,
-    fallback_handler: Option<Arc<PyObject>>,
-}
-
-async fn handle(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
-    let mut state = _state.lock().await;
-    let ev = match &raw_ev {
-        InputEvent::Raw(ev) => ev,
-    };
-
-    match ev {
-        EvdevInputEvent { event_code: EventCode::EV_KEY(key), value, .. }
-            if EventCode::EV_KEY(*key) == state.key.event_code =>
-        {
-            let event_code = EventCode::EV_KEY(*key);
-            let surpressed = state.surpressed;
-            state.surpressed = false;
-
-            match value {
-                0 => {
-                    state.active = false;
-
-                    // up action on modifier
-                    let mut from_key_action =
-                        KeyActionWithMods { key: state.key.clone(), value: 0, modifiers: KeyModifierFlags::new() };
-
-                    if let Some(runtime_action) = state.mappings.get(&from_key_action) {
-                        match runtime_action {
-                            RuntimeAction::ActionSequence(seq) => {
-                                let mode = get_mode(&state.mappings, &from_key_action, seq);
-                                handle_seq(seq, &state.modifiers, &state.next, mode);
-                            }
-                            RuntimeAction::PythonCallback(handler) => {
-                                handle_callback(
-                                    &ev,
-                                    handler.clone(),
-                                    Some(python_callback_args(
-                                        &event_code,
-                                        &state.modifiers,
-                                        *value,
-                                        &state.transformer,
-                                    )),
-                                    state.transformer.clone(),
-                                    &state.modifiers.clone(),
-                                    state.next.values().cloned().collect(),
-                                    state,
-                                )
-                                .await;
-                                state = _state.lock().await;
-                            }
-                            _ => {}
-                        };
-                    }
-
-                    // other keys were not pressed pressed
-                    if !surpressed {
-                        if let Some(runtime_action) = &state.click_action {
-                            match runtime_action {
-                                RuntimeAction::ActionSequence(seq) => {
-                                    // let mode = get_mode(&state.mappings, &from_key_action, seq);
-                                    // handle_seq(seq, &state.modifiers, &state.next, mode);
-
-                                    // let compatible = is_mapping_compatible(&state.mappings, &key_action, seq);
-                                    // println!("{:?}", (seq));
-
-                                    send_seq(seq, None, None, &state.next);
-                                }
-                                RuntimeAction::PythonCallback(handler) => {
-                                    handle_callback(
-                                        &ev,
-                                        handler.clone(),
-                                        Some(python_callback_args(
-                                            &event_code,
-                                            &state.modifiers,
-                                            *value,
-                                            &state.transformer,
-                                        )),
-                                        state.transformer.clone(),
-                                        &state.modifiers.clone(),
-                                        state.next.values().cloned().collect(),
-                                        state,
-                                    )
-                                    .await;
-                                    state = _state.lock().await;
-                                }
-                                _ => {}
-                            };
-                        } else {
-                            state.next.send_all(InputEvent::Raw(state.key.to_input_ev(1)));
-                            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                            state.next.send_all(InputEvent::Raw(state.key.to_input_ev(0)));
-                        }
-                    }
-                }
-                1 => {
-                    state.active = true;
-                    state.surpressed = false;
-
-                    let mut from_key_action =
-                        KeyActionWithMods { key: state.key.clone(), value: 1, modifiers: KeyModifierFlags::new() };
-
-                    if let Some(runtime_action) = state.mappings.get(&from_key_action) {
-                        match runtime_action {
-                            RuntimeAction::ActionSequence(seq) => {
-                                let mode = get_mode(&state.mappings, &from_key_action, seq);
-                                handle_seq(seq, &state.modifiers, &state.next, mode);
-                            }
-                            RuntimeAction::PythonCallback(handler) => {
-                                handle_callback(
-                                    &ev,
-                                    handler.clone(),
-                                    Some(python_callback_args(
-                                        &event_code,
-                                        &state.modifiers,
-                                        *value,
-                                        &state.transformer,
-                                    )),
-                                    state.transformer.clone(),
-                                    &state.modifiers.clone(),
-                                    state.next.values().cloned().collect(),
-                                    state,
-                                )
-                                .await;
-                            }
-                            _ => {}
-                        };
-                    }
-                }
-                2 => {
-                    // TODO on repeat
-                }
-                _ => unreachable!(),
-            }
+    async fn handle_trigger(&mut self, shared: &Arc<ModifierMapperLink>, src: SourceId, value: i32) {
+        self.engine.emitter.source = src;
+        let edge = self.engine.input.update(src, self.trigger, value);
+        if edge == Edge::Spurious {
             return;
         }
-        _ => {}
-    };
-
-    match ev {
-        EvdevInputEvent { event_code: EventCode::EV_KEY(key), value, .. } => {
-            let event_code = EventCode::EV_KEY(*key);
-
-            // regular modifiers always pass through and don't surpress the click action, so that
-            // e.g. "tab down, shift down, tab up" still emits shift+tab
-            let key_obj = Key { event_code };
-            if key_obj.is_modifier()
-                && !state.mappings.contains_key(&KeyActionWithMods {
-                    key: key_obj,
-                    value: *value,
-                    modifiers: state.modifiers,
-                })
-            {
-                // only track mods pressed while active, matching the previous lookup behavior
-                if state.active || *value == 0 {
-                    state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
-                }
-                state.modded_keys.remove(key);
-                state.unmodded_keys.remove(key);
-                state.next.send_all(raw_ev);
-                return;
-            }
-
-            if state.active {
-                // if marked as "not modded" from before, pass through
-                if state.unmodded_keys.contains(key) {
-                    if *value == 0 {
-                        state.unmodded_keys.remove(key);
-                    }
-                    state.next.send_all(raw_ev);
-                    return;
-                } else {
-                    if *value == 0 {
-                        state.modded_keys.remove(key);
-                    }
-                    if *value == 1 {
-                        state.modded_keys.insert(key.clone());
-                        state.surpressed = true;
-                    }
-                }
-            } else {
-                // if still modded from before, use mappings
-                if state.modded_keys.contains(key) {
-                    if *value == 0 {
-                        state.modded_keys.remove(key);
-                    }
-                } else {
-                    if *value == 0 {
-                        state.unmodded_keys.remove(key);
-                    }
-                    if *value == 1 {
-                        state.unmodded_keys.insert(key.clone());
-                    }
-                    state.next.send_all(raw_ev);
-                    return;
+        match value {
+            1 => {
+                self.trigger_down = true;
+                self.tap_pending = true;
+                let action = lock(&shared.table)
+                    .mappings
+                    .get(&KeyActionWithMods::new(self.trigger, 1, crate::modifier::ModifierPattern::EMPTY))
+                    .cloned();
+                if let Some(action) = action {
+                    self.run(shared, action, 1).await;
                 }
             }
-
-            let from_key_action = KeyActionWithMods {
-                key: Key { event_code: ev.event_code },
-                value: ev.value,
-                modifiers: state.modifiers,
-            };
-
-            if let Some(runtime_action) = state.mappings.get(&from_key_action) {
-                // handle mapping if it exists
-                match runtime_action {
-                    RuntimeAction::ActionSequence(seq) => {
-                        let mode = get_mode(&state.mappings, &from_key_action, seq);
-                        handle_seq(seq, &state.modifiers, &state.next, mode);
-                    }
-                    RuntimeAction::PythonCallback(handler) => {
-                        handle_callback(
-                            &ev,
-                            handler.clone(),
-                            Some(python_callback_args(&event_code, &state.modifiers, *value, &state.transformer)),
-                            state.transformer.clone(),
-                            &state.modifiers.clone(),
-                            state.next.values().cloned().collect(),
-                            state,
-                        )
-                        .await;
-                        return;
-                    }
-                    _ => {}
+            0 => {
+                self.trigger_down = false;
+                let (action, click) = {
+                    let table = lock(&shared.table);
+                    (
+                        table
+                            .mappings
+                            .get(&KeyActionWithMods::new(self.trigger, 0, crate::modifier::ModifierPattern::EMPTY))
+                            .cloned(),
+                        table.click_action.clone(),
+                    )
                 };
-
-                return;
+                if let Some(action) = action {
+                    self.run(shared, action, 0).await;
+                }
+                if std::mem::take(&mut self.tap_pending) {
+                    match click {
+                        Some(click) => self.run(shared, click, 0).await,
+                        None => {
+                            // tap the trigger key itself, held briefly so applications register it
+                            self.release_tap();
+                            self.engine.emitter.press(HolderId::Detached, self.trigger);
+                            self.tap_key_held = true;
+                            self.timer_id += 1;
+                            start_timer(&shared.tx, TAP_HOLD, self.timer_id);
+                        }
+                    }
+                }
             }
-
-            let args = Some(python_callback_args(&event_code, &state.modifiers, *value, &state.transformer));
-            state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
-
-            if let Some(handler) = state.fallback_handler.as_ref() {
-                handle_callback(
-                    &ev,
-                    handler.clone(),
-                    args,
-                    state.transformer.clone(),
-                    &state.modifiers.clone(),
-                    state.next.values().cloned().collect(),
-                    state,
-                )
-                .await;
-                return;
-            }
+            // repeats of the trigger do nothing (and don't cancel the pending tap)
+            _ => {}
         }
-        _ => {}
+        self.engine.emitter.settle();
     }
-
-    state.next.send_all(raw_ev);
 }
 
-async fn handle_action_python_callback<'a>(
-    ev: &EvdevInputEvent,
-    mut state: MutexGuard<'a, State>,
-    handler: &Arc<PyObject>,
-    args: Option<Vec<PythonArgument>>,
-) {
-    let transformer = state.transformer.clone();
-    let next = state.next.values().cloned().collect();
-    drop(state);
-    run_python_handler(handler.clone(), args, ev.clone(), transformer, next).await;
+impl NodeCore for ModifierMapperCore {
+    type Table = ModifierMapperTable;
+
+    fn handle<'a>(&'a mut self, shared: &'a Arc<ModifierMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            match msg {
+                NodeMsg::Event(InputEvent::Raw(ev), src) => match ev.event_code {
+                    EventCode::EV_KEY(_) => {
+                        let key = Key { event_code: ev.event_code };
+                        // a pending tap of the trigger is released before anything else happens
+                        if self.tap_key_held {
+                            self.timer_id += 1;
+                            self.release_tap();
+                        }
+                        if key == self.trigger {
+                            self.handle_trigger(shared, src, ev.value).await;
+                            return;
+                        }
+                        if ev.value == 1 && self.trigger_down && !key.is_modifier() {
+                            self.tap_pending = false;
+                        }
+                        let enabled = self.trigger_down;
+                        self.engine.handle_key(shared, src, key, ev.value, enabled).await;
+                    }
+                    _ => {
+                        self.engine.emitter.source = src;
+                        self.engine.emitter.passthrough_other(ev)
+                    }
+                },
+                NodeMsg::SourceGone(src) => {
+                    if self.engine.input.held_by(src).contains(&self.trigger) {
+                        self.handle_trigger(shared, src, 0).await;
+                    }
+                    let enabled = self.trigger_down;
+                    self.engine.source_gone(shared, src, enabled).await;
+                }
+                NodeMsg::Control(Control::Timer(id), _) => {
+                    if id == self.timer_id {
+                        self.release_tap();
+                    }
+                }
+                NodeMsg::Control(c, _) => {
+                    if matches!(c, Control::Reset | Control::ReleaseAll) {
+                        self.tap_key_held = false;
+                    }
+                    if matches!(c, Control::Reset) {
+                        self.tap_pending = false;
+                        // the trigger stays physically held but no longer acts as a modifier until pressed again
+                        self.trigger_down = false;
+                    }
+                    self.engine.control(&c);
+                }
+            }
+        })
+    }
+
+    fn snapshot(&self, seq: u64) -> NodeSnapshot {
+        self.engine
+            .snapshot(seq, NodeExtra::ModifierMapper { trigger_down: self.trigger_down, tap_pending: self.tap_pending })
+    }
+
+    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
+        self.engine.emitter.take_output()
+    }
+
+    fn recover(&mut self) {
+        self.engine.recover();
+    }
+}
+
+fn make_handle(py: Python, link: Arc<ModifierMapperLink>) -> PyResult<PyObject> {
+    Ok(Py::new(py, ModifierMapper { link })?.into_any())
+}
+
+crate::node_pymethods! {
+#[pymethods]
+impl ModifierMapper {
+    /// `ModifierMapper(key, *, name=None, model=None, layout=None, variant=None, options=None)`: `key` is the
+    /// trigger key (a plain key such as `"tab"` or `"capslock"`).
+    #[new]
+    #[pyo3(signature = (key, *, name = None, model = None, layout = None, variant = None, options = None, modifier_scope = "shared"))]
+    #[allow(clippy::too_many_arguments)] // Python keyword arguments
+    pub fn new(
+        py: Python,
+        key: &str,
+        name: Option<String>,
+        model: Option<String>,
+        layout: Option<String>,
+        variant: Option<String>,
+        options: Option<String>,
+        modifier_scope: &str,
+    ) -> PyResult<Py<Self>> {
+        let scope = ModifierScope::parse(modifier_scope)?;
+        let name = node_name(name, "ModifierMapper", &ID_COUNTER);
+        let transformer = transformer_from(model, layout, variant, options)?;
+        let trigger = parse_key(key, Some(&transformer)).map_err(parse_anyhow_to_py)?;
+        let (link, rx) = ModifierMapperLink::new(name, transformer, make_handle);
+        let core = ModifierMapperCore {
+            engine: KeyEngine::new(false, scope),
+            trigger,
+            trigger_down: false,
+            tap_pending: false,
+            timer_id: 0,
+            tap_key_held: false,
+        };
+        spawn_task(&link, rx, core);
+        super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);
+        let obj = Py::new(py, ModifierMapper { link: link.clone() })?;
+        link.set_handle(py, obj.bind(py).as_any());
+        Ok(obj)
+    }
+
+    /// Map `src` to `dst` while the trigger key is held (same syntax and semantics as `Mapper.map`).
+    pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
+        let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let dst = parse_destination(dst, &self.link.transformer)?;
+        insert_mapping(&mut lock(&self.link.table).mappings, src, dst)
+    }
+
+    /// Map a key to a single key action while the trigger is held (see `Mapper.map_key`).
+    pub fn map_key(&self, src: &str, dst: &str) -> PyResult<()> {
+        let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        let dst = parse_key_action_with_mods(dst, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        insert_mapping(&mut lock(&self.link.table).mappings, src, Destination::Seq(vec![dst]))
+    }
+
+    /// What tapping the trigger alone does: a key sequence string or a callable `callback(key, state)` (called
+    /// with state `"up"`). Default: tap the trigger key.
+    pub fn map_click(&self, dst: &Bound<PyAny>) -> PyResult<()> {
+        let action = match parse_destination(dst, &self.link.transformer)? {
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
+        };
+        lock(&self.link.table).click_action = Some(action);
+        Ok(())
+    }
+
+    /// Call `handler(key, state)` for keys pressed while the trigger is held that have no mapping.
+    pub fn map_fallback(&self, handler: &Bound<PyAny>) -> PyResult<()> {
+        lock(&self.link.table).fallback_handler = Some(Callback::new(handler)?);
+        Ok(())
+    }
+
+    /// Make `src` do nothing while the trigger is held.
+    pub fn nop(&self, src: &str) -> PyResult<()> {
+        let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
+        insert_nop(&mut lock(&self.link.table).mappings, src)
+    }
+
+    /// Mapping snapshot (see `Mapper.snapshot`).
+    #[pyo3(signature = (existing = None))]
+    pub fn snapshot(&self, existing: Option<&ModifierMapperSnapshot>) -> Option<ModifierMapperSnapshot> {
+        let mut table = lock(&self.link.table);
+        if let Some(existing) = existing {
+            *table = existing.table.clone();
+            return None;
+        }
+        Some(ModifierMapperSnapshot { table: table.clone() })
+    }
+}
+}
+
+/// Opaque mapping snapshot returned by `ModifierMapper.snapshot()`.
+#[pyclass(module = "map2", name = "ModifierMapperSnapshot")]
+pub struct ModifierMapperSnapshot {
+    table: ModifierMapperTable,
 }

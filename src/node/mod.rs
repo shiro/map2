@@ -1,17 +1,22 @@
 mod chord_mapper;
+mod engine;
 mod mapper;
-mod mapper_util;
 mod mapping_functions;
 mod modifier_mapper;
-mod reader;
+pub mod reader;
 mod suffix_tree;
 mod text_mapper;
-mod watcher;
-mod writer;
+pub mod watcher;
+pub mod writer;
 
+pub mod callback;
 pub mod routing;
+pub mod shell;
+pub mod state;
+pub mod state_py;
 
 use routing::*;
+pub use routing::{LinkDst, LinkSrc};
 
 pub use chord_mapper::ChordMapper;
 pub use mapper::{KeyMapperSnapshot, Mapper, MapperLink};
@@ -23,4 +28,7 @@ pub use reader::Reader;
 pub use watcher::Watcher;
 pub use writer::Writer;
 
-use mapper_util::*;
+/// Registers module-level functions of the node layer (`map2.reset_all`).
+pub fn register(m: &pyo3::Bound<pyo3::types::PyModule>) -> pyo3::PyResult<()> {
+    shell::register(m)
+}

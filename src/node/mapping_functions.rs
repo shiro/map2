@@ -1,163 +1,94 @@
+//! Mapping tables of Mapper and ModifierMapper and how parsed mappings are stored in them.
+
+use std::sync::Arc;
+
 use pyo3::prelude::*;
 
-use super::*;
+use super::callback::Callback;
 use crate::*;
 
 #[derive(Clone, Debug)]
-pub enum RuntimeKeyActionSequenceAction {
-    KeyAction(KeyActionWithMods),
-    SyncModifiers,
-}
-
-#[derive(Clone, Debug)]
 pub enum RuntimeAction {
+    /// emitted as a sequence (taps, `{x down}`, ...)
     ActionSequence(Vec<KeyActionWithMods>),
-    // flags are used to release modifiers in the trigger
-    PythonCallback(Arc<PyObject>),
+    PythonCallback(Arc<Callback>),
     NOP,
+    /// hold `key` (with modifiers) while the trigger key is held: down presses it, repeat repeats it, up releases it
+    Hold(KeyClickActionWithMods),
 }
 
-pub type Mapping = (KeyActionWithMods, RuntimeAction);
 pub type Mappings = HashMap<KeyActionWithMods, RuntimeAction>;
 
-pub fn map_action_to_seq(from: KeyActionWithMods, to: Vec<ParsedKeyAction>) -> Mapping {
-    (from, RuntimeAction::ActionSequence(to.to_key_actions_with_mods()))
+/// What a mapping source maps to.
+pub enum Destination {
+    Seq(Vec<ParsedKeyAction>),
+    Callback(Arc<Callback>),
 }
 
-pub fn map_action_to_click(from: &KeyActionWithMods, to: &KeyClickActionWithMods) -> Mapping {
-    (
-        from.clone(),
-        RuntimeAction::ActionSequence(vec![
-            KeyActionWithMods::new(to.key, TYPE_DOWN, to.modifiers),
-            KeyActionWithMods::new(to.key, TYPE_UP, to.modifiers),
-        ]),
+fn non_button() -> PyErr {
+    pyo3::exceptions::PyValueError::new_err(
+        "a mapping source must be a key (optionally with modifiers and a state), not a relative/absolute motion",
     )
 }
 
-pub fn map_action_to_action(from: &KeyActionWithMods, to: &KeyActionWithMods) -> Mapping {
-    (from.clone(), RuntimeAction::ActionSequence(vec![*to]))
-}
-
-pub fn map_click_to_seq(from: KeyClickActionWithMods, to: Vec<ParsedKeyAction>) -> [Mapping; 3] {
-    let down_mapping = (
-        KeyActionWithMods { key: from.key, value: TYPE_DOWN, modifiers: from.modifiers.clone() },
-        RuntimeAction::ActionSequence(to.to_key_actions_with_mods()),
-    );
-
-    // stub up and repeat, click only triggers sequence on down press
-    let up_mapping =
-        (KeyActionWithMods { key: from.key, value: TYPE_UP, modifiers: from.modifiers.clone() }, RuntimeAction::NOP);
-    let repeat_mapping = (
-        KeyActionWithMods { key: from.key, value: TYPE_REPEAT, modifiers: from.modifiers.clone() },
-        RuntimeAction::NOP,
-    );
-    [down_mapping, up_mapping, repeat_mapping]
-}
-
-pub fn map_click_to_click(from: &KeyClickActionWithMods, to: &KeyClickActionWithMods) -> [Mapping; 3] {
-    [
-        (
-            KeyActionWithMods { key: from.key, value: TYPE_DOWN, modifiers: from.modifiers.clone() },
-            RuntimeAction::ActionSequence(vec![KeyActionWithMods::new(to.key, TYPE_DOWN, to.modifiers)]),
-        ),
-        (
-            KeyActionWithMods { key: from.key, value: TYPE_REPEAT, modifiers: from.modifiers.clone() },
-            RuntimeAction::ActionSequence(vec![KeyActionWithMods::new(to.key, TYPE_REPEAT, to.modifiers)]),
-        ),
-        (
-            KeyActionWithMods { key: from.key, value: TYPE_UP, modifiers: from.modifiers.clone() },
-            RuntimeAction::ActionSequence(vec![KeyActionWithMods::new(to.key, TYPE_UP, to.modifiers)]),
-        ),
-    ]
-}
-
-pub fn map_click_to_action(from: &KeyClickActionWithMods, to: &KeyActionWithMods) -> [Mapping; 3] {
-    [
-        (
-            KeyActionWithMods { key: from.key, value: TYPE_DOWN, modifiers: from.modifiers.clone() },
-            RuntimeAction::ActionSequence(vec![KeyActionWithMods::new(to.key, TYPE_DOWN, to.modifiers)]),
-        ),
-        // stub up and repeat, click only triggers action on down press
-        (KeyActionWithMods { key: from.key, value: TYPE_UP, modifiers: from.modifiers.clone() }, RuntimeAction::NOP),
-        (
-            KeyActionWithMods { key: from.key, value: TYPE_REPEAT, modifiers: from.modifiers.clone() },
-            RuntimeAction::NOP,
-        ),
-    ]
-}
-
-pub fn send_sync_modifiers<Next: SubscriberHashmapExt>(
-    from_flags: &KeyModifierFlags,
-    to_flags: &KeyModifierFlags,
-    next: &Next,
-) {
-    let mut output_events = vec![];
-
-    // first release, then press
-    for value in [0, 1] {
-        for (from, to, key) in [
-            (from_flags.left_ctrl, to_flags.left_ctrl, KEY_LEFTCTRL),
-            (from_flags.right_ctrl, to_flags.right_ctrl, KEY_RIGHTCTRL),
-            (from_flags.left_shift, to_flags.left_shift, KEY_LEFTSHIFT),
-            (from_flags.right_shift, to_flags.right_shift, KEY_RIGHTSHIFT),
-            (from_flags.left_alt, to_flags.left_alt, KEY_LEFTALT),
-            (from_flags.right_alt, to_flags.right_alt, KEY_RIGHTALT),
-            (from_flags.left_meta, to_flags.left_meta, KEY_LEFTMETA),
-            (from_flags.right_meta, to_flags.right_meta, KEY_RIGHTMETA),
-        ] {
-            if value == 0 && from && !to {
-                output_events.push(KeyAction { key: key.into(), value });
-            }
-            if value == 1 && !from && to {
-                output_events.push(KeyAction { key: key.into(), value });
+/// Inserts a parsed mapping. A key without state (`"a"`) maps all of down/repeat/up:
+/// - to a single key (`"b"`): `b` is held while `a` is held (repeat repeats `b`);
+/// - to a sequence or a key state: the sequence runs on down, repeat/up do nothing;
+/// - to a callback: the callback runs on every state.
+pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destination) -> PyResult<()> {
+    match src {
+        ParsedKeyAction::Action(_) => return Err(non_button()),
+        ParsedKeyAction::KeyAction(src) => {
+            let action = match dst {
+                Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
+                Destination::Seq(dst) => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
+            };
+            mappings.insert(src, action);
+        }
+        ParsedKeyAction::KeyClickAction(src) => {
+            let at = |value| KeyActionWithMods::new(src.key, value, src.modifiers);
+            match dst {
+                Destination::Callback(cb) => {
+                    for value in [TYPE_DOWN, TYPE_REPEAT, TYPE_UP] {
+                        mappings.insert(at(value), RuntimeAction::PythonCallback(cb.clone()));
+                    }
+                }
+                Destination::Seq(dst) => {
+                    let down = match dst.as_slice() {
+                        [ParsedKeyAction::KeyClickAction(d)] => RuntimeAction::Hold(*d),
+                        _ => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
+                    };
+                    mappings.insert(at(TYPE_DOWN), down);
+                    mappings.insert(at(TYPE_REPEAT), RuntimeAction::NOP);
+                    mappings.insert(at(TYPE_UP), RuntimeAction::NOP);
+                }
             }
         }
     }
-
-    if output_events.len() > 0 {
-        // output_events.push(SYN_REPORT.clone());
-        output_events.push(KeyAction::new(
-            Key { event_code: evdev_rs::enums::EventCode::EV_SYN(evdev_rs::enums::EV_SYN::SYN_REPORT) },
-            0,
-        ));
-    }
-
-    for action in output_events.into_iter() {
-        let _ = next.send_all(InputEvent::Raw(action.to_input_ev()));
-    }
+    Ok(())
 }
 
-pub fn sync_modifiers(from_flags: &KeyModifierFlags, to_flags: &KeyModifierFlags) -> Vec<KeyAction> {
-    let mut output_events = vec![];
-
-    // first release, then press
-    for value in [0, 1] {
-        for (from, to, key) in [
-            (from_flags.left_ctrl, to_flags.left_ctrl, KEY_LEFTCTRL),
-            (from_flags.right_ctrl, to_flags.right_ctrl, KEY_RIGHTCTRL),
-            (from_flags.left_shift, to_flags.left_shift, KEY_LEFTSHIFT),
-            (from_flags.right_shift, to_flags.right_shift, KEY_RIGHTSHIFT),
-            (from_flags.left_alt, to_flags.left_alt, KEY_LEFTALT),
-            (from_flags.right_alt, to_flags.right_alt, KEY_RIGHTALT),
-            (from_flags.left_meta, to_flags.left_meta, KEY_LEFTMETA),
-            (from_flags.right_meta, to_flags.right_meta, KEY_RIGHTMETA),
-        ] {
-            if value == 0 && from && !to {
-                output_events.push(KeyAction { key: key.into(), value });
-            }
-            if value == 1 && !from && to {
-                output_events.push(KeyAction { key: key.into(), value });
+/// `nop(src)`: the key (or key state) does nothing.
+pub fn insert_nop(mappings: &mut Mappings, src: ParsedKeyAction) -> PyResult<()> {
+    match src {
+        ParsedKeyAction::Action(_) => return Err(non_button()),
+        ParsedKeyAction::KeyAction(src) => {
+            mappings.insert(src, RuntimeAction::NOP);
+        }
+        ParsedKeyAction::KeyClickAction(src) => {
+            for value in [TYPE_DOWN, TYPE_REPEAT, TYPE_UP] {
+                mappings.insert(KeyActionWithMods::new(src.key, value, src.modifiers), RuntimeAction::NOP);
             }
         }
     }
+    Ok(())
+}
 
-    if output_events.len() > 0 {
-        // output_events.push(SYN_REPORT.clone());
-        output_events.push(KeyAction::new(
-            Key { event_code: evdev_rs::enums::EventCode::EV_SYN(evdev_rs::enums::EV_SYN::SYN_REPORT) },
-            0,
-        ));
+/// Parses the destination of `map()`: a key sequence string or a callable.
+pub fn parse_destination(dst: &Bound<PyAny>, transformer: &crate::xkb::XKBTransformer) -> PyResult<Destination> {
+    if let Ok(s) = dst.extract::<String>() {
+        let seq = parse_key_sequence(&s, Some(transformer)).map_err(super::callback::parse_anyhow_to_py)?;
+        return Ok(Destination::Seq(seq));
     }
-
-    output_events
+    Ok(Destination::Callback(Callback::new(dst)?))
 }

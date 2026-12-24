@@ -1,76 +1,79 @@
-use nom::Slice;
+//! A trie over reversed character sequences: finds the longest mapped suffix of a text buffer.
 
-use crate::*;
+use std::collections::HashMap;
 
-pub struct SuffixTree<Value> {
-    root: HashMap<char, SuffixTreeNode<Value>>,
+#[derive(Clone)]
+struct Node<V> {
+    value: Option<V>,
+    children: HashMap<char, Node<V>>,
 }
 
-impl<Value> Default for SuffixTree<Value> {
+impl<V> Default for Node<V> {
     fn default() -> Self {
-        Self { root: HashMap::new() }
+        Self { value: None, children: HashMap::new() }
     }
 }
 
-impl<Value> SuffixTree<Value> {
-    pub fn new() -> Self {
-        Self { root: HashMap::new() }
+#[derive(Clone)]
+pub struct SuffixTree<V> {
+    root: Node<V>,
+}
+
+impl<V> Default for SuffixTree<V> {
+    fn default() -> Self {
+        Self { root: Node::default() }
+    }
+}
+
+impl<V> SuffixTree<V> {
+    pub fn insert(&mut self, key: &[char], value: V) {
+        let mut node = &mut self.root;
+        for c in key.iter().rev() {
+            node = node.children.entry(*c).or_default();
+        }
+        node.value = Some(value);
     }
 
-    pub fn insert(&mut self, key: String, value: Value) {
-        self.root.entry(key.chars().last().unwrap()).or_default().insert(&key[0..key.len() - 1], value);
-    }
-
-    pub fn get(&self, key: &String) -> Option<&Value> {
-        self.root.get(&key.chars().last().unwrap()).and_then(|x| x.get(&key[0..key.len() - 1]))
+    /// The longest key that is a suffix of `text`, as (length in chars, value).
+    pub fn longest_suffix(&self, text: &[char]) -> Option<(usize, &V)> {
+        let mut node = &self.root;
+        let mut best = None;
+        for (i, c) in text.iter().rev().enumerate() {
+            match node.children.get(c) {
+                Some(n) => node = n,
+                None => break,
+            }
+            if let Some(v) = &node.value {
+                best = Some((i + 1, v));
+            }
+        }
+        best
     }
 
     pub fn clear(&mut self) {
-        self.root.clear();
+        self.root = Node::default();
     }
 }
 
-impl<Value: Clone> Clone for SuffixTree<Value> {
-    fn clone(&self) -> Self {
-        Self { root: self.root.clone() }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub struct SuffixTreeNode<Value> {
-    value: Option<Value>,
-    children: HashMap<char, SuffixTreeNode<Value>>,
-}
-
-impl<Value> Default for SuffixTreeNode<Value> {
-    fn default() -> Self {
-        Self { value: None, children: HashMap::new() }
-    }
-}
-
-impl<Value> SuffixTreeNode<Value> {
-    pub fn new() -> Self {
-        Self { value: None, children: HashMap::new() }
+    fn chars(s: &str) -> Vec<char> {
+        s.chars().collect()
     }
 
-    pub fn insert(&mut self, key: &str, value: Value) {
-        if let Some(ch) = key.chars().last() {
-            self.children.entry(ch).or_default().insert(key.slice(0..key.len() - 1), value);
-        } else {
-            self.value = Some(value);
-        }
-    }
-
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        if let Some(ch) = key.chars().last() {
-            self.children.get(&ch).and_then(|x| x.get(key.slice(0..key.len() - 1)))
-        } else {
-            self.value.as_ref()
-        }
-    }
-}
-
-impl<Value: Clone> Clone for SuffixTreeNode<Value> {
-    fn clone(&self) -> Self {
-        Self { value: self.value.clone(), children: self.children.clone() }
+    #[test]
+    fn longest_suffix() {
+        let mut t = SuffixTree::default();
+        t.insert(&chars("lo"), 1);
+        t.insert(&chars("hello"), 2);
+        t.insert(&chars("café"), 3);
+        assert_eq!(t.longest_suffix(&chars("say hello")), Some((5, &2)));
+        assert_eq!(t.longest_suffix(&chars("yolo")), Some((2, &1)));
+        assert_eq!(t.longest_suffix(&chars("hell")), None);
+        assert_eq!(t.longest_suffix(&chars("un café")), Some((4, &3)));
+        t.clear();
+        assert_eq!(t.longest_suffix(&chars("hello")), None);
     }
 }

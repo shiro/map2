@@ -1,368 +1,371 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use pyo3::prelude::*;
+
+use super::callback::{self, CallInfo, CallbackReturn};
+use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
+use super::routing::*;
+use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task};
+use super::state::*;
 use super::suffix_tree::SuffixTree;
-use super::*;
-use crate::conversions::{extract_with_error, get_py_type};
-use crate::python::*;
-use crate::xkb::XKBTransformer;
-use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
+use crate::event::InputEvent;
+use crate::modifier::{ModifierKind, ModifierPattern};
 use crate::*;
-use nom::Slice;
-use pyo3::IntoPyObjectExt;
-use tokio::sync::Mutex;
-use tokio::sync::mpsc::Sender;
 
-type Mappings = SuffixTree<RuntimeAction>;
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+/// Maximum hotstring length and size of the typed-text buffer, in characters.
+const MAX_LEN: usize = 32;
 
-#[derive(derive_new::new)]
-struct State {
-    name: String,
-    transformer: Arc<XKBTransformer>,
-    #[new(default)]
-    prev: HashMap<Uuid, Arc<dyn LinkSrc>>,
-    #[new(default)]
-    next: HashMap<Uuid, Arc<dyn LinkDst>>,
-    #[new(default)]
-    mappings: Mappings,
-    #[new(default)]
-    modifiers: KeyModifierFlags,
-    #[new(default)]
-    window: Vec<char>,
+#[derive(Clone)]
+pub struct TextMapping {
+    pub action: RuntimeAction,
+    pub text: String,
 }
 
-#[pyclass]
+#[derive(Default, Clone)]
+pub struct TextTable {
+    pub mappings: SuffixTree<TextMapping>,
+}
+
+impl MappingTable for TextTable {
+    fn clear(&mut self) {
+        self.mappings.clear();
+    }
+}
+
+pub type TextMapperLink = NodeShared<TextTable>;
+
+/// Hotstrings: when the typed text ends with a mapped string, it is erased with backspaces and replaced by the
+/// mapping (a key sequence) or a callback `callback(text, "down")` runs. All input passes through unchanged.
+/// Typing with ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation keys and mouse buttons reset the buffer.
+///
+/// `TextMapper(*, name=None, model=None, layout=None, variant=None, options=None)`; the layout decides which
+/// characters keys type.
+#[pyclass(weakref, module = "map2")]
 pub struct TextMapper {
-    pub id: Uuid,
     pub link: Arc<TextMapperLink>,
-    ev_tx: tokio::sync::mpsc::Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
 }
 
+#[derive(Default)]
+struct TextCore {
+    input: InputTracker,
+    emitter: Emitter,
+    window: Vec<char>,
+    /// passthrough holds: key -> holder id
+    held: HashMap<Key, u64>,
+    /// held keys whose repeats are ignored (hotstring trigger, keys held across a reset)
+    swallow_repeat: std::collections::HashSet<Key>,
+    next_id: u64,
+    /// hotstring callbacks waiting for their delay: (timer id, callback, matched text)
+    pending_callbacks: std::collections::VecDeque<(u64, Arc<super::callback::Callback>, String)>,
+    timer_id: u64,
+}
+
+fn clears_buffer(key: &Key) -> bool {
+    use evdev_rs::enums::EV_KEY;
+    match key.event_code {
+        EventCode::EV_KEY(k) => {
+            matches!(
+                k,
+                EV_KEY::KEY_DELETE
+                    | EV_KEY::KEY_ENTER
+                    | EV_KEY::KEY_KPENTER
+                    | EV_KEY::KEY_ESC
+                    | EV_KEY::KEY_TAB
+                    | EV_KEY::KEY_UP
+                    | EV_KEY::KEY_DOWN
+                    | EV_KEY::KEY_LEFT
+                    | EV_KEY::KEY_RIGHT
+                    | EV_KEY::KEY_HOME
+                    | EV_KEY::KEY_END
+                    | EV_KEY::KEY_PAGEUP
+                    | EV_KEY::KEY_PAGEDOWN
+                    | EV_KEY::KEY_INSERT
+            ) || (k as u32) >= 0x100 // buttons
+        }
+        _ => false,
+    }
+}
+
+impl TextCore {
+    async fn on_key(&mut self, shared: &Arc<TextMapperLink>, src: SourceId, key: Key, value: i32) {
+        let edge = self.input.update(src, key, value);
+        match value {
+            1 => {
+                if edge != Edge::Press {
+                    return;
+                }
+                self.next_id += 1;
+                self.held.insert(key, self.next_id);
+                self.emitter.press(HolderId::Activation(self.next_id), key);
+                if !key.is_modifier() {
+                    self.record(shared, key).await;
+                }
+            }
+            0 => {
+                if edge != Edge::Release {
+                    return;
+                }
+                self.swallow_repeat.remove(&key);
+                if let Some(id) = self.held.remove(&key) {
+                    self.emitter.release(HolderId::Activation(id), key);
+                }
+            }
+            _ => {
+                if !self.swallow_repeat.contains(&key) && self.held.contains_key(&key) {
+                    self.emitter.repeat(key);
+                }
+            }
+        }
+    }
+
+    /// Records the character typed by `key` (on key down, with the modifiers held now) and fires a hotstring.
+    async fn record(&mut self, shared: &Arc<TextMapperLink>, key: Key) {
+        use evdev_rs::enums::EV_KEY;
+        let mods = self.input.held_modifiers();
+        // shortcuts aren't text; AltGr (right alt) is allowed since it types characters
+        if mods.contains_kind(ModifierKind::Ctrl)
+            || mods.contains_kind(ModifierKind::Meta)
+            || mods.contains(crate::modifier::Modifier::LeftAlt)
+        {
+            self.window.clear();
+            return;
+        }
+        if key == Key::from(EV_KEY::KEY_BACKSPACE) {
+            self.window.pop();
+            return;
+        }
+        if clears_buffer(&key) {
+            self.window.clear();
+            return;
+        }
+        let EventCode::EV_KEY(k) = key.event_code else { return };
+        let Some(ch) = shared.transformer.raw_to_char(&k, mods) else {
+            self.window.clear();
+            return;
+        };
+        self.window.push(ch);
+        if self.window.len() > MAX_LEN {
+            self.window.remove(0);
+        }
+
+        let hit = lock(&shared.table).mappings.longest_suffix(&self.window).map(|(n, m)| (n, m.clone()));
+        let Some((len, mapping)) = hit else { return };
+        self.window.clear();
+        // the trigger key is still held: don't let its auto-repeat type more characters
+        self.swallow_repeat.insert(key);
+
+        let backspace = Key::from(EV_KEY::KEY_BACKSPACE);
+        let mut erase = Vec::with_capacity(len * 2);
+        for _ in 0..len {
+            erase.push(KeyActionWithMods::new(backspace, 1, ModifierPattern::EMPTY));
+            erase.push(KeyActionWithMods::new(backspace, 0, ModifierPattern::EMPTY));
+        }
+        // emit_seq lifts held modifiers (e.g. shift) for the backspaces and restores them afterwards
+        self.emitter.emit_seq(&erase);
+
+        match mapping.action {
+            RuntimeAction::ActionSequence(seq) => self.emitter.emit_seq(&seq),
+            RuntimeAction::PythonCallback(cb) => {
+                // give applications a moment to process the backspaces before the callback runs; the node keeps
+                // processing input meanwhile (a timer, not a sleep)
+                self.timer_id += 1;
+                self.pending_callbacks.push_back((self.timer_id, cb, mapping.text.clone()));
+                super::shell::start_timer(&shared.tx, Duration::from_millis(10 * len as u64), self.timer_id);
+            }
+            RuntimeAction::Hold(dst) => self.emitter.emit_seq(&[
+                KeyActionWithMods::new(dst.key, 1, dst.modifiers),
+                KeyActionWithMods::new(dst.key, 0, dst.modifiers),
+            ]),
+            RuntimeAction::NOP => {}
+        }
+    }
+}
+
+impl TextCore {
+    async fn run_callback(&mut self, shared: &Arc<TextMapperLink>, id: u64) {
+        let Some(pos) = self.pending_callbacks.iter().position(|(i, _, _)| *i == id) else { return };
+        // callbacks run in order: anything scheduled earlier runs first
+        let due: Vec<_> = self.pending_callbacks.drain(..=pos).collect();
+        for (_, cb, text) in due {
+            shared.flush(self.emitter.take_output());
+            let info = CallInfo {
+                node_id: shared.id,
+                node_name: shared.name.clone(),
+                key: text.clone(),
+                state: "down".to_string(),
+                value: None,
+                extra: vec![("text", text)],
+            };
+            if let CallbackReturn::Seq(seq) = callback::call(cb, info, shared.transformer.clone()).await {
+                self.emitter.emit_seq(&seq);
+            }
+        }
+    }
+}
+
+impl NodeCore for TextCore {
+    type Table = TextTable;
+
+    fn handle<'a>(&'a mut self, shared: &'a Arc<TextMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            match msg {
+                NodeMsg::Event(InputEvent::Raw(ev), src) => {
+                    self.emitter.source = src;
+                    match ev.event_code {
+                        EventCode::EV_KEY(_) => {
+                            self.on_key(shared, src, Key { event_code: ev.event_code }, ev.value).await;
+                            self.emitter.settle();
+                        }
+                        _ => self.emitter.passthrough_other(ev),
+                    }
+                }
+                NodeMsg::SourceGone(src) => {
+                    self.emitter.source = src;
+                    for key in self.input.held_by(src) {
+                        self.on_key(shared, src, key, 0).await;
+                    }
+                    self.input.drop_source(src);
+                    self.emitter.settle();
+                }
+                NodeMsg::Control(c, _) => {
+                    match c {
+                        Control::Reset | Control::ReleaseAll => {
+                            self.emitter.release_all();
+                            self.held.clear();
+                            for k in self.input.held() {
+                                self.swallow_repeat.insert(k);
+                            }
+                            if matches!(c, Control::Reset) {
+                                self.window.clear();
+                                self.pending_callbacks.clear();
+                            }
+                        }
+                        Control::Press(key, mods) => {
+                            let mods = mods.resolve(self.emitter.physical_mods());
+                            for m in mods.iter() {
+                                self.emitter.press(HolderId::Script, m.key());
+                            }
+                            self.emitter.press(HolderId::Script, key);
+                        }
+                        Control::Release(key) => self.emitter.release(HolderId::Script, key),
+                        Control::Tap(key, mods) => self
+                            .emitter
+                            .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
+                        Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
+                        Control::Timer(id) => self.run_callback(shared, id).await,
+                        Control::Sync => {}
+                    }
+                    self.emitter.settle();
+                }
+            }
+        })
+    }
+
+    fn snapshot(&self, seq: u64) -> NodeSnapshot {
+        NodeSnapshot {
+            seq,
+            pressed: self.input.held(),
+            pressed_by_source: self.input.by_source(),
+            modifiers: self.input.held_modifiers(),
+            output: self.emitter.down().to_vec(),
+            active: vec![],
+            extra: NodeExtra::Text { buffer: self.window.iter().collect() },
+        }
+    }
+
+    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
+        self.emitter.take_output()
+    }
+
+    fn recover(&mut self) {
+        self.window.clear();
+        self.emitter.settle();
+    }
+}
+
+fn make_handle(py: Python, link: Arc<TextMapperLink>) -> PyResult<PyObject> {
+    Ok(Py::new(py, TextMapper { link })?.into_any())
+}
+
+crate::node_pymethods! {
 #[pymethods]
 impl TextMapper {
     #[new]
-    #[pyo3(signature = (**kwargs))]
-    pub fn new(py: Python, kwargs: Option<PyBound<PyDict>>) -> PyResult<Py<Self>> {
-        let options: HashMap<String, Bound<PyAny>> = match kwargs {
-            Some(py_dict) => py_dict.extract()?,
-            None => HashMap::new(),
-        };
-
-        let name = extract_with_error::<String>(&options, "name")?
-            .unwrap_or_else(|| format!("TextMapper {}", node_util::get_id_and_incremen(&ID_COUNTER)));
-
-        let kbd_model = extract_with_error::<String>(&options, "model")?;
-        let kbd_layout = extract_with_error::<String>(&options, "layout")?;
-        let kbd_variant = extract_with_error::<String>(&options, "variant")?;
-        let kbd_options = extract_with_error::<String>(&options, "options")?;
-
-        let transformer = XKB_TRANSFORMER_REGISTRY
-            .get(&TransformerParams::new(kbd_model, kbd_layout, kbd_variant, kbd_options))
-            .map_err(err_to_py)?;
-
-        let id = Uuid::new_v4();
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel(64);
-        let state = Arc::new(Mutex::new(State::new(name, transformer)));
-        let link = Arc::new(TextMapperLink::new(id, ev_tx.clone(), state.clone()));
-
-        {
-            let state = state.clone();
-            get_runtime().spawn(async move {
-                loop {
-                    let ev = ev_rx.recv().await;
-                    match ev {
-                        Some(ev) => handle(state.clone(), ev).await,
-                        None => return,
-                    }
-                }
-            });
-        }
-
-        let _link = link.clone();
-        let _self = Py::new(py, Self { id, link, ev_tx, state })?;
-        _link.py_object.set(Arc::new(_self.clone_ref(py).into_any()));
-        Ok(_self)
+    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None))]
+    pub fn new(
+        py: Python,
+        name: Option<String>,
+        model: Option<String>,
+        layout: Option<String>,
+        variant: Option<String>,
+        options: Option<String>,
+    ) -> PyResult<Py<Self>> {
+        let name = node_name(name, "TextMapper", &ID_COUNTER);
+        let transformer = transformer_from(model, layout, variant, options)?;
+        let (link, rx) = TextMapperLink::new(name, transformer, make_handle);
+        spawn_task(&link, rx, TextCore::default());
+        super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);
+        let obj = Py::new(py, TextMapper { link: link.clone() })?;
+        link.set_handle(py, obj.bind(py).as_any());
+        Ok(obj)
     }
 
-    pub fn map(&mut self, py: Python, from: String, to: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        if from.len() > 32 {
-            return Err(PyRuntimeError::new_err("'from' side cannot be longer than 32 character"));
+    /// Map typed text `from` (plain text, taken literally, at most 32 characters, each typeable on the node's
+    /// layout) to a key sequence string or a callable `callback(text, "down")`.
+    #[pyo3(signature = (text, to, /))]
+    pub fn map(&self, text: &str, to: &Bound<PyAny>) -> PyResult<()> {
+        let from = text;
+        let chars: Vec<char> = from.chars().collect();
+        if chars.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err("TextMapper.map: 'text' must not be empty"));
         }
-
-        let from_seq: Vec<KeyClickActionWithMods> = parse_key_sequence(&from, Some(&state.transformer))
-            .map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'from' side:\n{}",
-                    ApplicationError::KeyParse(err.to_string()),
-                ))
-            })?
-            .into_iter()
-            .map(|x| match x {
-                ParsedKeyAction::KeyClickAction(x) => Some(x),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| PyRuntimeError::new_err("invalid key sequence"))?;
-
-        let to = if to.bind(py).is_callable() {
-            RuntimeAction::PythonCallback(Arc::new(to))
-        } else {
-            let to = to.extract::<String>(py).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::InvalidInputType {
-                        name: "to".to_string(),
-                        expected_type: "str".to_string(),
-                        actual_type: get_py_type(to.bind(py))
-                    }
-                ))
-            })?;
-            let to = parse_key_sequence(&to, Some(&state.transformer)).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::KeySequenceParse(err.to_string()),
-                ))
-            })?;
-
-            RuntimeAction::ActionSequence(to.to_key_actions_with_mods())
+        if chars.len() > MAX_LEN {
+            return Err(crate::error::parse_error(
+                format!("'text' is longer than {MAX_LEN} characters"),
+                from,
+                Some(MAX_LEN),
+                None,
+            ));
+        }
+        for (i, c) in chars.iter().enumerate() {
+            if c.is_control() || self.link.transformer.char_to_key(*c).is_none() {
+                return Err(crate::error::parse_error(
+                    format!("character '{}' can't be typed with the keyboard layout '{}'", c.escape_debug(), self.link.transformer.layout()),
+                    from,
+                    Some(i),
+                    Some("TextMapper matches plain typed text; key names like {enter} aren't supported here".to_string()),
+                ));
+            }
+        }
+        let action = match parse_destination(to, &self.link.transformer)? {
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
-
-        state.mappings.insert(from, to);
-
+        lock(&self.link.table).mappings.insert(&chars, TextMapping { action, text: from.to_string() });
         Ok(())
     }
 
-    #[pyo3(signature = (existing=None))]
+    /// Mapping snapshot (see `Mapper.snapshot`).
+    #[pyo3(signature = (existing = None))]
     pub fn snapshot(&self, existing: Option<&TextMapperSnapshot>) -> Option<TextMapperSnapshot> {
-        let mut state = self.state.blocking_lock();
+        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            state.mappings = existing.mappings.clone();
+            *table = existing.table.clone();
             return None;
         }
-        Some(TextMapperSnapshot { mappings: state.mappings.clone() })
-    }
-
-    pub fn link_to(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_link_to(target)
-    }
-
-    pub fn unlink_to(&mut self, py: Python, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to(target)
-    }
-
-    pub fn unlink_to_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to_all();
-    }
-
-    pub fn link_from(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_link_from(target)
-    }
-
-    pub fn unlink_from(&mut self, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from(target)
-    }
-
-    pub fn unlink_from_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from_all();
-    }
-
-    pub fn unlink_all(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
-
-    pub fn insert_before(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_insert_before(target)
-    }
-
-    pub fn insert_after(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_insert_after(target)
-    }
-
-    pub fn name(&self) -> String {
-        self.state.blocking_lock().name.clone()
-    }
-
-    pub fn next(&self, py: Python) -> Vec<PyObject> {
-        self.state.blocking_lock().next.values().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn prev(&self, py: Python) -> Vec<PyObject> {
-        self.state.blocking_lock().prev.values().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn reset(&mut self) {
-        self.state.blocking_lock().mappings.clear();
-    }
-
-    pub fn send(&mut self, val: String) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        let actions = parse_key_sequence(val.as_str(), Some(&state.transformer))
-            .map_err(|err| ApplicationError::KeySequenceParse(err.to_string()).into_py())?
-            .to_key_actions();
-        for action in actions {
-            self.ev_tx
-                .try_send(InputEvent::Raw(action.to_input_ev()))
-                .expect(&ApplicationError::TooManyEvents.to_string());
-        }
-        Ok(())
+        Some(TextMapperSnapshot { table: table.clone() })
     }
 }
-
-impl Drop for TextMapper {
-    fn drop(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
 }
 
-#[derive(Clone, derive_new::new)]
-pub struct TextMapperLink {
-    id: Uuid,
-    ev_tx: Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
-    #[new(default)]
-    py_object: OnceLock<Arc<PyObject>>,
-}
-
-impl LinkSrc for TextMapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_to(&self, node: Arc<dyn LinkDst>) -> Result<()> {
-        self.state.blocking_lock().next.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_to(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().next.remove(id).is_some())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let mut state = self.state.blocking_lock();
-        state.next.drain().map(|(_, v)| v).collect()
-    }
-    fn next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let state = self.state.blocking_lock();
-        state.next.values().cloned().collect()
-    }
-}
-
-impl LinkDst for TextMapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()> {
-        self.state.blocking_lock().prev.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().prev.remove(id).is_some())
-    }
-    fn send(&self, ev: InputEvent) -> Result<()> {
-        self.ev_tx.try_send(ev).map_err(|err| ApplicationError::TooManyEvents.into_py())?;
-        Ok(())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let mut state = self.state.blocking_lock();
-        state.prev.drain().map(|(_, v)| v).collect()
-    }
-    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let state = self.state.blocking_lock();
-        state.prev.values().cloned().collect()
-    }
-}
-
-#[pyclass]
+/// Opaque mapping snapshot returned by `TextMapper.snapshot()`.
+#[pyclass(module = "map2", name = "TextMapperSnapshot")]
 pub struct TextMapperSnapshot {
-    mappings: Mappings,
-}
-
-async fn handle(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
-    let mut state = _state.lock().await;
-    // let mut state = &mut *_state;
-    if !state.next.is_empty() {
-        state.next.send_all(raw_ev.clone());
-    }
-    let ev = match raw_ev {
-        InputEvent::Raw(ev) => ev,
-    };
-
-    match ev {
-        EvdevInputEvent { event_code: EventCode::EV_KEY(KEY_BACKSPACE), value: 1, .. } => {
-            state.window.pop();
-        }
-        EvdevInputEvent { event_code: EventCode::EV_KEY(KEY_DELETE), value: 1, .. } => {
-            state.window.remove(0);
-        }
-        // key event
-        EvdevInputEvent { event_code: EventCode::EV_KEY(key), value, .. } => {
-            if ev.value == 0 {
-                let key = state.transformer.raw_to_utf(&key, state.modifiers);
-
-                if let Some(key) = key {
-                    state.window.push(key.chars().next().unwrap());
-                    // TODO set window size dynamically
-                    if state.window.len() > 32 {
-                        state.window.remove(0);
-                    }
-
-                    let mut hit = None;
-
-                    for i in (0..state.window.len()).rev() {
-                        let search: String = state.window.iter().skip(i).collect();
-                        if let Some(x) = state.mappings.get(&search) {
-                            hit = Some((x.clone(), search.len()));
-                        }
-                    }
-
-                    if let Some((to, from_len)) = hit {
-                        state.window.clear();
-
-                        if !state.next.is_empty() {
-                            for _ in 0..from_len {
-                                state.next.send_all(InputEvent::Raw(Key::from(KEY_BACKSPACE).to_input_ev(1)));
-                                state.next.send_all(InputEvent::Raw(Key::from(KEY_BACKSPACE).to_input_ev(0)));
-                            }
-                        }
-
-                        match to {
-                            RuntimeAction::ActionSequence(seq) => {
-                                handle_seq(&seq, &state.modifiers, &state.next, SeqModifierRestoreMode::Default);
-                            }
-                            RuntimeAction::PythonCallback(handler) => {
-                                // delay the callback until the backspace events are processed
-                                tokio::time::sleep(Duration::from_millis(10 * from_len as u64)).await;
-
-                                handle_callback(
-                                    &ev,
-                                    handler.clone(),
-                                    None,
-                                    state.transformer.clone(),
-                                    &state.modifiers.clone(),
-                                    state.next.values().cloned().collect(),
-                                    state,
-                                )
-                                .await;
-                            }
-                            RuntimeAction::NOP => {}
-                        }
-
-                        // return after handled match
-                        return;
-                    }
-                }
-            }
-
-            // event_handlers::update_modifiers(&mut state.modifiers, &KeyAction::from_input_ev(&ev));
-            state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
-        }
-        _ => {}
-    }
+    table: TextTable,
 }

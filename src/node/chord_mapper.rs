@@ -1,475 +1,452 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use pyo3::prelude::*;
+
+use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_py};
+use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
-use super::*;
-use crate::conversions::{extract_with_error, get_py_type};
-use crate::python::*;
-use crate::xkb::XKBTransformer;
-use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
+use super::routing::*;
+use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task, start_timer};
+use super::state::*;
+use crate::event::InputEvent;
 use crate::*;
-use tokio::sync::Mutex;
-use tokio::sync::mpsc::Sender;
 
-type Mappings = HashMap<Vec<Key>, RuntimeAction>;
+static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-const ID_COUNTER: AtomicU32 = AtomicU32::new(0);
+/// How long to wait for the other keys of a chord.
+const CHORD_TIMEOUT: Duration = Duration::from_millis(50);
 
-#[derive(derive_new::new)]
-struct State {
-    name: String,
-    transformer: Arc<XKBTransformer>,
-    #[new(default)]
-    prev: HashMap<Uuid, Arc<dyn LinkSrc>>,
-    #[new(default)]
-    next: HashMap<Uuid, Arc<dyn LinkDst>>,
-    #[new(default)]
-    mappings: Mappings,
-    #[new(default)]
-    chorded_keys: HashSet<Key>,
-    #[new(default)]
-    modifiers: KeyModifierFlags,
-    // all keys on the stack are included in mappings and are currently pressed
-    #[new(default)]
-    stack: Vec<Key>,
-    #[new(default)]
-    ignored_keys: HashSet<Key>,
-    #[new(default)]
-    pressed_keys: HashSet<Key>,
-    #[new(default)]
-    interval: Option<tokio::task::JoinHandle<()>>,
+#[derive(Clone)]
+pub struct Chord {
+    pub action: RuntimeAction,
+    /// display name, e.g. "a+b" (keys in mapping order)
+    pub name: String,
 }
 
-#[pyclass]
+#[derive(Default, Clone)]
+pub struct ChordTable {
+    /// sorted key set -> chord
+    pub mappings: HashMap<Vec<Key>, Chord>,
+}
+
+impl ChordTable {
+    fn chorded(&self, key: &Key) -> bool {
+        self.mappings.keys().any(|ks| ks.contains(key))
+    }
+
+    /// Some mapping has `set` as a strict subset.
+    fn has_superset(&self, set: &[Key]) -> bool {
+        self.mappings.keys().any(|ks| ks.len() > set.len() && set.iter().all(|k| ks.contains(k)))
+    }
+}
+
+impl MappingTable for ChordTable {
+    fn clear(&mut self) {
+        self.mappings.clear();
+    }
+}
+
+pub type ChordMapperLink = NodeShared<ChordTable>;
+
+/// Maps chords (keys pressed together within 50 ms) to sequences or callbacks. Keys that don't form a chord pass
+/// through. Chord callbacks are called once when the chord fires, as `callback(chord, state)`, e.g.
+/// `("j+k", "down")`.
+///
+/// `ChordMapper(*, name=None, model=None, layout=None, variant=None, options=None)`.
+#[pyclass(weakref, module = "map2")]
 pub struct ChordMapper {
-    pub id: Uuid,
     pub link: Arc<ChordMapperLink>,
-    ev_tx: tokio::sync::mpsc::Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
 }
 
+fn sorted(keys: &[Key]) -> Vec<Key> {
+    let mut v = keys.to_vec();
+    v.sort();
+    v.dedup();
+    v
+}
+
+#[derive(Default)]
+struct ChordCore {
+    input: InputTracker,
+    emitter: Emitter,
+    /// held chord-candidate keys in press order (pending or consumed)
+    stack: Vec<Key>,
+    /// keys that fired a chord (or are ignored after a reset); their repeat/up are swallowed
+    consumed: HashSet<Key>,
+    /// passthrough holds: key -> holder id
+    held: HashMap<Key, u64>,
+    next_id: u64,
+    timer_id: u64,
+    timer_running: bool,
+}
+
+impl ChordCore {
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn pending(&self) -> Vec<Key> {
+        self.stack.iter().filter(|k| !self.consumed.contains(k)).copied().collect()
+    }
+
+    fn press_through(&mut self, key: Key) {
+        let id = self.new_id();
+        self.held.insert(key, id);
+        self.emitter.press(HolderId::Activation(id), key);
+    }
+
+    fn release_through(&mut self, key: Key) {
+        if let Some(id) = self.held.remove(&key) {
+            self.emitter.release(HolderId::Activation(id), key);
+        }
+    }
+
+    fn tap(&mut self, key: Key) {
+        self.emitter.emit_seq(&[
+            KeyActionWithMods::new(key, 1, crate::modifier::ModifierPattern::EMPTY),
+            KeyActionWithMods::new(key, 0, crate::modifier::ModifierPattern::EMPTY),
+        ]);
+    }
+
+    fn cancel_timer(&mut self) {
+        self.timer_id += 1;
+        self.timer_running = false;
+    }
+
+    fn start_timer(&mut self, shared: &Arc<ChordMapperLink>) {
+        self.timer_id += 1;
+        self.timer_running = true;
+        start_timer(&shared.tx, CHORD_TIMEOUT, self.timer_id);
+    }
+
+    /// Pending keys become ordinary held keys (pressed downstream); the stack is cleared.
+    fn flush_as_presses(&mut self) {
+        for k in self.pending() {
+            self.press_through(k);
+        }
+        self.stack.clear();
+    }
+
+    /// Pending keys are typed as taps and their later release is swallowed; the stack is cleared.
+    fn flush_as_taps(&mut self) {
+        for k in self.pending() {
+            self.tap(k);
+            self.consumed.insert(k);
+        }
+        self.stack.clear();
+    }
+
+    async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &str) {
+        shared.flush(self.emitter.take_output());
+        let info = CallInfo {
+            node_id: shared.id,
+            node_name: shared.name.clone(),
+            key: name.to_string(),
+            state: state.to_string(),
+            value: None,
+            extra: vec![("chord", name.to_string())],
+        };
+        if let CallbackReturn::Seq(seq) = callback::call(cb.clone(), info, shared.transformer.clone()).await {
+            self.emitter.emit_seq(&seq);
+        }
+    }
+
+    async fn fire(&mut self, shared: &Arc<ChordMapperLink>, set: &[Key], chord: Chord) {
+        self.cancel_timer();
+        for k in set {
+            self.consumed.insert(*k);
+        }
+        match chord.action {
+            RuntimeAction::ActionSequence(seq) => self.emitter.emit_seq(&seq),
+            RuntimeAction::PythonCallback(cb) => self.call(shared, &cb, &chord.name, "down").await,
+            RuntimeAction::Hold(dst) => self.emitter.emit_seq(&[
+                KeyActionWithMods::new(dst.key, 1, dst.modifiers),
+                KeyActionWithMods::new(dst.key, 0, dst.modifiers),
+            ]),
+            RuntimeAction::NOP => {}
+        }
+    }
+
+    /// Decides what to do with the current stack after a chord key went down.
+    async fn evaluate(&mut self, shared: &Arc<ChordMapperLink>, new_key: Key) {
+        let set = sorted(&self.stack);
+        let (exact, superset, overlap) = {
+            let table = lock(&shared.table);
+            let exact = table.mappings.get(&set).cloned();
+            let superset = table.has_superset(&set);
+            // overlap: dropping an already consumed key gives a chord with the new key
+            let overlap = if exact.is_none() {
+                self.stack.iter().filter(|k| self.consumed.contains(k) && **k != new_key).find_map(|c| {
+                    let sub: Vec<Key> = set.iter().filter(|k| *k != c).copied().collect();
+                    table.mappings.get(&sub).cloned().map(|chord| (*c, sub, chord))
+                })
+            } else {
+                None
+            };
+            (exact, superset, overlap)
+        };
+        match (exact, overlap) {
+            (Some(chord), _) if !superset => self.fire(shared, &set, chord).await,
+            (None, Some((dropped, sub, chord))) => {
+                self.stack.retain(|k| *k != dropped);
+                self.fire(shared, &sub, chord).await;
+            }
+            _ if superset || self.pending().len() == 1 => self.start_timer(shared),
+            _ => {
+                // no chord can come out of this
+                self.cancel_timer();
+                self.flush_as_taps();
+            }
+        }
+    }
+
+    async fn on_timeout(&mut self, shared: &Arc<ChordMapperLink>) {
+        self.timer_running = false;
+        let set = sorted(&self.stack);
+        let chord = lock(&shared.table).mappings.get(&set).cloned();
+        if let Some(chord) = chord
+            && !self.pending().is_empty()
+        {
+            self.fire(shared, &set, chord).await;
+            return;
+        }
+        if self.pending().len() == 1 {
+            self.flush_as_presses();
+        } else {
+            self.flush_as_taps();
+        }
+    }
+
+    async fn on_key(&mut self, shared: &Arc<ChordMapperLink>, src: SourceId, key: Key, value: i32) {
+        let edge = self.input.update(src, key, value);
+        if edge == Edge::Spurious {
+            return;
+        }
+        if key.is_modifier() {
+            match value {
+                1 => {
+                    if edge == Edge::Press {
+                        self.press_through(key)
+                    }
+                }
+                0 => {
+                    if edge == Edge::Release {
+                        self.release_through(key)
+                    }
+                }
+                _ => self.emitter.repeat(key),
+            }
+            return;
+        }
+        match value {
+            1 => {
+                if edge != Edge::Press {
+                    return;
+                }
+                let chorded = lock(&shared.table).chorded(&key);
+                let others_on_stack =
+                    self.input.held().iter().filter(|k| **k != key && !k.is_modifier()).all(|k| self.stack.contains(k));
+                if chorded && others_on_stack {
+                    if !self.stack.contains(&key) {
+                        self.stack.push(key);
+                    }
+                    self.cancel_timer();
+                    self.evaluate(shared, key).await;
+                } else {
+                    self.cancel_timer();
+                    self.flush_as_presses();
+                    self.press_through(key);
+                }
+            }
+            0 => {
+                if edge != Edge::Release {
+                    return;
+                }
+                if let Some(pos) = self.stack.iter().position(|k| *k == key) {
+                    self.stack.remove(pos);
+                    if !self.consumed.remove(&key) {
+                        // released before the chord was decided: it was a plain tap
+                        self.cancel_timer();
+                        self.tap(key);
+                        if !self.pending().is_empty() {
+                            self.start_timer(shared);
+                        }
+                    }
+                } else if self.consumed.remove(&key) {
+                    // part of a fired chord
+                } else {
+                    self.cancel_timer();
+                    self.flush_as_taps();
+                    self.release_through(key);
+                }
+            }
+            _ => {
+                if self.consumed.contains(&key) || !self.stack.is_empty() {
+                    return;
+                }
+                self.emitter.repeat(key);
+            }
+        }
+    }
+}
+
+impl NodeCore for ChordCore {
+    type Table = ChordTable;
+
+    fn handle<'a>(&'a mut self, shared: &'a Arc<ChordMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            match msg {
+                NodeMsg::Event(InputEvent::Raw(ev), src) => {
+                    self.emitter.source = src;
+                    match ev.event_code {
+                        EventCode::EV_KEY(_) => {
+                            self.on_key(shared, src, Key { event_code: ev.event_code }, ev.value).await;
+                            self.emitter.settle();
+                        }
+                        _ => self.emitter.passthrough_other(ev),
+                    }
+                }
+                NodeMsg::SourceGone(src) => {
+                    self.emitter.source = src;
+                    for key in self.input.held_by(src) {
+                        self.on_key(shared, src, key, 0).await;
+                    }
+                    self.input.drop_source(src);
+                    self.emitter.settle();
+                }
+                NodeMsg::Control(Control::Timer(id), _) => {
+                    if id == self.timer_id && self.timer_running {
+                        self.on_timeout(shared).await;
+                        self.emitter.settle();
+                    }
+                }
+                NodeMsg::Control(c, _) => match c {
+                    Control::Reset | Control::ReleaseAll => {
+                        self.cancel_timer();
+                        self.emitter.release_all();
+                        self.held.clear();
+                        // pending keys are dropped (never emitted); everything still held is ignored until released
+                        self.stack.clear();
+                        for k in self.input.held() {
+                            self.consumed.insert(k);
+                        }
+                    }
+                    Control::Press(key, mods) => {
+                        let mods = mods.resolve(self.emitter.physical_mods());
+                        for m in mods.iter() {
+                            self.emitter.press(HolderId::Script, m.key());
+                        }
+                        self.emitter.press(HolderId::Script, key);
+                    }
+                    Control::Release(key) => self.emitter.release(HolderId::Script, key),
+                    Control::Tap(key, mods) => self
+                        .emitter
+                        .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
+                    Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
+                    Control::Sync | Control::Timer(_) => {}
+                },
+            }
+        })
+    }
+
+    fn snapshot(&self, seq: u64) -> NodeSnapshot {
+        let mut consumed: Vec<Key> = self.consumed.iter().copied().collect();
+        consumed.sort();
+        NodeSnapshot {
+            seq,
+            pressed: self.input.held(),
+            pressed_by_source: self.input.by_source(),
+            modifiers: self.input.held_modifiers(),
+            output: self.emitter.down().to_vec(),
+            active: vec![],
+            extra: NodeExtra::Chord { pending: self.pending(), consumed },
+        }
+    }
+
+    fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
+        self.emitter.take_output()
+    }
+
+    fn recover(&mut self) {
+        self.cancel_timer();
+        self.flush_as_presses();
+        self.emitter.settle();
+    }
+}
+
+fn make_handle(py: Python, link: Arc<ChordMapperLink>) -> PyResult<PyObject> {
+    Ok(Py::new(py, ChordMapper { link })?.into_any())
+}
+
+crate::node_pymethods! {
 #[pymethods]
 impl ChordMapper {
     #[new]
-    #[pyo3(signature = (**kwargs))]
-    pub fn new(py: Python, kwargs: Option<PyBound<PyDict>>) -> PyResult<Py<Self>> {
-        let kwargs: HashMap<String, Bound<PyAny>> = match kwargs {
-            Some(py_dict) => py_dict.extract()?,
-            None => HashMap::new(),
-        };
-
-        let name = extract_with_error::<String>(&kwargs, "name")?
-            .unwrap_or_else(|| format!("ChordMapper {}", node_util::get_id_and_incremen(&ID_COUNTER)));
-
-        let kbd_model = extract_with_error::<String>(&kwargs, "model")?;
-        let kbd_layout = extract_with_error::<String>(&kwargs, "layout")?;
-        let kbd_variant = extract_with_error::<String>(&kwargs, "variant")?;
-        let kbd_options = extract_with_error::<String>(&kwargs, "options")?;
-
-        let transformer = XKB_TRANSFORMER_REGISTRY
-            .get(&TransformerParams::new(kbd_model, kbd_layout, kbd_variant, kbd_options))
-            .map_err(err_to_py)?;
-
-        let id = Uuid::new_v4();
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel(64);
-        let state = Arc::new(Mutex::new(State::new(name, transformer)));
-        let link = Arc::new(ChordMapperLink::new(id, ev_tx.clone(), state.clone()));
-
-        {
-            let state = state.clone();
-            get_runtime().spawn(async move {
-                loop {
-                    let ev = ev_rx.recv().await;
-                    match ev {
-                        Some(ev) => handle(state.clone(), ev).await,
-                        None => return,
-                    }
-                }
-            });
-        }
-
-        let _link = link.clone();
-        let _self = Py::new(py, Self { id, link, ev_tx, state })?;
-        _link.py_object.set(Arc::new(_self.clone_ref(py).into_any()));
-        Ok(_self)
+    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None))]
+    pub fn new(
+        py: Python,
+        name: Option<String>,
+        model: Option<String>,
+        layout: Option<String>,
+        variant: Option<String>,
+        options: Option<String>,
+    ) -> PyResult<Py<Self>> {
+        let name = node_name(name, "ChordMapper", &ID_COUNTER);
+        let transformer = transformer_from(model, layout, variant, options)?;
+        let (link, rx) = ChordMapperLink::new(name, transformer, make_handle);
+        spawn_task(&link, rx, ChordCore::default());
+        super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);
+        let obj = Py::new(py, ChordMapper { link: link.clone() })?;
+        link.set_handle(py, obj.bind(py).as_any());
+        Ok(obj)
     }
 
-    pub fn map(&mut self, py: Python, from: Vec<String>, to: PyObject) -> PyResult<()> {
-        let mut state = self.state.blocking_lock();
-        // if from.len() > 32 {
-        //     return Err(PyRuntimeError::new_err(
-        //         "'from' side cannot be longer than 32 character",
-        //     ));
-        // }
-
-        let mut from_parsed =
-            from.into_iter().map(|x| parse_key(&x, Some(&state.transformer))).collect::<Result<Vec<_>>>().map_err(
-                |err| {
-                    PyRuntimeError::new_err(format!(
-                        "mapping error on the 'from' side:\n{}",
-                        ApplicationError::KeyParse(err.to_string()),
-                    ))
-                },
-            )?;
-
-        let to = if to.bind(py).is_callable() {
-            RuntimeAction::PythonCallback(Arc::new(to))
-        } else {
-            let to = to.extract::<String>(py).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::InvalidInputType {
-                        name: "to".to_string(),
-                        expected_type: "str".to_string(),
-                        actual_type: get_py_type(to.bind(py))
-                    }
-                ))
-            })?;
-            let to = parse_key_sequence(&to, Some(&state.transformer)).map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "mapping error on the 'to' side:\n{}",
-                    ApplicationError::KeySequenceParse(err.to_string()),
-                ))
-            })?;
-
-            RuntimeAction::ActionSequence(to.to_key_actions_with_mods())
+    /// Map a chord (2 or more plain keys, e.g. `["j", "k"]`) to a key sequence string or a callable
+    /// `callback(chord, state)`.
+    #[pyo3(signature = (keys, to, /))]
+    pub fn map(&self, keys: Vec<String>, to: &Bound<PyAny>) -> PyResult<()> {
+        let keys = keys
+            .iter()
+            .map(|x| parse_key(x, Some(&self.link.transformer)).map_err(parse_anyhow_to_py))
+            .collect::<PyResult<Vec<_>>>()?;
+        let set = sorted(&keys);
+        if set.len() < 2 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "a chord needs at least 2 different keys, e.g. map([\"j\", \"k\"], ...)",
+            ));
+        }
+        if set.iter().any(|k| k.is_modifier()) {
+            return Err(pyo3::exceptions::PyValueError::new_err("modifier keys can't be part of a chord"));
+        }
+        let action = match parse_destination(to, &self.link.transformer)? {
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
-
-        let mut from_parsed = from_parsed.clone();
-
-        // mark chorded keys
-        state.chorded_keys.extend(from_parsed.iter().cloned());
-
-        // insert all combinations
-        state.mappings.insert(from_parsed.clone(), to.clone());
-        from_parsed.reverse();
-        state.mappings.insert(from_parsed, to);
-
+        let name = keys.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join("+");
+        lock(&self.link.table).mappings.insert(set, Chord { action, name });
         Ok(())
     }
 
-    #[pyo3(signature = (existing=None))]
-    pub fn snapshot(&self, existing: Option<&ChordMapperSnapshot>) -> PyResult<Option<ChordMapperSnapshot>> {
-        let mut state = self.state.blocking_lock();
+    /// Mapping snapshot (see `Mapper.snapshot`).
+    #[pyo3(signature = (existing = None))]
+    pub fn snapshot(&self, existing: Option<&ChordMapperSnapshot>) -> Option<ChordMapperSnapshot> {
+        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            state.mappings = existing.mappings.clone();
-            state.chorded_keys = state.mappings.keys().fold(HashSet::new(), |mut acc, e| {
-                acc.extend(e.iter().cloned());
-                acc
-            });
-            return Ok(None);
+            *table = existing.table.clone();
+            return None;
         }
-        Ok(Some(ChordMapperSnapshot { mappings: state.mappings.clone() }))
-    }
-
-    pub fn link_to(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_link_to(target)
-    }
-
-    pub fn unlink_to(&mut self, py: Python, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to(target)
-    }
-
-    pub fn unlink_to_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to_all();
-    }
-
-    pub fn link_from(&mut self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_link_from(target)
-    }
-
-    pub fn unlink_from(&mut self, target: &PyBound<PyAny>) -> PyResult<bool> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from(target)
-    }
-
-    pub fn unlink_from_all(&mut self) {
-        (self.link.clone() as Arc<dyn LinkDst>).py_unlink_from_all();
-    }
-
-    pub fn unlink_all(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
-
-    pub fn insert_before(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkDst>).py_insert_before(target)
-    }
-
-    pub fn insert_after(&self, target: &PyBound<PyAny>) -> PyResult<()> {
-        (self.link.clone() as Arc<dyn LinkSrc>).py_insert_after(target)
-    }
-
-    pub fn name(&self) -> String {
-        self.state.blocking_lock().name.clone()
-    }
-
-    pub fn next(&self, py: Python) -> Vec<PyObject> {
-        self.state.blocking_lock().next.values().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn prev(&self, py: Python) -> Vec<PyObject> {
-        self.state.blocking_lock().prev.values().map(|v| v.py_object().clone_ref(py).into_any()).collect()
-    }
-
-    pub fn reset(&mut self) {
-        self.state.blocking_lock().mappings.clear();
-    }
-
-    pub fn send(&mut self, val: String) -> PyResult<()> {
-        let actions = parse_key_sequence(val.as_str(), Some(&self.state.blocking_lock().transformer))
-            .map_err(|err| ApplicationError::KeySequenceParse(err.to_string()).into_py())?
-            .to_key_actions();
-        for action in actions {
-            self.ev_tx
-                .try_send(InputEvent::Raw(action.to_input_ev()))
-                .expect(&ApplicationError::TooManyEvents.to_string());
-        }
-        Ok(())
+        Some(ChordMapperSnapshot { table: table.clone() })
     }
 }
-
-impl Drop for ChordMapper {
-    fn drop(&mut self) {
-        self.unlink_from_all();
-        self.unlink_to_all();
-    }
 }
 
-#[derive(Clone, derive_new::new)]
-pub struct ChordMapperLink {
-    id: Uuid,
-    ev_tx: Sender<InputEvent>,
-    state: Arc<Mutex<State>>,
-    #[new(default)]
-    py_object: OnceLock<Arc<PyObject>>,
-}
-
-impl LinkSrc for ChordMapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_to(&self, node: Arc<dyn LinkDst>) -> Result<()> {
-        self.state.blocking_lock().next.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_to(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().next.remove(id).is_some())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let mut state = self.state.blocking_lock();
-        state.next.drain().map(|(_, v)| v).collect()
-    }
-    fn next(&self) -> Vec<Arc<dyn LinkDst>> {
-        let state = self.state.blocking_lock();
-        state.next.values().cloned().collect()
-    }
-}
-
-impl LinkDst for ChordMapperLink {
-    fn id(&self) -> &Uuid {
-        &self.id
-    }
-    fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()> {
-        self.state.blocking_lock().prev.insert(*node.id(), node);
-        Ok(())
-    }
-    fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.state.blocking_lock().prev.remove(id).is_some())
-    }
-    fn send(&self, ev: InputEvent) -> Result<()> {
-        self.ev_tx.try_send(ev).map_err(|err| ApplicationError::TooManyEvents.into_py())?;
-        Ok(())
-    }
-    fn py_object(&self) -> Arc<PyObject> {
-        self.py_object.get().unwrap().clone()
-    }
-    fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let mut state = self.state.blocking_lock();
-        state.prev.drain().map(|(_, v)| v).collect()
-    }
-    fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        let state = self.state.blocking_lock();
-        state.prev.values().cloned().collect()
-    }
-}
-
-#[pyclass]
+/// Opaque mapping snapshot returned by `ChordMapper.snapshot()`.
+#[pyclass(module = "map2", name = "ChordMapperSnapshot")]
 #[derive(Clone)]
 pub struct ChordMapperSnapshot {
-    mappings: Mappings,
-}
-
-async fn handle(state_mutex: Arc<Mutex<State>>, raw_ev: InputEvent) {
-    let mut state = state_mutex.lock().await;
-
-    let ev = match &raw_ev {
-        InputEvent::Raw(ev) => ev,
-    };
-
-    let key = Key { event_code: ev.event_code };
-
-    match ev {
-        EvdevInputEvent { event_code: EventCode::EV_KEY(_), value, .. } => {
-            state.modifiers.update_from_action(&KeyAction::from_input_ev(&ev));
-
-            // ignore modifiers
-            if key.is_modifier() {
-                state.next.send_all(raw_ev);
-                return;
-            }
-
-            match ev.value {
-                TYPE_DOWN => {
-                    let should_handle =
-                        state.chorded_keys.contains(&key) && state.pressed_keys.iter().all(|x| state.stack.contains(x));
-
-                    state.pressed_keys.insert(key.clone());
-
-                    if should_handle {
-                        state.stack.push(key.clone());
-                        state.interval.take().map(|task| task.abort());
-
-                        if state.stack.len() == 2 {
-                            drop(state);
-                            handle_cb(state_mutex.clone(), raw_ev).await;
-                            return;
-                        }
-
-                        // TODO allow overlap or not? make it opt-in
-                        let allow_overlap = true;
-                        if state.stack.len() == 3 && allow_overlap {
-                            for pos in 0..=1 {
-                                let mut tmp_stack = state.stack.clone();
-
-                                let overlapped_key = tmp_stack.remove(pos);
-
-                                if state.mappings.get(&tmp_stack).is_some() {
-                                    state.stack = tmp_stack;
-                                    state.ignored_keys.insert(overlapped_key);
-                                    drop(state);
-                                    handle_cb(state_mutex.clone(), raw_ev).await;
-                                    return;
-                                }
-                            }
-                        }
-
-                        let state_mutex = state_mutex.clone();
-                        state.interval = Some(tokio::spawn(async move {
-                            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                            handle_cb(state_mutex.clone(), raw_ev).await;
-                        }));
-                    } else {
-                        state.interval.take().map(|task| task.abort());
-
-                        let state = &mut *state;
-                        for k in state.stack.iter() {
-                            state.next.send_all(InputEvent::Raw(k.to_input_ev(TYPE_DOWN)));
-                        }
-                        state.stack.clear();
-
-                        state.next.send_all(raw_ev);
-                    }
-                }
-                TYPE_UP => {
-                    state.pressed_keys.remove(&key);
-                    state.interval.take().map(|task| task.abort());
-
-                    if let Some(pos) = state.stack.iter().position(|x| x == &key) {
-                        state.stack.remove(pos);
-
-                        if !state.ignored_keys.remove(&key) {
-                            state.next.send_all(InputEvent::Raw(key.to_input_ev(TYPE_DOWN)));
-                            state.next.send_all(raw_ev);
-                        }
-                    } else {
-                        if state.ignored_keys.remove(&key) {
-                            return;
-                        }
-
-                        // flush the stack
-                        for k in state.stack.iter() {
-                            state.next.send_all(InputEvent::Raw(k.to_input_ev(TYPE_DOWN)));
-                            state.next.send_all(InputEvent::Raw(k.to_input_ev(TYPE_UP)));
-                        }
-                        state.stack.clear();
-
-                        state.next.send_all(raw_ev);
-                    }
-                }
-                TYPE_REPEAT => {
-                    if state.ignored_keys.contains(&key) {
-                        return;
-                    }
-                    if state.stack.is_empty() {
-                        state.next.send_all(raw_ev);
-                    };
-                }
-                _ => unreachable!(),
-            };
-            return;
-        }
-        _ => {}
-    }
-
-    state.next.send_all(raw_ev);
-}
-
-// fired after the chord timeout has passed, submits the keys held on the stack
-async fn handle_cb(_state: Arc<Mutex<State>>, raw_ev: InputEvent) {
-    let mut state = _state.lock().await;
-    let ev = match raw_ev {
-        InputEvent::Raw(ev) => ev,
-    };
-
-    if let Some(action) = state.mappings.get(&state.stack).cloned() {
-        for k in state.stack.clone().into_iter() {
-            state.ignored_keys.insert(k);
-        }
-
-        match action {
-            RuntimeAction::ActionSequence(seq) => {
-                handle_seq(&seq, &state.modifiers, &state.next, SeqModifierRestoreMode::Default);
-            }
-            RuntimeAction::PythonCallback(handler) => {
-                // TODO pass stack as first arg
-                // let args = Some(PythonArgument::String(
-                //     match value {
-                //         0 => "up",
-                //         1 => "down",
-                //         2 => "repeat",
-                //         _ => unreachable!(),
-                //     }
-                //     .to_string(),
-                // ));
-
-                handle_callback(
-                    &ev,
-                    handler.clone(),
-                    None,
-                    state.transformer.clone(),
-                    &state.modifiers.clone(),
-                    state.next.values().cloned().collect(),
-                    state,
-                )
-                .await;
-            }
-            RuntimeAction::NOP => {}
-        }
-        return;
-    }
-
-    // clear stack
-    let stack = std::mem::replace(&mut state.stack, Vec::new());
-
-    // only one key on the stack
-    if stack.len() == 1 && stack[0].event_code == ev.event_code {
-        state.next.send_all(InputEvent::Raw(ev.clone()));
-    } else {
-        // no match, send all buffered keys from stack
-        for k in stack.into_iter() {
-            state.next.send_all(InputEvent::Raw(k.to_input_ev(TYPE_DOWN)));
-            state.next.send_all(InputEvent::Raw(k.to_input_ev(TYPE_UP)));
-            state.ignored_keys.insert(k);
-        }
-    }
+    table: ChordTable,
 }

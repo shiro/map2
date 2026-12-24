@@ -1,0 +1,844 @@
+//! Key handling core shared by Mapper and ModifierMapper.
+//!
+//! Each pressed input key gets an [`Activation`] when it goes down. The repeat and up actions are captured at that
+//! moment, so a key's release always undoes what its press did, even if the mappings or the modifiers changed in the
+//! meantime ("release follows press").
+//!
+//! Break-out (maintainer decision 1): when a modifier change makes an active mapping no longer match (e.g. `^a -> b`
+//! and ctrl is released while `a` is held), the mapping's output is released right away (`b up`, or the callback is
+//! called with `"up"`) and the remaining repeat/up events of the physically held key are ignored. Mappings without
+//! modifiers (`a -> b`, `capslock -> leftctrl`) are not affected by modifier changes. Pressing another key while a
+//! mapping holds modifiers lifted (`^a -> b`, then `c`) breaks out of it as well, so the new key sees the real
+//! modifiers.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use evdev_rs::enums::EventCode;
+
+use super::callback::{self, CallInfo, Callback, CallbackReturn};
+use super::mapping_functions::{Mappings, RuntimeAction};
+use super::shell::{MappingTable, NodeShared, lock};
+use super::state::*;
+use crate::modifier::{Modifier, ModifierPattern, ModifierSet};
+use crate::*;
+
+/// A mapping table usable by the [`KeyEngine`].
+pub trait KeyTable: MappingTable {
+    fn mappings(&self) -> &Mappings;
+    fn fallback(&self) -> Option<Arc<Callback>>;
+}
+
+/// Which held modifiers a key event is matched against (`Mapper(modifier_scope=...)`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ModifierScope {
+    /// modifiers held on any source count (default)
+    #[default]
+    Shared,
+    /// only modifiers from the same physical device (all event nodes of one keyboard/receiver)
+    Physical,
+    /// only modifiers from the same device node (connection)
+    Node,
+}
+
+impl ModifierScope {
+    pub fn parse(s: &str) -> pyo3::PyResult<Self> {
+        match s {
+            "shared" => Ok(Self::Shared),
+            "physical" => Ok(Self::Physical),
+            "node" => Ok(Self::Node),
+            other => Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "modifier_scope must be 'shared', 'physical' or 'node', got '{other}'"
+            ))),
+        }
+    }
+
+    /// The scope key of events from `src`. Synthetic sources (script, upstream without a device) use the shared
+    /// scope.
+    pub fn key(self, src: SourceId) -> u64 {
+        if !src.is_device() {
+            return 0;
+        }
+        match self {
+            ModifierScope::Shared => 0,
+            ModifierScope::Physical => {
+                crate::device::sources::physical_id(src).map(|p| 1 + p as u64).unwrap_or((1 << 40) | src.0 as u64)
+            }
+            ModifierScope::Node => (1 << 40) | src.0 as u64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ActKind {
+    /// unmapped: forwarded; its repeat/up are forwarded too
+    Passthrough,
+    /// `a -> b`: holds output keys while the input key is held
+    Hold,
+    /// tap/sequence/nop: output complete; repeat/up run only what was mapped explicitly
+    Mapped,
+    /// Python callback: called again on repeat and up
+    Callback,
+    /// fallback handler (no mapping matched)
+    Fallback,
+    /// ignored until released (after a reset or a break-out)
+    Swallowed,
+}
+
+impl ActKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ActKind::Passthrough => "passthrough",
+            ActKind::Hold => "hold",
+            ActKind::Mapped => "consumed",
+            ActKind::Callback | ActKind::Fallback => "callback",
+            ActKind::Swallowed => "swallowed",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Activation {
+    pub id: u64,
+    pub key: Key,
+    pub src: SourceId,
+    /// modifier scope key of `src`
+    pub scope: u64,
+    /// the pattern that matched (EMPTY for passthrough/fallback)
+    pub pattern: ModifierPattern,
+    pub kind: ActKind,
+    pub on_repeat: Option<RuntimeAction>,
+    pub on_up: Option<RuntimeAction>,
+    pub hold_key: Option<Key>,
+    /// the original key was forwarded (passthrough, or a callback returned True)
+    pub passed: bool,
+    pub since: Instant,
+}
+
+impl Activation {
+    fn counts_as_modifier(&self) -> bool {
+        self.key.is_modifier()
+            && match self.kind {
+                ActKind::Passthrough | ActKind::Fallback => true,
+                ActKind::Callback => self.passed,
+                _ => false,
+            }
+    }
+
+    fn trigger_string(&self) -> Option<String> {
+        match self.kind {
+            ActKind::Passthrough | ActKind::Fallback => None,
+            _ => {
+                let name = self.key.canonical_name();
+                let name = if name.chars().count() == 1 { name } else { format!("{{{name}}}") };
+                Some(format!("{}{}", self.pattern.to_prefix_string(), name))
+            }
+        }
+    }
+}
+
+/// The actions mapped to a key under one pattern.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub pattern: ModifierPattern,
+    pub down: Option<RuntimeAction>,
+    pub repeat: Option<RuntimeAction>,
+    pub up: Option<RuntimeAction>,
+}
+
+impl Plan {
+    /// Explicit-state mappings whose modifiers line up (`"#1 down" -> "^a down"`, `"#1 up" -> "^a up"`, repeat
+    /// mapped to nothing or to the same modifiers): the down sequence leaves its last modifiers held (and the
+    /// trigger's modifiers lifted) until the up sequence runs, instead of restoring in between.
+    pub fn held_modifiers(&self) -> Option<ModifierPattern> {
+        let (Some(RuntimeAction::ActionSequence(down)), Some(RuntimeAction::ActionSequence(up))) =
+            (&self.down, &self.up)
+        else {
+            return None;
+        };
+        let (dl, uf, ul) = (down.last()?, up.first()?, up.last()?);
+        if dl.value != TYPE_DOWN {
+            return None;
+        }
+        let compatible = match &self.repeat {
+            Some(RuntimeAction::ActionSequence(rep)) => {
+                let (rf, rl) = (rep.first()?, rep.last()?);
+                dl.modifiers == rf.modifiers && rl.modifiers == uf.modifiers
+            }
+            None => dl.modifiers == self.pattern && self.pattern == ul.modifiers,
+            Some(_) => dl.modifiers == uf.modifiers,
+        };
+        compatible.then_some(dl.modifiers)
+    }
+}
+
+/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up).
+pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<Plan> {
+    if mappings.is_empty() {
+        return None;
+    }
+    for pattern in held.candidates() {
+        let get = |value| mappings.get(&KeyActionWithMods::new(key, value, pattern)).cloned();
+        let (down, repeat, up) = (get(1), get(2), get(0));
+        if down.is_some() || repeat.is_some() || up.is_some() {
+            return Some(Plan { pattern, down, repeat, up });
+        }
+    }
+    None
+}
+
+/// Key name passed to callbacks: the character the key types with the current modifiers (`"a"`, `"A"`), `"space"`,
+/// `"tab"`, `"enter"`, or the canonical key name (`"left_ctrl"`, `"f13"`, `"btn_left"`).
+pub fn callback_key_name(key: &Key, mods: ModifierSet, transformer: &crate::xkb::XKBTransformer) -> String {
+    match key.event_code {
+        EventCode::EV_KEY(KEY_SPACE) => "space".to_string(),
+        EventCode::EV_KEY(KEY_TAB) => "tab".to_string(),
+        EventCode::EV_KEY(KEY_ENTER) => "enter".to_string(),
+        EventCode::EV_KEY(k) if !key.is_modifier() => {
+            transformer.raw_to_utf(&k, mods).unwrap_or_else(|| key.canonical_name())
+        }
+        _ => key.canonical_name(),
+    }
+}
+
+pub fn state_name(value: i32) -> &'static str {
+    match value {
+        0 => "up",
+        1 => "down",
+        _ => "repeat",
+    }
+}
+
+#[derive(Default)]
+pub struct KeyEngine {
+    pub input: InputTracker,
+    pub emitter: Emitter,
+    pub active: HashMap<(SourceId, Key), Activation>,
+    next_id: u64,
+    script_mods: HashMap<Key, ModifierSet>,
+    /// whether unmapped modifier keys go to the fallback handler (Mapper: yes, ModifierMapper: no)
+    pub fallback_for_modifiers: bool,
+    pub scope: ModifierScope,
+}
+
+impl KeyEngine {
+    pub fn new(fallback_for_modifiers: bool, scope: ModifierScope) -> Self {
+        Self { fallback_for_modifiers, scope, ..Default::default() }
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// Modifiers used for matching (over all scopes): held modifiers whose key is forwarded unmapped.
+    pub fn effective_mods(&self) -> ModifierSet {
+        self.active.values().filter(|a| a.counts_as_modifier()).filter_map(|a| Modifier::from_key(&a.key)).collect()
+    }
+
+    /// Effective modifiers within one scope (see [`ModifierScope`]); the shared scope sees all modifiers.
+    pub fn effective_mods_in(&self, scope: u64) -> ModifierSet {
+        self.active
+            .values()
+            .filter(|a| a.counts_as_modifier() && (scope == 0 || a.scope == scope))
+            .filter_map(|a| Modifier::from_key(&a.key))
+            .collect()
+    }
+
+    /// Calls a callback for `key`/`value` (flushing pending output first so ordering is kept).
+    async fn call<M: KeyTable>(
+        &mut self,
+        shared: &Arc<NodeShared<M>>,
+        cb: &Arc<Callback>,
+        key: Key,
+        value: i32,
+    ) -> CallbackReturn {
+        shared.flush(self.emitter.take_output());
+        let info = CallInfo {
+            node_id: shared.id,
+            node_name: shared.name.clone(),
+            key: callback_key_name(&key, self.input.held_modifiers(), &shared.transformer),
+            state: state_name(value).to_string(),
+            value: None,
+            extra: vec![],
+        };
+        callback::call(cb.clone(), info, shared.transformer.clone()).await
+    }
+
+    fn apply_return(&mut self, act: &mut Activation, ret: CallbackReturn, value: i32) {
+        match ret {
+            CallbackReturn::Nothing => {}
+            CallbackReturn::Seq(seq) => self.emitter.emit_seq(&seq),
+            CallbackReturn::PassThrough => match value {
+                1 => {
+                    self.emitter.press(HolderId::Activation(act.id), act.key);
+                    act.passed = true;
+                }
+                2 => {
+                    if act.passed {
+                        self.emitter.repeat(act.key);
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    async fn run_action<M: KeyTable>(
+        &mut self,
+        shared: &Arc<NodeShared<M>>,
+        act: &mut Activation,
+        action: RuntimeAction,
+        value: i32,
+    ) {
+        match action {
+            RuntimeAction::NOP => {}
+            RuntimeAction::ActionSequence(seq) => self.emitter.emit_seq(&seq),
+            RuntimeAction::Hold(dst) => {
+                // only meaningful on down; elsewhere treat as a tap
+                self.emitter.emit_seq(&[
+                    KeyActionWithMods::new(dst.key, 1, dst.modifiers),
+                    KeyActionWithMods::new(dst.key, 0, dst.modifiers),
+                ]);
+            }
+            RuntimeAction::PythonCallback(cb) => {
+                let ret = self.call(shared, &cb, act.key, value).await;
+                self.apply_return(act, ret, value);
+            }
+        }
+    }
+
+    /// Releases an activation's output now and ignores the rest of its key's events.
+    async fn break_out<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, k: (SourceId, Key)) {
+        let Some(mut act) = self.active.remove(&k) else { return };
+        if let Some(up) = act.on_up.take() {
+            self.run_action(shared, &mut act, up, 0).await;
+        }
+        self.emitter.release_holder(HolderId::Activation(act.id));
+        self.emitter.clear_mask_of(act.id);
+        act.kind = ActKind::Swallowed;
+        act.on_repeat = None;
+        act.passed = false;
+        act.hold_key = None;
+        self.active.insert(k, act);
+    }
+
+    /// Break out of every mapping (in `scope`) whose required modifiers no longer match `eff`.
+    async fn break_out_mismatched<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, eff: ModifierSet, scope: u64) {
+        let mut keys: Vec<((SourceId, Key), u64)> = self
+            .active
+            .iter()
+            .filter(|(_, a)| scope == 0 || a.scope == scope)
+            .filter(|(_, a)| matches!(a.kind, ActKind::Hold | ActKind::Mapped | ActKind::Callback))
+            .filter(|(_, a)| !a.pattern.is_empty() && !a.pattern.matches(eff))
+            .map(|(k, a)| (*k, a.id))
+            .collect();
+        keys.sort_by_key(|(_, id)| *id);
+        for (k, _) in keys {
+            self.break_out(shared, k).await;
+        }
+    }
+
+    /// Break out of the hold that currently has modifiers lifted (if any).
+    async fn break_out_masked<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>) {
+        let Some(owner) = self.emitter.mask_owner() else { return };
+        let k = self.active.iter().find(|(_, a)| a.id == owner).map(|(k, _)| *k);
+        match k {
+            Some(k) => self.break_out(shared, k).await,
+            None => self.emitter.clear_mask(),
+        }
+    }
+
+    /// Handles a key event. `mappings_enabled = false` forwards new presses unmapped (ModifierMapper with its
+    /// trigger up).
+    pub async fn handle_key<M: KeyTable>(
+        &mut self,
+        shared: &Arc<NodeShared<M>>,
+        src: SourceId,
+        key: Key,
+        value: i32,
+        mappings_enabled: bool,
+    ) {
+        self.emitter.source = src;
+        match value {
+            1 => self.on_press(shared, src, key, mappings_enabled).await,
+            0 => self.on_release(shared, src, key).await,
+            _ => self.on_repeat(shared, src, key).await,
+        }
+        self.emitter.settle();
+    }
+
+    async fn on_press<M: KeyTable>(
+        &mut self,
+        shared: &Arc<NodeShared<M>>,
+        src: SourceId,
+        key: Key,
+        mappings_enabled: bool,
+    ) {
+        let edge = self.input.update(src, key, 1);
+        if edge == Edge::Inner && self.active.contains_key(&(src, key)) {
+            return; // duplicate down from the same source
+        }
+        let is_mod = key.is_modifier();
+        let scope = self.scope.key(src);
+        let eff = self.effective_mods_in(scope);
+        let (plan, fallback) = if mappings_enabled {
+            let table = lock(&shared.table);
+            let plan = lookup_plan(table.mappings(), key, eff);
+            let fallback =
+                if plan.is_none() && (!is_mod || self.fallback_for_modifiers) { table.fallback() } else { None };
+            (plan, fallback)
+        } else {
+            (None, None)
+        };
+
+        if is_mod {
+            // an unmapped modifier changes the effective modifiers
+            let mapped_down = plan.as_ref().map(|p| p.down.is_some()).unwrap_or(false);
+            if !mapped_down && let Some(m) = Modifier::from_key(&key) {
+                self.break_out_mismatched(shared, eff.with(m), scope).await;
+            }
+        } else {
+            self.break_out_masked(shared).await;
+            self.emitter.settle();
+        }
+
+        let id = self.new_id();
+        let holder = HolderId::Activation(id);
+        let mut act = Activation {
+            id,
+            key,
+            src,
+            scope,
+            pattern: ModifierPattern::EMPTY,
+            kind: ActKind::Passthrough,
+            on_repeat: None,
+            on_up: None,
+            hold_key: None,
+            passed: false,
+            since: crate::testing::now(),
+        };
+
+        match plan {
+            None => match fallback {
+                Some(cb) => {
+                    act.kind = ActKind::Fallback;
+                    act.on_repeat = Some(RuntimeAction::PythonCallback(cb.clone()));
+                    act.on_up = Some(RuntimeAction::PythonCallback(cb.clone()));
+                    let ret = self.call(shared, &cb, key, 1).await;
+                    self.apply_return(&mut act, ret, 1);
+                }
+                None => {
+                    self.emitter.press(holder, key);
+                    act.passed = true;
+                }
+            },
+            Some(plan) => {
+                let split_hold = plan.held_modifiers();
+                act.pattern = plan.pattern;
+                act.on_repeat = plan.repeat;
+                act.on_up = plan.up;
+                match plan.down {
+                    None => {
+                        self.emitter.press(holder, key);
+                        act.passed = true;
+                    }
+                    Some(RuntimeAction::NOP) => act.kind = ActKind::Mapped,
+                    Some(RuntimeAction::ActionSequence(seq)) => {
+                        act.kind = ActKind::Mapped;
+                        if let Some(held) = split_hold {
+                            let mods = held.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
+                            self.emitter.set_mask(id, eff - mods);
+                            self.emitter.settle();
+                            for m in mods.iter() {
+                                self.emitter.press(holder, m.key());
+                            }
+                        }
+                        self.emitter.emit_seq(&seq);
+                    }
+                    Some(RuntimeAction::Hold(dst)) => {
+                        act.kind = ActKind::Hold;
+                        let mods = dst.modifiers.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
+                        // lift the modifiers that triggered the mapping but aren't part of its output
+                        self.emitter.set_mask(id, eff - mods);
+                        self.emitter.settle();
+                        for m in mods.iter() {
+                            self.emitter.press(holder, m.key());
+                        }
+                        self.emitter.press(holder, dst.key);
+                        act.hold_key = Some(dst.key);
+                    }
+                    Some(RuntimeAction::PythonCallback(cb)) => {
+                        act.kind = ActKind::Callback;
+                        let ret = self.call(shared, &cb, key, 1).await;
+                        self.apply_return(&mut act, ret, 1);
+                    }
+                }
+            }
+        }
+        self.active.insert((src, key), act);
+    }
+
+    async fn on_repeat<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, src: SourceId, key: Key) {
+        if self.input.update(src, key, 2) == Edge::Spurious {
+            return;
+        }
+        let Some(mut act) = self.active.remove(&(src, key)) else { return };
+        match act.kind {
+            ActKind::Swallowed => {}
+            ActKind::Hold => {
+                if let Some(k) = act.hold_key {
+                    self.emitter.repeat(k);
+                }
+            }
+            ActKind::Passthrough => {
+                self.emitter.repeat(key);
+                if let Some(a) = act.on_repeat.clone() {
+                    self.run_action(shared, &mut act, a, 2).await;
+                }
+            }
+            ActKind::Mapped | ActKind::Callback | ActKind::Fallback => {
+                if let Some(a) = act.on_repeat.clone() {
+                    self.run_action(shared, &mut act, a, 2).await;
+                }
+            }
+        }
+        self.active.insert((src, key), act);
+    }
+
+    async fn on_release<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, src: SourceId, key: Key) {
+        if self.input.update(src, key, 0) == Edge::Spurious {
+            return;
+        }
+        let Some(mut act) = self.active.remove(&(src, key)) else { return };
+        let was_effective = act.counts_as_modifier();
+        let holder = HolderId::Activation(act.id);
+        match act.kind {
+            ActKind::Swallowed | ActKind::Hold => {}
+            ActKind::Passthrough => {
+                self.emitter.release_holder(holder);
+                if let Some(a) = act.on_up.take() {
+                    self.run_action(shared, &mut act, a, 0).await;
+                }
+            }
+            ActKind::Mapped | ActKind::Callback | ActKind::Fallback => {
+                if let Some(a) = act.on_up.take() {
+                    self.run_action(shared, &mut act, a, 0).await;
+                }
+            }
+        }
+        self.emitter.release_holder(holder);
+        self.emitter.clear_mask_of(act.id);
+        if was_effective {
+            let eff = self.effective_mods_in(act.scope);
+            self.break_out_mismatched(shared, eff, act.scope).await;
+        }
+    }
+
+    /// A device connection ended: release its still-held keys like ordinary key-ups, then forget the source.
+    pub async fn source_gone<M: KeyTable>(
+        &mut self,
+        shared: &Arc<NodeShared<M>>,
+        src: SourceId,
+        mappings_enabled: bool,
+    ) {
+        for key in self.input.held_by(src) {
+            self.handle_key(shared, src, key, 0, mappings_enabled).await;
+        }
+        self.input.drop_source(src);
+        self.active.retain(|(s, _), _| *s != src);
+        self.emitter.settle();
+    }
+
+    /// Releases everything held downstream; every held input key is ignored until released.
+    pub fn release_all(&mut self) {
+        self.emitter.release_all();
+        for a in self.active.values_mut() {
+            a.kind = ActKind::Swallowed;
+            a.on_repeat = None;
+            a.on_up = None;
+            a.passed = false;
+            a.hold_key = None;
+        }
+        self.script_mods.clear();
+    }
+
+    /// Output-side control messages shared by all key nodes. Returns false for messages it doesn't handle.
+    pub fn control(&mut self, c: &Control) -> bool {
+        match c {
+            Control::Reset | Control::ReleaseAll => self.release_all(),
+            Control::Press(key, mods) => {
+                let mods = mods.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
+                for m in mods.iter() {
+                    self.emitter.press(HolderId::Script, m.key());
+                }
+                self.emitter.press(HolderId::Script, *key);
+                self.script_mods.insert(*key, mods);
+            }
+            Control::Release(key) => {
+                self.emitter.release(HolderId::Script, *key);
+                if let Some(mods) = self.script_mods.remove(key) {
+                    for m in mods.iter() {
+                        let still_needed =
+                            self.script_mods.values().any(|o| o.contains(m)) || self.script_mods.contains_key(&m.key());
+                        if !still_needed {
+                            self.emitter.release(HolderId::Script, m.key());
+                        }
+                    }
+                }
+            }
+            Control::Tap(key, mods) => {
+                self.emitter
+                    .emit_seq(&[KeyActionWithMods::new(*key, 1, *mods), KeyActionWithMods::new(*key, 0, *mods)]);
+            }
+            Control::EmitSeq(seq) => self.emitter.emit_seq(seq),
+            Control::Sync | Control::Timer(_) => {}
+        }
+        self.emitter.settle();
+        true
+    }
+
+    pub fn snapshot(&self, seq: u64, extra: NodeExtra) -> NodeSnapshot {
+        let mut active: Vec<ActiveInfo> = self
+            .active
+            .values()
+            .map(|a| ActiveInfo {
+                key: a.key,
+                source: a.src,
+                trigger: a.trigger_string(),
+                kind: a.kind.name(),
+                outputs: self.emitter.held_by(HolderId::Activation(a.id)),
+                since: a.since,
+            })
+            .collect();
+        active.sort_by_key(|a| a.since);
+        NodeSnapshot {
+            seq,
+            pressed: self.input.held(),
+            pressed_by_source: self.input.by_source(),
+            modifiers: self.effective_mods(),
+            output: self.emitter.down().to_vec(),
+            active,
+            extra,
+        }
+    }
+
+    /// After a panic: drop activations whose state may be inconsistent, keep the emitter (it knows what is down).
+    pub fn recover(&mut self) {
+        for a in self.active.values_mut() {
+            if a.kind != ActKind::Passthrough {
+                a.kind = ActKind::Swallowed;
+            }
+        }
+        self.emitter.settle();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::node::mapper::MapperTable;
+    use crate::node::mapping_functions::{Destination, insert_mapping};
+    use crate::xkb::XKBTransformer;
+
+    fn setup(maps: &[(&str, &str)]) -> (Arc<NodeShared<MapperTable>>, KeyEngine) {
+        let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+        let (shared, rx) = NodeShared::<MapperTable>::new("test".into(), t.clone(), |py, _| Ok(py.None()));
+        std::mem::forget(rx);
+        for (src, dst) in maps {
+            let src = parse_key_action_with_mods(src, Some(&t)).unwrap();
+            // "=x" means map_key semantics (single key action with flags), otherwise a sequence
+            let dst = match dst.strip_prefix('=') {
+                Some(d) => vec![parse_key_action_with_mods(d, Some(&t)).unwrap()],
+                None => parse_key_sequence(dst, Some(&t)).unwrap(),
+            };
+            insert_mapping(&mut lock(&shared.table).mappings, src, Destination::Seq(dst)).unwrap();
+        }
+        (shared, KeyEngine::new(true, ModifierScope::Shared))
+    }
+
+    fn fmt(evs: &[(EvdevInputEvent, SourceId)]) -> String {
+        evs.iter()
+            .map(|(e, _)| e)
+            .filter(|e| matches!(e.event_code, EventCode::EV_KEY(_)))
+            .map(|e| {
+                let name = Key { event_code: e.event_code }.canonical_name();
+                match e.value {
+                    1 => format!("+{name}"),
+                    0 => format!("-{name}"),
+                    _ => format!("={name}"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn run(shared: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str) -> String {
+        run_src(shared, e, input, SourceId::UPSTREAM)
+    }
+
+    fn run_src(shared: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str, src: SourceId) -> String {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            for tok in input.split_whitespace() {
+                let (value, name) = match tok.chars().next().unwrap() {
+                    '+' => (1, &tok[1..]),
+                    '-' => (0, &tok[1..]),
+                    '=' => (2, &tok[1..]),
+                    _ => panic!("bad token {tok}"),
+                };
+                let key = crate::key_defs::key_from_name(name).unwrap();
+                e.handle_key(shared, src, key, value, true).await;
+            }
+        });
+        fmt(&e.emitter.take_output())
+    }
+
+    #[test]
+    fn break_out_on_modifier_release() {
+        let (s, mut e) = setup(&[("#q", "t")]);
+        // break1/break2: releasing meta releases t right away, q's later events are ignored
+        assert_eq!(run(&s, &mut e, "+leftmeta +q -leftmeta"), "+left_meta -left_meta +t -t");
+        assert_eq!(run(&s, &mut e, "=q -q"), "");
+        assert!(e.emitter.down().is_empty());
+    }
+
+    #[test]
+    fn break_out_on_other_key() {
+        // break3: pressing another key releases t and restores meta for it
+        let (s, mut e) = setup(&[("#q", "t")]);
+        assert_eq!(run(&s, &mut e, "+leftmeta +q +w"), "+left_meta -left_meta +t -t +left_meta +w");
+        assert_eq!(run(&s, &mut e, "-q -w -leftmeta"), "-w -left_meta");
+    }
+
+    #[test]
+    fn break_out_on_modifier_press() {
+        // break4
+        let (s, mut e) = setup(&[("#q", "t")]);
+        assert_eq!(
+            run(&s, &mut e, "+leftmeta +q +leftshift -leftshift -q"),
+            "+left_meta -left_meta +t -t +left_shift +left_meta -left_shift"
+        );
+    }
+
+    #[test]
+    fn either_side_and_specific_side() {
+        let (s, mut e) = setup(&[("^a", "x"), ("{right_ctrl}a", "y")]);
+        assert_eq!(
+            run(&s, &mut e, "+rightctrl +a -a -rightctrl"),
+            "+right_ctrl -right_ctrl +y -y +right_ctrl -right_ctrl"
+        );
+        assert_eq!(run(&s, &mut e, "+leftctrl +a -a -leftctrl"), "+left_ctrl -left_ctrl +x -x +left_ctrl -left_ctrl");
+    }
+
+    #[test]
+    fn ctrl_rollover_keeps_ctrl_for_next_key() {
+        let (s, mut e) = setup(&[("^a", "b")]);
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +a +c -a -c -leftctrl"),
+            "+left_ctrl -left_ctrl +b -b +left_ctrl +c -c -left_ctrl"
+        );
+    }
+
+    #[test]
+    fn plain_remaps_survive_modifier_changes() {
+        let (s, mut e) = setup(&[("a", "b"), ("capslock", "{leftctrl}")]);
+        assert_eq!(run(&s, &mut e, "+a +leftshift =a -a -leftshift"), "+b +left_shift =b -b -left_shift");
+        assert_eq!(
+            run(&s, &mut e, "+capslock +c +leftshift -leftshift -c -capslock"),
+            "+left_ctrl +c +left_shift -left_shift -c -left_ctrl"
+        );
+    }
+
+    #[test]
+    fn modded_destination_reuses_held_side() {
+        let (s, mut e) = setup(&[("^a", "=^b")]);
+        assert_eq!(run(&s, &mut e, "+rightctrl +a -a -rightctrl"), "+right_ctrl +b -b -right_ctrl");
+    }
+
+    #[test]
+    fn sequences_lift_and_restore_modifiers() {
+        let (s, mut e) = setup(&[("^a", "xy")]);
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +a =a -a -leftctrl"),
+            "+left_ctrl -left_ctrl +x -x +y -y +left_ctrl -left_ctrl"
+        );
+    }
+
+    #[test]
+    fn release_follows_press_across_mapping_changes() {
+        let (s, mut e) = setup(&[("a", "b")]);
+        assert_eq!(run(&s, &mut e, "+a"), "+b");
+        lock(&s.table).mappings.clear();
+        assert_eq!(run(&s, &mut e, "=a -a"), "=b -b");
+        assert_eq!(run(&s, &mut e, "+a -a"), "+a -a");
+    }
+
+    #[test]
+    fn release_all_swallows_held_keys() {
+        let (s, mut e) = setup(&[("a", "b")]);
+        assert_eq!(run(&s, &mut e, "+a +leftshift"), "+b +left_shift");
+        e.release_all();
+        assert_eq!(fmt(&e.emitter.take_output()), "-b -left_shift");
+        assert!(e.effective_mods().is_empty());
+        assert_eq!(run(&s, &mut e, "=a -a -leftshift"), "");
+        assert_eq!(run(&s, &mut e, "+a -a"), "+b -b");
+    }
+
+    #[test]
+    fn explicit_up_mapping_without_down() {
+        let (s, mut e) = setup(&[("a up", "x")]);
+        assert_eq!(run(&s, &mut e, "+a -a"), "+a -a +x -x");
+    }
+
+    #[test]
+    fn split_mapping_keeps_modifiers_between_down_and_up() {
+        let (s, mut e) = setup(&[("#1 down", "=^a down"), ("#1 up", "=^a up")]);
+        lock(&s.table).mappings.insert(
+            KeyActionWithMods::new(KEY_1.into(), 2, ModifierPattern::any_of(crate::modifier::ModifierKind::Meta)),
+            RuntimeAction::NOP,
+        );
+        assert_eq!(
+            run(&s, &mut e, "+leftmeta +1 -1 -leftmeta"),
+            "+left_meta -left_meta +left_ctrl +a -a -left_ctrl +left_meta -left_meta"
+        );
+        // not compatible: no repeat mapping, modifiers restored in between
+        let (s, mut e) = setup(&[("#3 down", "=^c down"), ("#3 up", "=^c up")]);
+        assert_eq!(
+            run(&s, &mut e, "+leftmeta +3 -3 -leftmeta"),
+            "+left_meta -left_meta +left_ctrl +c -left_ctrl +left_meta -left_meta +left_ctrl -c -left_ctrl +left_meta -left_meta"
+        );
+    }
+
+    #[test]
+    fn modifier_scope() {
+        let (kbd1, kbd2) = (SourceId(20), SourceId(21));
+        let (s, mut e) = setup(&[("^a", "b")]);
+        assert_eq!(run_src(&s, &mut e, "+leftctrl", kbd1), "+left_ctrl");
+        assert_eq!(run_src(&s, &mut e, "+a -a", kbd2), "-left_ctrl +b -b +left_ctrl");
+
+        let (s, mut e) = setup(&[("^a", "b")]);
+        e.scope = ModifierScope::Node;
+        assert_eq!(run_src(&s, &mut e, "+leftctrl", kbd1), "+left_ctrl");
+        assert_eq!(run_src(&s, &mut e, "+a -a", kbd2), "+a -a");
+        assert_eq!(run_src(&s, &mut e, "+a -a", kbd1), "-left_ctrl +b -b +left_ctrl");
+    }
+
+    #[test]
+    fn source_gone_releases_held_keys() {
+        let dev = SourceId(30);
+        let (s, mut e) = setup(&[("a", "b")]);
+        assert_eq!(run_src(&s, &mut e, "+a +leftshift", dev), "+b +left_shift");
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(e.source_gone(&s, dev, true));
+        assert_eq!(fmt(&e.emitter.take_output()), "-b -left_shift");
+        assert!(e.input.held().is_empty());
+    }
+
+    #[test]
+    fn down_only_mapping_swallows_up() {
+        let (s, mut e) = setup(&[("a down", "x")]);
+        assert_eq!(run(&s, &mut e, "+a =a -a"), "+x -x");
+    }
+}
