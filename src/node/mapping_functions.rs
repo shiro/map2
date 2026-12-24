@@ -9,8 +9,9 @@ use crate::*;
 
 #[derive(Clone, Debug)]
 pub enum RuntimeAction {
-    /// emitted as a sequence (taps, `{x down}`, ...)
-    ActionSequence(Vec<KeyActionWithMods>),
+    /// emitted as a sequence (taps, `{x down}`, ...); shared, as a key press copies the actions it runs
+    /// out of the table (see `lookup_plan`)
+    ActionSequence(Arc<[KeyActionWithMods]>),
     PythonCallback(Arc<Callback>),
     NOP,
     /// hold `key` (with modifiers) while the trigger key is held: down presses it, repeat repeats it, up releases it
@@ -58,7 +59,7 @@ pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destin
         ParsedKeyAction::KeyAction(src) => {
             let action = match dst {
                 Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
-                Destination::Seq(dst) => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
+                Destination::Seq(dst) => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods().into()),
             };
             replaced.extend(mappings.insert(src, action));
         }
@@ -73,7 +74,7 @@ pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destin
                 Destination::Seq(dst) => {
                     let down = match dst.as_slice() {
                         [ParsedKeyAction::KeyClickAction(d)] => RuntimeAction::Hold(*d),
-                        _ => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
+                        _ => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods().into()),
                     };
                     replaced.extend(mappings.insert(at(TYPE_DOWN), down));
                     replaced.extend(mappings.insert(at(TYPE_REPEAT), RuntimeAction::NOP));

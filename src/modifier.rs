@@ -657,25 +657,34 @@ impl ModifierSet {
 
     /// Candidate patterns that match this held set, most specific first. For each held kind there are two options:
     /// the exact held sides or "either side". At most 2^4 candidates; one when nothing is held.
-    pub fn candidates(self) -> Vec<ModifierPattern> {
-        let held_kinds: Vec<ModifierKind> = ModifierKind::ALL.into_iter().filter(|k| self.contains_kind(*k)).collect();
-        let n = held_kinds.len();
-        let mut subsets: Vec<u32> = (0..(1u32 << n)).collect();
+    /// Doesn't allocate (it runs on every key press).
+    pub fn candidates(self) -> impl Iterator<Item = ModifierPattern> {
+        let mut held_kinds = [ModifierKind::Ctrl; 4];
+        let mut n = 0;
+        for k in ModifierKind::ALL {
+            if self.contains_kind(k) {
+                held_kinds[n] = k;
+                n += 1;
+            }
+        }
+        let count = 1usize << n;
+        let mut subsets = [0u8; 16];
+        for (i, s) in subsets.iter_mut().enumerate() {
+            *s = i as u8;
+        }
         // fewer "any" kinds first == more exact kinds first
-        subsets.sort_by_key(|s| (s.count_ones(), *s));
-        subsets
-            .into_iter()
-            .map(|s| {
-                let mut pattern = ModifierPattern::from_set(self);
-                for (i, k) in held_kinds.iter().enumerate() {
-                    if s & (1 << i) != 0 {
-                        pattern.exact = pattern.exact - k.both();
-                        pattern.any.insert(*k);
-                    }
+        subsets[..count].sort_by_key(|s| (s.count_ones(), *s));
+        (0..count).map(move |i| {
+            let s = subsets[i];
+            let mut pattern = ModifierPattern::from_set(self);
+            for (i, k) in held_kinds[..n].iter().enumerate() {
+                if s & (1 << i) != 0 {
+                    pattern.exact = pattern.exact - k.both();
+                    pattern.any.insert(*k);
                 }
-                pattern
-            })
-            .collect()
+            }
+            pattern
+        })
     }
 
     /// Canonical names of the modifiers in the set.
@@ -1028,13 +1037,16 @@ mod tests {
 
     #[test]
     fn candidates_order_and_count() {
-        assert_eq!(ModifierSet::EMPTY.candidates(), vec![ModifierPattern::EMPTY]);
+        assert_eq!(ModifierSet::EMPTY.candidates().collect::<Vec<_>>(), vec![ModifierPattern::EMPTY]);
 
         let held = set(&[Modifier::RightCtrl]);
-        assert_eq!(held.candidates(), vec![ModifierPattern::from_set(held), ModifierPattern::any_of(Ctrl)]);
+        assert_eq!(
+            held.candidates().collect::<Vec<_>>(),
+            vec![ModifierPattern::from_set(held), ModifierPattern::any_of(Ctrl)]
+        );
 
         let held = set(&[Modifier::LeftCtrl, Modifier::LeftShift, Modifier::RightAlt, Modifier::LeftMeta]);
-        let c = held.candidates();
+        let c: Vec<_> = held.candidates().collect();
         assert_eq!(c.len(), 16);
         assert_eq!(c[0], ModifierPattern::from_set(held));
         assert_eq!(c[15].exact, ModifierSet::EMPTY);
@@ -1175,7 +1187,7 @@ mod tests {
         assert_eq!(p.resolve(set(&[Modifier::RightCtrl])), set(&[nav, Modifier::RightCtrl]));
         // candidates keep virtual bits exact and don't multiply
         let held = set(&[nav, Modifier::LeftCtrl]);
-        let c = held.candidates();
+        let c: Vec<_> = held.candidates().collect();
         assert_eq!(c.len(), 2);
         assert!(c.iter().all(|p| p.exact.contains(nav) && p.matches(held)));
         assert!(c.contains(&p));

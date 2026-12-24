@@ -367,7 +367,7 @@ impl TextMapper {
             }
         }
         let action = match parse_destination(to, &self.link.transformer)? {
-            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods().into()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
         drop(edit(&self.link.table, |t| t.mappings.insert(&chars, TextMapping { action, text: from.to_string() })));

@@ -470,7 +470,7 @@ impl ChordMapper {
             return Err(pyo3::exceptions::PyValueError::new_err("modifier keys can't be part of a chord"));
         }
         let action = match parse_destination(to, &self.link.transformer)? {
-            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods().into()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
         warn_literal_destination(to, "ChordMapper.map(...)")?;

@@ -406,7 +406,7 @@ impl ModifierMapper {
     /// with state `"up"`). Default: tap the trigger key.
     pub fn map_click(&self, dst: &Bound<PyAny>) -> PyResult<()> {
         let action = match parse_destination(dst, &self.link.transformer)? {
-            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
+            Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods().into()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
         warn_literal_destination(dst, "ModifierMapper.map_click(...)")?;

@@ -289,6 +289,32 @@ fn run_cpu(label: &str, kind: Letters, seq_maps: bool, sinks: usize, n: usize) {
     println!("BENCH {label:12} cpu {:8.1} ns/msg  (snapshot build {snap:6.1} ns)", percentile(&reps, 0.5));
 }
 
+/// What finding the actions of one key press costs ([`super::engine::lookup_plan`]): letters mapped to two-key
+/// sequences, with no modifier and with ctrl held (two candidate patterns).
+fn run_lookup(n: usize) {
+    let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+    let mut mappings = super::mapping_functions::Mappings::new();
+    for c in LETTERS.chars() {
+        let src = parse_key_action_with_mods(&c.to_string(), Some(&t)).unwrap();
+        let dst = parse_key_sequence(&format!("{c}{c}"), Some(&t)).unwrap();
+        insert_mapping(&mut mappings, src, Destination::Seq(dst)).unwrap();
+    }
+    let keys: Vec<Key> = LETTERS.chars().map(|c| crate::key_defs::key_from_name(&c.to_string()).unwrap()).collect();
+    let ctrl = crate::modifier::ModifierSet::single(crate::modifier::Modifier::LeftCtrl);
+    for (label, held) in [("lookup", crate::modifier::ModifierSet::EMPTY), ("lookup-ctrl", ctrl)] {
+        let mut reps = vec![];
+        for _ in 0..7 {
+            let t0 = Instant::now();
+            for i in 0..n {
+                std::hint::black_box(super::engine::lookup_plan(&mappings, keys[i % keys.len()], held));
+            }
+            reps.push(t0.elapsed().as_nanos() as f64 / n as f64);
+        }
+        reps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("BENCH {label:12} cpu {:8.1} ns/press", percentile(&reps, 0.5));
+    }
+}
+
 #[test]
 #[ignore]
 fn node_cpu() {
@@ -299,6 +325,7 @@ fn node_cpu() {
     run_cpu("cpu-seq", Letters::Unmapped, true, 1, n);
     run_cpu("cpu-fanout2", Letters::Unmapped, false, 2, n);
     run_cpu("cpu-callback", Letters::Callback, false, 1, n / 4);
+    run_lookup(n * 10);
 }
 
 #[test]
