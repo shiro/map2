@@ -293,7 +293,7 @@ fn run_cpu(label: &str, kind: Letters, seq_maps: bool, sinks: usize, n: usize) {
 /// sequences, with no modifier and with ctrl held (two candidate patterns).
 fn run_lookup(n: usize) {
     let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
-    let mut mappings = super::mapping_functions::Mappings::new();
+    let mut mappings = super::mapping_functions::Mappings::default();
     for c in LETTERS.chars() {
         let src = parse_key_action_with_mods(&c.to_string(), Some(&t)).unwrap();
         let dst = parse_key_sequence(&format!("{c}{c}"), Some(&t)).unwrap();

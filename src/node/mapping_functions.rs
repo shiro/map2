@@ -18,7 +18,7 @@ pub enum RuntimeAction {
     Hold(KeyClickActionWithMods),
 }
 
-pub type Mappings = HashMap<KeyActionWithMods, RuntimeAction>;
+pub type Mappings = crate::fast_hash::FastMap<KeyActionWithMods, RuntimeAction>;
 
 /// Actions displaced by an edit of a mapping table.
 pub type Replaced = Vec<RuntimeAction>;

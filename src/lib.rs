@@ -32,6 +32,7 @@ pub mod conversions;
 pub mod device;
 pub mod error;
 pub mod event;
+pub mod fast_hash;
 pub mod global;
 pub mod key_defs;
 pub mod key_primitives;

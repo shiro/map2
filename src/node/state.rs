@@ -10,7 +10,6 @@
 //! - After every handled input event, [`Emitter::settle`] has run, so the downstream modifier state equals
 //!   "modifiers somebody holds" minus the mask of the active hold mapping.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -102,8 +101,8 @@ pub enum Edge {
 
 #[derive(Default, Debug, Clone)]
 pub struct InputTracker {
-    by_source: HashMap<SourceId, HashSet<Key>>,
-    count: HashMap<Key, u16>,
+    by_source: crate::fast_hash::FastMap<SourceId, crate::fast_hash::FastSet<Key>>,
+    count: crate::fast_hash::FastMap<Key, u16>,
 }
 
 impl InputTracker {
@@ -248,7 +247,7 @@ pub enum HolderId {
 #[derive(Default, Debug)]
 pub struct Emitter {
     /// holders of each key, in the order they were added, with the source they were added for
-    holders: HashMap<Key, Vec<(HolderId, SourceId)>>,
+    holders: crate::fast_hash::FastMap<Key, Vec<(HolderId, SourceId)>>,
     /// physically down downstream, in press order, with the source tag of the press
     down: Vec<(Key, SourceId)>,
     /// modifiers that are logically held but must be physically up (owned by `mask_owner`)
@@ -269,7 +268,7 @@ pub struct Emitter {
 /// `release(key)` also drops them. Shared by every key node so they all behave the same.
 #[derive(Default, Debug)]
 pub struct ScriptHolds {
-    mods: HashMap<Key, ModifierSet>,
+    mods: crate::fast_hash::FastMap<Key, ModifierSet>,
 }
 
 impl ScriptHolds {

@@ -11,7 +11,6 @@
 //! mapping holds modifiers lifted (`^a -> b`, then `c`) breaks out of it as well, so the new key sees the real
 //! modifiers.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -259,7 +258,7 @@ pub fn state_name(value: i32) -> &'static str {
 pub struct KeyEngine {
     pub input: InputTracker,
     pub emitter: Emitter,
-    pub active: HashMap<(SourceId, Key), Activation>,
+    pub active: crate::fast_hash::FastMap<(SourceId, Key), Activation>,
     next_id: u64,
     script: ScriptHolds,
     /// whether unmapped modifier keys go to the fallback handler (Mapper: yes, ModifierMapper: no)
