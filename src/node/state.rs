@@ -259,6 +259,57 @@ pub struct Emitter {
     pub source: SourceId,
 }
 
+/// Bookkeeping for `press()` / `release()`: which modifiers a script press added for which key, so that
+/// `release(key)` also drops them. Shared by every key node so they all behave the same.
+#[derive(Default, Debug)]
+pub struct ScriptHolds {
+    mods: HashMap<Key, ModifierSet>,
+}
+
+impl ScriptHolds {
+    /// Holds `key` (and the modifiers of `mods`) for the script. Pressing a key again merges the modifiers, so a
+    /// later release drops all of them.
+    pub fn press(&mut self, emitter: &mut Emitter, key: Key, mods: crate::modifier::ModifierPattern) {
+        let mods = mods.resolve(emitter.physical_mods() | emitter.logical_mods());
+        for m in mods.iter() {
+            emitter.press(HolderId::Script, m.key());
+        }
+        emitter.press(HolderId::Script, key);
+        let entry = self.mods.entry(key).or_default();
+        *entry |= mods;
+    }
+
+    /// Drops the script's hold on `key` and on the modifiers its press added (unless another script hold needs them).
+    pub fn release(&mut self, emitter: &mut Emitter, key: Key) {
+        emitter.release(HolderId::Script, key);
+        if let Some(mods) = self.mods.remove(&key) {
+            for m in mods.iter() {
+                let still_needed = self.mods.values().any(|o| o.contains(m)) || self.mods.contains_key(&m.key());
+                if !still_needed {
+                    emitter.release(HolderId::Script, m.key());
+                }
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.mods.clear();
+    }
+
+    /// Handles the output-side controls shared by all key nodes (`Press`, `Release`, `Tap`, `EmitSeq`).
+    pub fn control(&mut self, emitter: &mut Emitter, c: &Control) {
+        match c {
+            Control::Press(key, mods) => self.press(emitter, *key, *mods),
+            Control::Release(key) => self.release(emitter, *key),
+            Control::Tap(key, mods) => {
+                emitter.emit_seq(&[KeyActionWithMods::new(*key, 1, *mods), KeyActionWithMods::new(*key, 0, *mods)])
+            }
+            Control::EmitSeq(seq) => emitter.emit_seq(seq),
+            _ => {}
+        }
+    }
+}
+
 impl Emitter {
     /// Emitted events with the source they are attributed to.
     pub fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {

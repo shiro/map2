@@ -119,7 +119,8 @@ mapper.tap("#d")      # meta+d, pressed and released
 ```
 
 Keys pressed this way are tracked, so `reset()` and shutdown release them. `release()` only drops
-the script's own hold: a key also held by an active mapping stays down.
+the script's own hold: a key also held by an active mapping stays down. Modifiers added by `press()`
+(the `^` in `"^c"`) are dropped together with the key, on every mapper type.
 
 To send whole sequences, use `send()` and `send_after()`:
 

@@ -68,6 +68,7 @@ fn sorted(keys: &[Key]) -> Vec<Key> {
 struct ChordCore {
     input: InputTracker,
     emitter: Emitter,
+    script: ScriptHolds,
     /// held chord-candidate keys in press order (pending or consumed)
     stack: Vec<Key>,
     /// keys that fired a chord (or are ignored after a reset); their repeat/up are swallowed
@@ -346,6 +347,7 @@ impl NodeCore for ChordCore {
                         Control::Reset | Control::ReleaseAll => {
                             let reset = matches!(c, Control::Reset);
                             self.emitter.release_all();
+                            self.script.clear();
                             self.held.clear();
                             if reset {
                                 // pending keys are dropped (never emitted); release_all keeps them and their timer
@@ -360,18 +362,9 @@ impl NodeCore for ChordCore {
                                 }
                             }
                         }
-                        Control::Press(key, mods) => {
-                            let mods = mods.resolve(self.emitter.physical_mods());
-                            for m in mods.iter() {
-                                self.emitter.press(HolderId::Script, m.key());
-                            }
-                            self.emitter.press(HolderId::Script, key);
+                        Control::Press(..) | Control::Release(..) | Control::Tap(..) | Control::EmitSeq(..) => {
+                            self.script.control(&mut self.emitter, &c)
                         }
-                        Control::Release(key) => self.emitter.release(HolderId::Script, key),
-                        Control::Tap(key, mods) => self
-                            .emitter
-                            .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
-                        Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
                         Control::Sync | Control::Timer(_) => {}
                     }
                 }

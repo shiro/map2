@@ -234,7 +234,7 @@ pub struct KeyEngine {
     pub emitter: Emitter,
     pub active: HashMap<(SourceId, Key), Activation>,
     next_id: u64,
-    script_mods: HashMap<Key, ModifierSet>,
+    script: ScriptHolds,
     /// whether unmapped modifier keys go to the fallback handler (Mapper: yes, ModifierMapper: no)
     pub fallback_for_modifiers: bool,
     pub scope: ModifierScope,
@@ -613,7 +613,7 @@ impl KeyEngine {
             a.passed = false;
             a.hold_key = None;
         }
-        self.script_mods.clear();
+        self.script.clear();
     }
 
     /// Output-side control messages shared by all key nodes. Returns false for messages it doesn't handle.
@@ -621,31 +621,9 @@ impl KeyEngine {
         self.emitter.source = SourceId::SCRIPT;
         match c {
             Control::Reset | Control::ReleaseAll => self.release_all(),
-            Control::Press(key, mods) => {
-                let mods = mods.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
-                for m in mods.iter() {
-                    self.emitter.press(HolderId::Script, m.key());
-                }
-                self.emitter.press(HolderId::Script, *key);
-                self.script_mods.insert(*key, mods);
+            Control::Press(..) | Control::Release(..) | Control::Tap(..) | Control::EmitSeq(..) => {
+                self.script.control(&mut self.emitter, c)
             }
-            Control::Release(key) => {
-                self.emitter.release(HolderId::Script, *key);
-                if let Some(mods) = self.script_mods.remove(key) {
-                    for m in mods.iter() {
-                        let still_needed =
-                            self.script_mods.values().any(|o| o.contains(m)) || self.script_mods.contains_key(&m.key());
-                        if !still_needed {
-                            self.emitter.release(HolderId::Script, m.key());
-                        }
-                    }
-                }
-            }
-            Control::Tap(key, mods) => {
-                self.emitter
-                    .emit_seq(&[KeyActionWithMods::new(*key, 1, *mods), KeyActionWithMods::new(*key, 0, *mods)]);
-            }
-            Control::EmitSeq(seq) => self.emitter.emit_seq(seq),
             Control::Sync | Control::Timer(_) => {}
         }
         self.emitter.settle();
