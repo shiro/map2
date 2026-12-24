@@ -19,7 +19,7 @@ use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
 use crate::node::state::SourceId;
 use crate::python::*;
 
-/// How long `grab="when_idle"` waits for held keys to be released before grabbing anyway.
+/// How long a grab without `grab_immediately` waits for held keys to be released before grabbing anyway.
 pub const WHEN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long events are held back while `on_connect` runs.
 pub const ON_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -34,26 +34,43 @@ pub enum GrabMode {
     ReadOnly,
 }
 
+/// Extracts a strict `bool` keyword argument (`None`/missing gives `default`).
+pub fn bool_kwarg(value: Option<&Bound<PyAny>>, key: &str, ctor: &str, default: bool) -> PyResult<bool> {
+    let Some(value) = value.filter(|v| !v.is_none()) else { return Ok(default) };
+    if let Ok(b) = value.downcast::<pyo3::types::PyBool>() {
+        return Ok(b.is_true());
+    }
+    if key == "grab" && value.downcast::<pyo3::types::PyString>().is_ok() {
+        return Err(PyTypeError::new_err(format!(
+            "{ctor}(grab=...) expects a bool, not a string (the grab modes were replaced in map2 3.0): \
+             use grab=True (default: grab once no key is held), grab=True, grab_immediately=True \
+             (grab right away) or grab=False (read-only)"
+        )));
+    }
+    Err(PyTypeError::new_err(format!(
+        "{ctor}(): '{key}' expects a bool, not {}",
+        crate::conversions::get_py_type(value)
+    )))
+}
+
 impl GrabMode {
-    /// Parses the `grab=` kwarg: `"when_idle"`, `"immediate"`, `False`, or `True` (= `"immediate"`).
-    pub fn from_py(value: Option<&Bound<PyAny>>) -> PyResult<Self> {
-        let Some(value) = value else { return Ok(GrabMode::WhenIdle) };
-        if let Ok(b) = value.downcast::<pyo3::types::PyBool>() {
-            return Ok(if b.is_true() { GrabMode::Immediate } else { GrabMode::ReadOnly });
+    /// Parses the `grab=` / `grab_immediately=` kwargs (both strict bools; defaults `True` / `False`).
+    pub fn from_kwargs(
+        grab: Option<&Bound<PyAny>>,
+        grab_immediately: Option<&Bound<PyAny>>,
+        ctor: &str,
+    ) -> PyResult<Self> {
+        let grab = bool_kwarg(grab, "grab", ctor, true)?;
+        let immediately = bool_kwarg(grab_immediately, "grab_immediately", ctor, false)?;
+        match (grab, immediately) {
+            (true, false) => Ok(GrabMode::WhenIdle),
+            (true, true) => Ok(GrabMode::Immediate),
+            (false, false) => Ok(GrabMode::ReadOnly),
+            (false, true) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{ctor}(grab=False, grab_immediately=True) is contradictory: grab_immediately only applies \
+                 when grabbing (grab=True)"
+            ))),
         }
-        if let Ok(s) = value.extract::<String>() {
-            return match s.as_str() {
-                "when_idle" => Ok(GrabMode::WhenIdle),
-                "immediate" => Ok(GrabMode::Immediate),
-                _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "invalid grab mode '{s}', expected \"when_idle\", \"immediate\" or False"
-                ))),
-            };
-        }
-        Err(PyTypeError::new_err(format!(
-            "'grab' expects \"when_idle\", \"immediate\" or a bool, not {}",
-            crate::conversions::get_py_type(value)
-        )))
     }
 }
 
@@ -66,7 +83,7 @@ pub enum EndReason {
     Gone,
     /// A read error other than `ENODEV`.
     Error(io::Error),
-    /// Grabbing failed (`grab="when_idle"` grabs after the device was connected).
+    /// Grabbing failed (a grab without `grab_immediately` happens after the device was connected).
     GrabFailed(DeviceOpenError),
 }
 
@@ -196,7 +213,7 @@ fn source_gone(dst: &Arc<dyn crate::node::LinkDst>, source: SourceId) {
 }
 
 enum DevCtl {
-    Grab(std::sync::mpsc::Sender<io::Result<()>>),
+    Grab { immediately: bool, reply: std::sync::mpsc::Sender<io::Result<()>> },
     Ungrab { release: bool, reply: std::sync::mpsc::Sender<io::Result<()>> },
     Inject(Vec<EvdevInputEvent>),
 }
@@ -293,9 +310,10 @@ impl DeviceShared {
         }
     }
 
-    /// Grabs the device now. Call without the GIL.
-    pub fn grab(&self) -> PyResult<()> {
-        self.request(DevCtl::Grab, "failed to grab")
+    /// Grabs the device: right away with `immediately`, else once no key is held (at most
+    /// `WHEN_IDLE_TIMEOUT` later; events keep being forwarded meanwhile). Call without the GIL.
+    pub fn grab(&self, immediately: bool) -> PyResult<()> {
+        self.request(|reply| DevCtl::Grab { immediately, reply }, "failed to grab")
     }
 
     /// Ungrabs the device; with `release`, keys it forwarded as held are released first.
@@ -415,7 +433,11 @@ pub fn spawn_device_task(
         };
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
-        let idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+        let mut idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+        // a grab requested at runtime (from read-only) keeps forwarding until it grabs, so releases of
+        // keys already forwarded still reach the graph; the initial wait doesn't forward (the desktop
+        // owns keys held when the device was opened)
+        let mut forward_while_waiting = false;
 
         let reason = if stopped_early {
             EndReason::Stopped
@@ -430,7 +452,20 @@ pub fn spawn_device_task(
                 };
                 match step {
                     Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
-                    Step::Ctl(Some(DevCtl::Grab(reply))) => {
+                    Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
+                        if grabbed {
+                            let _ = reply.send(Ok(()));
+                            continue;
+                        }
+                        if !immediately && !dev.pressed_keys().is_empty() {
+                            if !waiting_idle {
+                                waiting_idle = true;
+                                forward_while_waiting = true;
+                                idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+                            }
+                            let _ = reply.send(Ok(()));
+                            continue;
+                        }
                         let res = dev.grab();
                         if res.is_ok() {
                             grabbed = true;
@@ -477,7 +512,14 @@ pub fn spawn_device_task(
                     Step::Read(Ok(events)) => {
                         shared.track(&events);
                         if waiting_idle {
-                            // not grabbed yet: the desktop gets these events, don't forward them
+                            if forward_while_waiting {
+                                for ev in &events {
+                                    if tracker.filter(ev) {
+                                        shared.emit(ev.clone());
+                                    }
+                                }
+                            }
+                            // not grabbed yet: the desktop gets these events too
                             if dev.pressed_keys().is_empty() {
                                 if let Err(err) = dev.grab() {
                                     break EndReason::GrabFailed(grab_error(&info, err));
@@ -757,8 +799,24 @@ mod tests {
         // still forwarding after ungrab (read-only)
         h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
         wait_for(|| h.out.lock().unwrap().len() == 4);
-        h.shared.grab().unwrap();
+        h.shared.grab(true).unwrap();
         assert!(h.state.grabbed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn runtime_grab_waits_for_idle_and_keeps_forwarding() {
+        let h = start(GrabMode::ReadOnly, vec![]);
+        *h.state.pressed.lock().unwrap() = vec![EV_KEY::KEY_A as u16];
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        wait_for(|| h.out.lock().unwrap().len() == 1);
+        h.shared.grab(false).unwrap();
+        assert!(!h.state.grabbed.load(Ordering::SeqCst), "a is held: not grabbed yet");
+        // the release is still forwarded, then the device is grabbed
+        h.state.pressed.lock().unwrap().clear();
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 0)]).unwrap();
+        wait_for(|| h.state.grabbed.load(Ordering::SeqCst));
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0)]);
+        assert!(h.shared.grabbed.load(Ordering::SeqCst));
     }
 
     #[test]

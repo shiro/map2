@@ -341,8 +341,6 @@ fn devices_matching(py: Python, filter: Option<&DeviceFilter>) -> PyResult<Vec<D
     })
 }
 
-const FILTER_KWARGS: &[&str] = &["filter", "name", "kind", "vendor", "product", "path"];
-
 fn filter_arg(
     py: Python,
     filter: Option<Bound<PyAny>>,
@@ -354,16 +352,14 @@ fn filter_arg(
         Some(d) => d.extract()?,
         None => HashMap::new(),
     };
-    let mut allowed: Vec<&str> = FILTER_KWARGS.to_vec();
-    if allow_grab {
-        allowed.push("grab");
-    }
-    crate::conversions::check_kwargs(&options, &allowed, &[("filters", "filter")], ctor)?;
+    let allowed: &[&str] = if allow_grab { &["filter", "grab", "grab_immediately"] } else { &["filter"] };
+    matcher::reject_removed_kwargs(&options, ctor, false)?;
+    crate::conversions::check_kwargs(&options, allowed, &[("filters", "filter")], ctor)?;
     if let Some(f) = filter {
         options.insert("filter".into(), f);
     }
     let parsed = matcher::filter_from_kwargs(py, &options, ctor)?;
-    let mode = GrabMode::from_py(options.get("grab"))?;
+    let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), ctor)?;
     Ok((parsed, mode))
 }
 
@@ -541,10 +537,12 @@ impl DevicePy {
         Ok(lock(&self.shared().abs).get(&(axis as u16)).copied())
     }
 
-    /// Grabs the device now (other programs stop receiving its events).
-    fn grab(&self, py: Python) -> PyResult<()> {
+    /// Grabs the device (other programs stop receiving its events): once no key is held (at most 2 s
+    /// later; events keep being forwarded meanwhile), or right away with `immediately=True`.
+    #[pyo3(signature = (*, immediately=false))]
+    fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         let shared = self.shared().clone();
-        py.allow_threads(move || shared.grab())
+        py.allow_threads(move || shared.grab(immediately))
     }
 
     /// Ungrabs the device. With `release=True`, keys map2 forwarded as held are released first.

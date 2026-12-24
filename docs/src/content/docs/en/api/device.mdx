@@ -9,11 +9,11 @@ import re
 import map2
 
 # list devices without opening them
-for info in map2.list_devices(kind="keyboard"):
+for info in map2.list_devices({"kind": "keyboard"}):
     print(info.path, info.name, hex(info.vendor), hex(info.product))
 
 # open exactly one device (raises if none or several match)
-pad = map2.Device.open(name=re.compile("Xbox"))
+pad = map2.Device.open(re.compile("Xbox"))
 map2.link([pad, map2.Mapper(), map2.Writer(clone_from=pad)])
 
 print(pad.pressed_keys, pad.abs_value("X"))
@@ -61,11 +61,12 @@ All `DeviceInfo` attributes (`dev.name`, `dev.path`, ...), plus:
 - **pressed_keys**: keys currently held on the device, a `frozenset[str]`, e.g. `frozenset({"left_ctrl", "a"})`
 - **next**: the nodes this device is linked to (a new list each time)
 
-### Device.open(filter=None, \*, grab="when_idle", name=, kind=, vendor=, product=, path=)
+### Device.open(filter, \*, grab=True, grab_immediately=False)
 
-Opens exactly one device. `filter` and the shortcut arguments work like
-[Reader](/map2/en/api/reader#filter). Raises [`map2.DeviceNotFound`](/map2/en/api/errors) if nothing
-matches and `ValueError` (listing the candidates) if several devices match.
+Opens exactly one device. `filter` works like [Reader](/map2/en/api/reader#filter) and is required;
+`grab` and `grab_immediately` like [Reader](/map2/en/api/reader#grab-grab_immediately). Raises
+[`map2.DeviceNotFound`](/map2/en/api/errors) if nothing matches and `ValueError` (listing the
+candidates) if several devices match.
 
 ### is_pressed(key)
 
@@ -75,10 +76,12 @@ Whether `key` is held.
 
 The last value of an absolute axis (e.g. `"X"`, `"HAT0X"`), or `None` if the device has no such axis.
 
-### grab(), ungrab(release=True)
+### grab(\*, immediately=False), ungrab(release=True)
 
-Grab or release the device. `ungrab(release=True)` first releases the keys map2 forwarded as held.
-After `ungrab()` events keep being read and forwarded (like `grab=False`).
+Grab or release the device. `grab()` waits until no key is held on the device (at most 2 seconds;
+events keep being forwarded meanwhile, so held keys still release correctly), like the default
+`grab=True`; `grab(immediately=True)` grabs right away. `ungrab(release=True)` first releases the keys
+map2 forwarded as held. After `ungrab()` events keep being read and forwarded (like `grab=False`).
 
 ### close()
 
@@ -100,7 +103,7 @@ Methods that need a connected device raise [`map2.DeviceDisconnected`](/map2/en/
 was unplugged.
 
 
-## map2.list_devices(filter=None, \*, name=, kind=, vendor=, product=, path=)
+## map2.list_devices(filter=None)
 
 Lists the input devices present right now as `DeviceInfo` objects, without opening them, optionally
 filtered like [Reader](/map2/en/api/reader#filter).

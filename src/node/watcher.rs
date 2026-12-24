@@ -96,7 +96,7 @@ pub struct Watcher {
     inner: Arc<WatcherInner>,
 }
 
-const WATCHER_KWARGS: &[&str] = &["filter", "name", "kind", "vendor", "product", "path", "node_name", "filters"];
+const WATCHER_KWARGS: &[&str] = &["filter", "name", "filters"];
 
 #[pymethods]
 impl Watcher {
@@ -107,10 +107,11 @@ impl Watcher {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
-        check_kwargs(&options, WATCHER_KWARGS, &[("patterns", "filter"), ("device_name", "name")], "Watcher")?;
+        matcher::reject_removed_kwargs(&options, "Watcher", true)?;
+        check_kwargs(&options, WATCHER_KWARGS, &[("patterns", "filter")], "Watcher")?;
         let filter = matcher::filter_from_kwargs(py, &options, "Watcher")?;
 
-        let name = extract_with_error::<String>(&options, "node_name")?
+        let name = extract_with_error::<String>(&options, "name")?
             .unwrap_or_else(|| format!("Watcher {}", node_util::get_id_and_incremen(&ID_COUNTER)));
 
         let inner = Arc::new(WatcherInner {
@@ -186,7 +187,7 @@ impl Watcher {
         Ok(())
     }
 
-    /// The node name (`node_name=`).
+    /// The node name (`name=`).
     #[getter]
     pub fn name(&self) -> String {
         self.inner.name.clone()

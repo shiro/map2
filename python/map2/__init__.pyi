@@ -107,10 +107,6 @@ DeviceKind: TypeAlias = Literal[
 ]
 """Device kinds, derived from the udev ``ID_INPUT_*`` properties."""
 
-GrabMode: TypeAlias = Literal["when_idle", "immediate"] | bool
-"""How a Reader grabs its devices: ``"when_idle"`` (default: grab once no key is held),
-``"immediate"`` / ``True`` (grab right away) or ``False`` (read-only, don't grab)."""
-
 StrMatcher: TypeAlias = str | re.Pattern[str]
 """An exact string or a compiled regex (matched with ``re.search``)."""
 
@@ -322,22 +318,15 @@ def unlink(chain: Sequence[Node]) -> None:
         TypeError: A node can't be used at its position.
     """
 
-def list_devices(
-    filter: DeviceFilter | None = None,
-    *,
-    name: StrMatcher = ...,
-    kind: DeviceKind = ...,
-    vendor: int = ...,
-    product: int = ...,
-    path: StrMatcher = ...,
-) -> list[DeviceInfo]:
+def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]:
     """Lists input devices (without opening them), optionally filtered like ``Reader(filter=...)``.
 
-    The shortcut keywords are combined with ``filter`` (all must match).
+    Example: ``list_devices({"kind": "keyboard"})``.
 
     Raises:
-        TypeError: Invalid filter or unknown keyword argument.
-        ValueError: Unknown device ``kind``.
+        TypeError: Invalid filter or unknown keyword argument (there are no ``name=``/``kind=``/
+            ``vendor=``/``product=``/``path=`` shortcuts; use ``filter``).
+        ValueError: Unknown device ``kind`` in a dict filter.
         BackendUnavailable: Input devices can't be listed.
     """
 
@@ -559,21 +548,24 @@ class Device:
     def open(
         filter: DeviceFilter | None = None,
         *,
-        grab: GrabMode = "when_idle",
-        name: StrMatcher = ...,
-        kind: DeviceKind = ...,
-        vendor: int = ...,
-        product: int = ...,
-        path: StrMatcher = ...,
+        grab: bool = True,
+        grab_immediately: bool = False,
     ) -> Device:
         """Opens exactly one device matching ``filter`` (same forms as ``Reader(filter=...)``).
 
         Not hotplug-aware: the Device ends when the device is unplugged.
 
+        Args:
+            filter: Which device to open (required; see :data:`DeviceFilter`).
+            grab: Grab the device (default). ``False``: read-only, its events still reach other programs.
+            grab_immediately: Grab right away instead of waiting until no key is held (at most 2 s).
+
         Raises:
-            TypeError: No filter given, invalid filter or unknown keyword argument.
+            TypeError: No filter given, invalid filter, unknown keyword argument, or ``grab``/
+                ``grab_immediately`` not a bool (e.g. a grab mode string such as ``"immediate"``).
             DeviceNotFound: No device matches.
-            ValueError: Several devices match, or invalid ``grab``/``kind``.
+            ValueError: Several devices match, unknown ``kind`` in a dict filter, or
+                ``grab=False, grab_immediately=True``.
             DeviceError: Opening or grabbing failed (subclass by errno).
             BackendUnavailable: Input devices can't be listed.
         """
@@ -593,8 +585,12 @@ class Device:
         Raises:
             ValueError: Unknown axis name.
         """
-    def grab(self) -> None:
-        """Grabs the device now (other programs stop receiving its events).
+    def grab(self, *, immediately: bool = False) -> None:
+        """Grabs the device (other programs stop receiving its events).
+
+        By default the grab waits until no key is held on the device (at most 2 s; events keep being
+        forwarded meanwhile, so keys held now still release correctly); ``immediately=True`` grabs
+        right away. Does nothing if the device is already grabbed.
 
         Raises:
             DeviceError: Grabbing failed, e.g. :class:`DeviceBusy`.
@@ -653,13 +649,9 @@ class Reader:
         cls,
         *,
         filter: DeviceFilter | None = None,
-        name: StrMatcher = ...,
-        kind: DeviceKind = ...,
-        vendor: int = ...,
-        product: int = ...,
-        path: StrMatcher = ...,
-        grab: GrabMode = "when_idle",
-        node_name: str = ...,
+        name: str = ...,
+        grab: bool = True,
+        grab_immediately: bool = False,
         model: str = ...,
         layout: str = ...,
         variant: str = ...,
@@ -669,14 +661,13 @@ class Reader:
         """Create a Reader.
 
         Args:
-            filter: Which devices to read (see :data:`DeviceFilter`).
-            name: Shortcut filter on the device name (combined with ``filter``; all must match).
-            kind: Shortcut filter on the device kind.
-            vendor: Shortcut filter on the vendor id.
-            product: Shortcut filter on the product id.
-            path: Shortcut filter on the device path.
-            grab: ``"when_idle"`` (default), ``"immediate"``/``True`` or ``False`` (read-only).
-            node_name: Name of this node, used in error messages (``name`` is the device-name filter).
+            filter: Which devices to read (see :data:`DeviceFilter`), e.g. ``re.compile("Keychron")``
+                or ``{"kind": "keyboard"}``. None: no devices, the Reader only emits what you :meth:`send`.
+            name: Name of this node, used in error messages (not a device filter).
+            grab: Grab the devices (default), so only map2 sees their events. ``False``: read-only,
+                events are not consumed and other programs still receive them.
+            grab_immediately: Grab right away instead of waiting until no key is held on the device
+                (at most 2 s; keys held while a script starts would otherwise get stuck).
             model: XKB model used to parse :meth:`send` sequences.
             layout: XKB layout.
             variant: XKB variant.
@@ -684,8 +675,10 @@ class Reader:
             filters: Deprecated alias of ``filter`` (emits ``DeprecationWarning``).
 
         Raises:
-            TypeError: Unknown keyword argument, invalid filter or wrong argument type.
-            ValueError: Invalid ``grab`` mode or unknown device ``kind``.
+            TypeError: Unknown keyword argument (including the removed ``kind=``/``vendor=``/
+                ``product=``/``path=`` shortcuts and ``node_name=``), invalid filter, a non-``str``
+                ``name``, or ``grab``/``grab_immediately`` not a bool.
+            ValueError: ``grab=False, grab_immediately=True``, or unknown ``kind`` in a dict filter.
             DeviceError: Devices match but none could be opened (the first error; subclass by errno).
             RuntimeError: Invalid keyboard layout.
         """
@@ -697,7 +690,7 @@ class Reader:
         """Whether ``close()`` was called (or map2 shut down)."""
     @property
     def name(self) -> str:
-        """The node name (``node_name=``, or an automatic one)."""
+        """The node name (``name=``, or an automatic one)."""
     @property
     def next(self) -> list[DestinationNode]:
         """The nodes this reader is linked to (a new list; change links with :meth:`link_to`/:meth:`unlink_to`)."""
@@ -759,8 +752,10 @@ class Reader:
             ParseError: Unknown key name.
             ValueError: ``key`` is not a key or button.
         """
-    def grab(self) -> None:
-        """Grabs every device now; devices connecting later are grabbed too (``"when_idle"``).
+    def grab(self, *, immediately: bool = False) -> None:
+        """Grabs every device, once no key is held on it (or right away with ``immediately=True``).
+
+        Devices connecting later are grabbed the same way.
 
         Raises:
             DeviceError: Grabbing a device failed, e.g. :class:`DeviceBusy`.
@@ -787,36 +782,27 @@ class Watcher:
         cls,
         *,
         filter: DeviceFilter | None = None,
-        name: StrMatcher = ...,
-        kind: DeviceKind = ...,
-        vendor: int = ...,
-        product: int = ...,
-        path: StrMatcher = ...,
-        node_name: str = ...,
+        name: str = ...,
         filters: DeviceFilter | None = None,
     ) -> Watcher:
         """Create a Watcher; without filters it reports every input device.
 
         Args:
             filter: Which devices to report (see :data:`DeviceFilter`).
-            name: Shortcut filter on the device name.
-            kind: Shortcut filter on the device kind.
-            vendor: Shortcut filter on the vendor id.
-            product: Shortcut filter on the product id.
-            path: Shortcut filter on the device path.
-            node_name: Name of this watcher, used in error messages.
+            name: Name of this watcher, used in error messages (not a device filter).
             filters: Deprecated alias of ``filter``.
 
         Raises:
-            TypeError: Unknown keyword argument, invalid filter or wrong argument type.
-            ValueError: Unknown device ``kind``.
+            TypeError: Unknown keyword argument (including the removed ``kind=``/``vendor=``/
+                ``product=``/``path=`` shortcuts and ``node_name=``), invalid filter or a non-``str`` ``name``.
+            ValueError: Unknown ``kind`` in a dict filter.
         """
     @property
     def devices(self) -> list[DeviceInfo]:
         """The matching devices currently present (``DeviceInfo`` objects)."""
     @property
     def name(self) -> str:
-        """The watcher's name (``node_name=``, or an automatic one)."""
+        """The watcher's name (``name=``, or an automatic one)."""
     @property
     def closed(self) -> bool:
         """Whether ``close()`` was called (or map2 shut down)."""

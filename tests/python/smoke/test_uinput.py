@@ -46,9 +46,9 @@ class Recorder:
     """Reads a device (by name) without grabbing it and records (key, state) of every key event."""
 
     def __init__(self, device_name):
-        wait_for(lambda: map2.list_devices(name=device_name), f"device {device_name!r} to appear")
+        wait_for(lambda: map2.list_devices({"name": device_name}), f"device {device_name!r} to appear")
         self.events = []
-        self.reader = map2.Reader(name=device_name, grab=False)
+        self.reader = map2.Reader(filter={"name": device_name}, grab=False)
         self.mapper = map2.Mapper()
 
         def record(key, state):
@@ -72,8 +72,8 @@ def test_writer_creates_a_device_and_events_arrive():
 def test_end_to_end_grab_and_mapping():
     src_name, out_name = unique("src"), unique("mapped")
     src = map2.Writer(device_name=src_name, capabilities={"keys": True})
-    wait_for(lambda: map2.list_devices(name=src_name), "the source device")
-    r = map2.Reader(name=src_name, grab="immediate")
+    wait_for(lambda: map2.list_devices({"name": src_name}), "the source device")
+    r = map2.Reader(filter={"name": src_name}, grab_immediately=True)
     m = map2.Mapper()
     m.map("a", "b")
     out = map2.Writer(device_name=out_name, clone_from=r)
@@ -88,11 +88,11 @@ def test_end_to_end_grab_and_mapping():
 def test_second_exclusive_grab_is_device_busy():
     name = unique("busy")
     src = map2.Writer(device_name=name, capabilities={"keys": True})
-    wait_for(lambda: map2.list_devices(name=name), "the device")
-    first = map2.Device.open(name=name, grab="immediate")
+    wait_for(lambda: map2.list_devices({"name": name}), "the device")
+    first = map2.Device.open({"name": name}, grab_immediately=True)
     assert first.grabbed
     with pytest.raises(map2.DeviceBusy):
-        map2.Device.open(name=name, grab="immediate")
+        map2.Device.open({"name": name}, grab_immediately=True)
     first.close()
     del src
 
@@ -120,7 +120,7 @@ def test_controller_capabilities_from_example():
 def test_hotplug_connect_and_disconnect():
     name = unique("hotplug")
     connected, disconnected = [], []
-    watcher = map2.Watcher(name=name)
+    watcher = map2.Watcher(filter={"name": name})
     watcher.on_connect(lambda info: connected.append(info.name))
     watcher.on_disconnect(lambda info: disconnected.append(info.name))
     w = map2.Writer(device_name=name, capabilities={"keys": True})
@@ -132,8 +132,8 @@ def test_hotplug_connect_and_disconnect():
 def test_unplug_with_key_held_releases_downstream():
     src_name, out_name = unique("unplug-src"), unique("unplug-out")
     src = map2.Writer(device_name=src_name, capabilities={"keys": True})
-    wait_for(lambda: map2.list_devices(name=src_name), "the source device")
-    r = map2.Reader(name=src_name, grab="immediate")
+    wait_for(lambda: map2.list_devices({"name": src_name}), "the source device")
+    r = map2.Reader(filter={"name": src_name}, grab_immediately=True)
     out = map2.Writer(device_name=out_name, capabilities={"keys": True})
     map2.link([r, out])
     wait_for(lambda: r.devices, "the reader to open the source")

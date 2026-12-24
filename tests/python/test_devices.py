@@ -39,7 +39,7 @@ def test_device_info_fields(kbd):
 
 def test_list_devices_filters(kbd, mouse):
     assert {i.name for i in map2.list_devices()} == {"Fake Keyboard", "Fake Mouse"}
-    assert [i.name for i in map2.list_devices(kind="mouse")] == ["Fake Mouse"]
+    assert [i.name for i in map2.list_devices({"kind": "mouse"})] == ["Fake Mouse"]
     assert [i.name for i in map2.list_devices(re.compile("Key"))] == ["Fake Keyboard"]
     assert [i.name for i in map2.list_devices(lambda i: i.vendor == 0x046D)] == ["Fake Mouse"]
     assert [i.name for i in map2.list_devices({"vendor": 0x1234})] == ["Fake Keyboard"]
@@ -55,13 +55,11 @@ def test_list_devices_filters(kbd, mouse):
         lambda k: {"filter": re.compile("Keyboard")},
         lambda k: {"filter": {"name": "Fake Keyboard"}},
         lambda k: {"filter": lambda info: info.vendor == 0x1234},
-        lambda k: {"name": "Fake Keyboard"},
-        lambda k: {"kind": "keyboard"},
-        lambda k: {"vendor": 0x1234},
-        lambda k: {"path": k.path},
-        lambda k: {"filter": {"kind": "keyboard"}, "vendor": 0x1234},
+        lambda k: {"filter": {"kind": "keyboard"}},
+        lambda k: {"filter": {"kind": "keyboard", "vendor": 0x1234}},
+        lambda k: {"filter": {"path": k.path}, "name": "Fake Keyboard"},  # name= is the node name
     ],
-    ids=["path", "list", "regex", "dict", "callable", "name", "kind", "vendor", "path_kw", "and"],
+    ids=["path", "list", "regex", "dict", "callable", "kind", "and", "node_name"],
 )
 def test_reader_receives_only_from_matching_devices(kbd, mouse, kwargs):
     r, w = read_chain(**kwargs(kbd))
@@ -87,12 +85,45 @@ def test_filters_kwarg_deprecated(kbd):
         ({"filter": {"nmae": "x"}}, TypeError, "nmae"),
         ({"filter": {}}, TypeError, "empty"),
         ({"filter": 5}, TypeError, None),
-        ({"grab": "sometimes"}, ValueError, "grab"),
+        ({"grab": "sometimes"}, TypeError, "grab"),
     ],
 )
 def test_reader_rejects_bad_kwargs(kwargs, exc, match):
     with pytest.raises(exc, match=match):
         map2.Reader(**kwargs)
+
+
+@pytest.mark.parametrize("key, value", [("kind", "keyboard"), ("vendor", 0x1234), ("product", 1), ("path", "/x")])
+@pytest.mark.parametrize("make", [map2.Reader, map2.Watcher, map2.list_devices, map2.Device.open],
+                         ids=["Reader", "Watcher", "list_devices", "Device.open"])
+def test_removed_filter_shortcuts_point_to_filter(kbd, make, key, value):
+    with pytest.raises(TypeError, match=rf"'{key}'.*use filter=\{{\"{key}\": \.\.\.\}}"):
+        make(**{key: value})
+    assert kbd.open_handles == 0
+
+
+@pytest.mark.parametrize("make", [map2.list_devices, map2.Device.open], ids=["list_devices", "Device.open"])
+def test_name_is_not_a_filter_on_functions(kbd, make):
+    with pytest.raises(TypeError, match=r"'name'.*use filter=\{\"name\""):
+        make(name="Fake Keyboard")
+
+
+@pytest.mark.parametrize("make", [map2.Reader, map2.Watcher], ids=["Reader", "Watcher"])
+def test_name_is_the_node_name(kbd, make):
+    node = make(name="kbd node")
+    assert node.name == "kbd node"
+    with pytest.raises(TypeError, match=r"node's own name.*filter=re\.compile"):
+        make(name=re.compile("Keyboard"))
+    with pytest.raises(TypeError, match="name="):
+        make(node_name="kbd node")
+
+
+def test_reader_without_filter_only_sends(kbd):
+    r, w = read_chain()
+    assert r.devices == [] and kbd.open_handles == 0
+    r.send("a")
+    t.settle()
+    assert t.drain(w) == "a"
 
 
 def test_filter_callable_that_raises_is_no_match_and_reported(kbd):
@@ -106,7 +137,7 @@ def test_filter_callable_that_raises_is_no_match_and_reported(kbd):
 
 # --- grab modes -------------------------------------------------------------------------------------------
 
-def test_default_grab_is_when_idle(kbd):
+def test_default_grab_waits_until_no_key_is_held(kbd):
     kbd.write("+a")  # a key is held when the reader starts
     r, w = read_chain(filter=kbd.path)
     assert not kbd.grabbed
@@ -116,9 +147,9 @@ def test_default_grab_is_when_idle(kbd):
     assert t.drain(w) == ""  # the release of a key that was never forwarded is dropped
 
 
-def test_grab_immediate(kbd):
+def test_grab_immediately(kbd):
     kbd.write("+a")
-    r, w = read_chain(filter=kbd.path, grab="immediate")
+    r, w = read_chain(filter=kbd.path, grab_immediately=True)
     assert kbd.grabbed
 
 
@@ -133,9 +164,9 @@ def test_grab_false_is_read_only_and_shared(kbd):
 
 
 def test_second_exclusive_grab_fails(kbd):
-    read_chain(filter=kbd.path, grab="immediate")
+    read_chain(filter=kbd.path, grab_immediately=True)
     with pytest.raises(map2.DeviceBusy):
-        map2.Device.open(kbd.path, grab="immediate")
+        map2.Device.open(kbd.path, grab_immediately=True)
 
 
 def test_reader_ungrab_and_grab(kbd):
@@ -149,10 +180,63 @@ def test_reader_ungrab_and_grab(kbd):
     assert kbd.grabbed
 
 
+def test_runtime_grab_waits_until_no_key_is_held(kbd):
+    r, w = read_chain(filter=kbd.path, grab=False)
+    kbd.write("+a")
+    t.settle()
+    r.grab()
+    t.settle()
+    assert not kbd.grabbed  # "a" is held: grabbing now would leave it stuck on the desktop
+    kbd.write("-a")
+    t.settle()
+    assert kbd.grabbed
+    assert t.drain(w) == "+a -a"  # the release of the forwarded key still reaches the graph
+    r.ungrab()
+    kbd.write("+b")
+    t.settle()
+    r.grab(immediately=True)
+    t.settle()
+    assert kbd.grabbed
+    kbd.write("-b")
+    t.settle()
+
+
+def test_device_grab_immediately(kbd):
+    dev = map2.Device.open(kbd.path, grab=False)
+    assert not dev.grabbed
+    kbd.write("+a")
+    t.settle()
+    dev.grab()
+    t.settle()
+    assert not dev.grabbed
+    dev.grab(immediately=True)
+    assert dev.grabbed and kbd.grabbed
+    dev.grab()  # already grabbed: no-op
+    kbd.write("-a")
+    t.settle()
+
+
+@pytest.mark.parametrize("make", [
+    lambda path, **kw: map2.Reader(filter=path, **kw),
+    lambda path, **kw: map2.Device.open(path, **kw),
+])
+def test_grab_kwargs_are_validated(kbd, make):
+    for mode in ("when_idle", "immediate"):
+        with pytest.raises(TypeError, match="grab_immediately=True"):
+            make(kbd.path, grab=mode)
+    with pytest.raises(TypeError, match="'grab' expects a bool"):
+        make(kbd.path, grab=1)
+    with pytest.raises(TypeError, match="'grab_immediately' expects a bool"):
+        make(kbd.path, grab_immediately="yes")
+    with pytest.raises(ValueError, match=r"grab=False, grab_immediately=True"):
+        make(kbd.path, grab=False, grab_immediately=True)
+    assert not kbd.grabbed and kbd.open_handles == 0
+
+
 # --- hotplug ----------------------------------------------------------------------------------------------
 
 def test_on_connect_replays_present_and_fires_for_new(kbd):
-    r = map2.Reader(kind="keyboard")
+    r = map2.Reader(filter={"kind": "keyboard"})
     seen = []
     r.on_connect(lambda dev: seen.append(dev.name))
     t.settle()
@@ -163,7 +247,7 @@ def test_on_connect_replays_present_and_fires_for_new(kbd):
 
 
 def test_on_connect_false_rejects_device():
-    r = map2.Reader(kind="keyboard")
+    r = map2.Reader(filter={"kind": "keyboard"})
     r.on_connect(lambda dev: False)
     t.settle()
     late = t.add_device("Late Keyboard")
@@ -214,7 +298,7 @@ def test_reader_pressed_keys_and_is_pressed(kbd):
 
 def test_read_only_state_is_properties_with_frozensets(kbd):
     """3.0: cheap read-only state is a property everywhere; key sets are frozensets of canonical names."""
-    r = map2.Reader(filter=kbd.path, node_name="r")
+    r = map2.Reader(filter=kbd.path, name="r")
     m = map2.Mapper(name="m")
     w = map2.Writer(name="w")
     map2.link([r, m, w])
@@ -229,7 +313,7 @@ def test_read_only_state_is_properties_with_frozensets(kbd):
     assert (r.name, m.name, w.name) == ("r", "m", "w")
     assert r.next == [m] and m.prev == [r] and m.next == [w] and w.prev == [m]
     assert dev.next == []
-    wt = map2.Watcher(node_name="wt")
+    wt = map2.Watcher(name="wt")
     assert wt.name == "wt" and not wt.closed
     wt.close()
     assert wt.closed
@@ -269,7 +353,7 @@ def test_device_open_exactly_one(kbd, mouse):
         map2.Device.open("/dev/input/nope")
     t.add_device("Fake Keyboard")
     with pytest.raises(ValueError, match="expected exactly one"):
-        map2.Device.open(name="Fake Keyboard")
+        map2.Device.open({"name": "Fake Keyboard"})
 
 
 def test_device_links_and_events(kbd):
@@ -296,7 +380,7 @@ def test_writer_clone_from_device(kbd):
 
 def test_modifier_scope_physical_keeps_devices_apart():
     k1, k2 = t.add_device("K1"), t.add_device("K2")
-    r, m, w = map2.Reader(kind="keyboard"), map2.Mapper(modifier_scope="physical"), map2.Writer()
+    r, m, w = map2.Reader(filter={"kind": "keyboard"}), map2.Mapper(modifier_scope="physical"), map2.Writer()
     map2.link([r, m, w])
     m.map("^a", "x")
     t.settle()

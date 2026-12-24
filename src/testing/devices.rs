@@ -4,7 +4,7 @@
 //! synthetic releases on unplug). Semantics follow evdev:
 //! - every open handle receives the device's events, unless one handle grabbed the device: then only that
 //!   handle does; a second grab fails with `EBUSY`;
-//! - the device tracks its held keys (`pressed_keys()`, used by `grab="when_idle"`) and abs values;
+//! - the device tracks its held keys (`pressed_keys()`, used by the default wait-until-idle grab) and abs values;
 //! - unplugging sends a udev `Remove` and makes every open handle's `read()` fail with `ENODEV`.
 //!
 //! In-flight tokens: each delivered batch carries a token that the handle keeps until its next `read()` (the

@@ -17,7 +17,7 @@ nav.map("l", "right")
 # tapping capslock alone sends escape
 nav.map_click("esc")
 
-map2.link([map2.Reader(kind="keyboard"), nav, map2.Writer(capabilities={"keys": True})])
+map2.link([map2.Reader(filter={"kind": "keyboard"}), nav, map2.Writer(capabilities={"keys": True})])
 map2.wait()
 ```
 

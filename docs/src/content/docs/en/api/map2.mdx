@@ -11,7 +11,7 @@ import map2
 map2.default(layout="us")
 
 # everything uses the default layout unless specified otherwise
-reader = map2.Reader(kind="keyboard")
+reader = map2.Reader(filter={"kind": "keyboard"})
 mapper = map2.Mapper()
 writer = map2.Writer(capabilities={"keys": True})
 
@@ -96,7 +96,7 @@ A context manager that shuts map2 down when the block ends, whatever the cause:
 
 ```python
 with map2.session():
-    map2.link([map2.Reader(kind="keyboard"), mapper, writer])
+    map2.link([map2.Reader(filter={"kind": "keyboard"}), mapper, writer])
     map2.wait()
 # here: keys released, devices ungrabbed, virtual devices removed
 ```
@@ -106,9 +106,9 @@ with map2.session():
 Installs `handler(exc, ctx)` for exceptions raised by callbacks; `None` restores the default (log
 the traceback). Returns the previous handler. See [Errors](/map2/en/api/errors).
 
-### list_devices(filter=None, \*\*shortcuts)
+### list_devices(filter=None)
 
-Lists input devices without opening them, see [Device](/map2/en/api/device#map2list_devicesfilternone--name-kind-vendor-product-path).
+Lists input devices without opening them, see [Device](/map2/en/api/device#map2list_devicesfilternone).
 
 
 ## Signals

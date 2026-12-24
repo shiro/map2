@@ -7,7 +7,7 @@ description: 'Watcher | map2 API documentation'
 ```python
 import map2
 
-watcher = map2.Watcher(kind="keyboard")
+watcher = map2.Watcher(filter={"kind": "keyboard"})
 
 watcher.on_connect(lambda info: print("plugged in:", info.name, info.path))
 watcher.on_disconnect(lambda info: print("unplugged:", info.name))
@@ -22,18 +22,18 @@ use a [Reader](/map2/en/api/reader).
 
 ## Options
 
-### filter, name, kind, vendor, product, path
+### filter
 
 Which devices to report; same forms as [Reader](/map2/en/api/reader#filter). Without a filter, every
 input device is reported.
 
-### node_name
+### name
 
 ```
 str?
 ```
 
-A name for this node.
+A name for this node, used in error messages (not a device filter).
 
 
 ## Properties
@@ -52,7 +52,7 @@ The matching devices present right now (see [DeviceInfo](/map2/en/api/device#dev
 str
 ```
 
-The watcher's name (`node_name=`, or an automatic one).
+The watcher's name (`name=`, or an automatic one).
 
 ### closed
 

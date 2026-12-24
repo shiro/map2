@@ -19,7 +19,7 @@ everything that behaves differently, roughly in order of how likely it affects y
 reader = map2.Reader(filters=["/dev/input/by-id/my-keyboard"])
 # 3.0
 reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
-reader = map2.Reader(name="My Keyboard", kind="keyboard")   # new shortcuts
+reader = map2.Reader(filter={"name": "My Keyboard", "kind": "keyboard"})
 ```
 
 `filters=` still works in 3.0 but emits a `DeprecationWarning`. `patterns=` (shown in old docs) never
@@ -32,15 +32,30 @@ Unknown keyword arguments, unknown filter keys and empty filters raise `TypeErro
 key such as `{"nmae": ...}` silently matched **every** input device and grabbed your mouse and power
 button too.
 
-### Reader's own name is `node_name=`
+### `filter=` is the only way to choose devices
 
-`name=` now filters by device name. To name the node itself, use `map2.Reader(node_name="laptop keys")`.
+There are no shortcut arguments such as `kind=` or `vendor=`: put them in a dict filter,
+`map2.Reader(filter={"kind": "keyboard", "vendor": 0x046d})`. The same goes for `map2.Watcher`,
+`map2.Device.open` and `map2.list_devices`. `name=` is the node's own name (used in error messages), as
+on every other node: `map2.Reader(filter=re.compile("Keychron"), name="laptop keys")`.
 
 ### Grabbing waits for released keys
 
-The default is `grab="when_idle"`: map2 waits until no key on the device is held before grabbing it, so
-the Enter key you pressed to start the script no longer gets stuck. Use `grab="immediate"` (or `True`)
-for the old behaviour, or `grab=False` to read without grabbing. See [grab](/map2/en/api/reader#grab).
+By default (`grab=True`) map2 waits until no key on the device is held before grabbing it, so the Enter
+key you pressed to start the script no longer gets stuck. Use `grab_immediately=True` for the old
+behaviour (grab right away), or `grab=False` to read without grabbing. `reader.grab()` and
+`device.grab()` also wait by default; pass `immediately=True` to grab right away. See
+[grab](/map2/en/api/reader#grab-grab_immediately).
+
+### If you used a 3.0 pre-release
+
+| Pre-release | 3.0 |
+| --- | --- |
+| `Reader(name=..., kind=..., vendor=..., product=..., path=...)` (also `Watcher`, `Device.open`, `list_devices`) | `filter={"name": ..., "kind": ..., ...}` |
+| `Reader(node_name="x")`, `Watcher(node_name="x")` | `name="x"` |
+| `grab="when_idle"` | the default (`grab=True`) |
+| `grab="immediate"` or `grab=True` | `grab_immediately=True` |
+| `reader.grab()`, `device.grab()` (grabbed right away) | `grab(immediately=True)`; plain `grab()` now waits until no key is held |
 
 ### Devices are objects
 

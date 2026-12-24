@@ -94,7 +94,7 @@ def test_link_function_rejects_cycle():
 
 
 def test_prev_after_linking_reader_no_panic():
-    r, m = map2.Reader(node_name="r"), map2.Mapper()
+    r, m = map2.Reader(name="r"), map2.Mapper()
     r.link_to(m)
     assert [p.name for p in m.prev] == ["r"]
 

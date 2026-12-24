@@ -9,7 +9,7 @@ import re
 import map2
 
 # every keyboard whose name contains "Keychron", including ones plugged in later
-reader = map2.Reader(name=re.compile("Keychron"), kind="keyboard")
+reader = map2.Reader(filter={"name": re.compile("Keychron"), "kind": "keyboard"})
 
 # one specific device (symlinks such as /dev/input/by-id/... are resolved)
 reader = map2.Reader(filter="/dev/input/by-id/usb-My_Keyboard-event-kbd")
@@ -78,44 +78,45 @@ To see names and ids, run `print(map2.list_devices())` or `libinput list-devices
 
 `filters=` (the 2.x name) still works for now but emits a `DeprecationWarning`.
 
-
-### name, kind, vendor, product, path
-
-Shortcuts that build one dict filter: `map2.Reader(name="Keychron K2", kind="keyboard")` is the same as
-`map2.Reader(filter={"name": "Keychron K2", "kind": "keyboard"})`. When `filter` is also given, both
-must match.
+Filtering is only done with `filter=`: there are no `name=`/`kind=`/`vendor=`/`product=`/`path=`
+shortcut arguments (they raise `TypeError` pointing to the `filter=` equivalent).
 
 
-### grab
+### grab, grab_immediately
 
 ```
-"when_idle" | "immediate" | False
+grab: bool = True
+grab_immediately: bool = False
 ```
 
-How map2 takes the devices. Default: `"when_idle"`.
+How map2 takes the devices.
 
-| Mode | What it does | When to use |
+| Arguments | What it does | When to use |
 |---|---|---|
-| `"when_idle"` | Waits until no key on the device is held, then grabs it (at most 2 seconds). | Normal use. When you start a script from a terminal, Enter is still held; grabbing right away would leave it "stuck" on the desktop. |
-| `"immediate"` | Grabs right away. `True` means the same. | You know no keys are held. |
-| `False` | Doesn't grab (read-only). The desktop **and** map2 see every event, and several programs can listen at once. | Hotkeys that run code without changing keys. Don't link a writer, or keys arrive twice. |
+| `grab=True` (default) | Waits until no key on the device is held, then grabs it (at most 2 seconds). | Normal use. When you start a script from a terminal, Enter is still held; grabbing right away would leave it "stuck" on the desktop. |
+| `grab=True, grab_immediately=True` | Grabs right away. | You know no keys are held. |
+| `grab=False` | Doesn't grab (read-only): events aren't consumed, so the desktop **and** map2 see every event, and several programs can listen at once. | Hotkeys that run code without changing keys. Don't link a writer, or keys arrive twice. |
+
+`grab=False, grab_immediately=True` raises `ValueError`. Both must be `bool`; the grab mode strings of the
+3.0 pre-releases (`"when_idle"`, `"immediate"`) raise `TypeError`.
 
 ```python
 # read-only hotkeys: the desktop still gets every key
-watch = map2.Reader(kind="keyboard", grab=False)
+watch = map2.Reader(filter={"kind": "keyboard"}, grab=False)
 hotkeys = map2.Mapper()
 watch.link_to(hotkeys)
 hotkeys.map("^!t", lambda key, state: state == "down" and open_terminal())
 ```
 
 
-### node_name
+### name
 
 ```
 str?
 ```
 
-A name for this node, used in error messages (`name=` is the device-name filter).
+A name for this node, used in error messages and `ctx["node"]`. It is not a device filter: to match
+devices by name use `filter=re.compile("...")` or `filter={"name": ...}`.
 
 
 ### model, layout, variant, options
@@ -134,7 +135,7 @@ Events from a device go to the nodes linked to the device **and** to the nodes l
 (each node gets every event once). Link devices in `on_connect` to give them their own mappings:
 
 ```python
-kbds = map2.Reader(kind="keyboard")
+kbds = map2.Reader(filter={"kind": "keyboard"})
 out = map2.Writer(capabilities={"keys": True})
 laptop, external = map2.Mapper(), map2.Mapper()
 laptop.link_to(out)
@@ -157,7 +158,7 @@ When a device is unplugged, map2 sends a release for every key that was held on 
 modifiers never stay stuck. The same happens when the reader is closed or the script ends.
 
 An open Reader stays alive until `close()` is called or the script ends, even if you don't keep a
-variable for it, so `map2.link([map2.Reader(kind="keyboard"), mapper, writer])` works.
+variable for it, so `map2.link([map2.Reader(filter={"kind": "keyboard"}), mapper, writer])` works.
 
 
 ## Errors
@@ -193,7 +194,7 @@ Whether `close()` was called.
 str
 ```
 
-The node name (`node_name=`, or an automatic one).
+The node name (`name=`, or an automatic one).
 
 ### pressed_keys
 

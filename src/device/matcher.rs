@@ -186,7 +186,7 @@ pub enum DeviceFilter {
     Callable(Py<PyAny>),
     /// Matches if any matches (a list in `filter=`).
     Any(Vec<DeviceFilter>),
-    /// Matches if all match (`filter=` combined with shortcut kwargs).
+    /// Matches if all match.
     All(Vec<DeviceFilter>),
 }
 
@@ -256,18 +256,48 @@ pub fn parse_device_filter(filter: &Bound<PyAny>) -> PyResult<DeviceFilter> {
     }
 }
 
-/// Constructor kwarg -> matcher key for the filter shortcuts.
-pub const SHORTCUT_KWARGS: &[(&str, &str)] =
-    &[("name", "name"), ("kind", "kind"), ("vendor", "vendor"), ("product", "product"), ("path", "path")];
+/// Device-matching kwargs that are not accepted (devices are only chosen with `filter=`).
+const REMOVED_SHORTCUTS: &[&str] = &["name", "kind", "vendor", "product", "path"];
 
-/// The device filter of a constructor: `filter=` (or the deprecated `filters=`) AND the shortcut
-/// kwargs. `None` if neither was given.
+/// Rejects the removed filter shortcut kwargs (`kind=`, `vendor=`, ...) and `node_name=` with a
+/// `TypeError` that shows the `filter=` equivalent. With `name_is_node_name`, `name=` is the node's
+/// own name and only rejected when it isn't a `str` (e.g. a `re.Pattern` meant as a device filter).
+pub fn reject_removed_kwargs(
+    options: &std::collections::HashMap<String, Bound<PyAny>>,
+    ctor: &str,
+    name_is_node_name: bool,
+) -> PyResult<()> {
+    if options.contains_key("node_name") {
+        return Err(PyTypeError::new_err(format!(
+            "{ctor}() got an unexpected keyword argument 'node_name': the node's own name is name= in map2 3.0"
+        )));
+    }
+    for key in REMOVED_SHORTCUTS {
+        let Some(value) = options.get(*key) else { continue };
+        if *key == "name" && name_is_node_name {
+            if value.downcast::<pyo3::types::PyString>().is_ok() || value.is_none() {
+                continue;
+            }
+            return Err(PyTypeError::new_err(format!(
+                "{ctor}(name=...) is the node's own name and expects a str, not {}; to match devices by name \
+                 use filter=re.compile(...) or filter={{\"name\": ...}}",
+                crate::conversions::get_py_type(value)
+            )));
+        }
+        return Err(PyTypeError::new_err(format!(
+            "{ctor}() got an unexpected keyword argument '{key}': devices are chosen with filter= only; \
+             use filter={{\"{key}\": ...}} instead"
+        )));
+    }
+    Ok(())
+}
+
+/// The device filter of a constructor: `filter=` (or the deprecated `filters=`). `None` if not given.
 pub fn filter_from_kwargs(
     py: Python,
     options: &std::collections::HashMap<String, Bound<PyAny>>,
     ctor: &str,
 ) -> PyResult<Option<DeviceFilter>> {
-    let mut parts = vec![];
     let explicit = match (options.get("filter"), options.get("filters")) {
         (Some(_), Some(_)) => {
             return Err(PyTypeError::new_err(format!(
@@ -284,25 +314,7 @@ pub fn filter_from_kwargs(
         }
         (None, None) => None,
     };
-    if let Some(f) = explicit.filter(|f| !f.is_none()) {
-        parts.push(parse_device_filter(f)?);
-    }
-    let mut matcher = DeviceMatcher::default();
-    let mut any = false;
-    for (kwarg, key) in SHORTCUT_KWARGS {
-        if let Some(v) = options.get(*kwarg) {
-            matcher.set(key, v)?;
-            any = true;
-        }
-    }
-    if any {
-        parts.push(DeviceFilter::Matcher(matcher));
-    }
-    Ok(match parts.len() {
-        0 => None,
-        1 => parts.pop(),
-        _ => Some(DeviceFilter::All(parts)),
-    })
+    explicit.filter(|f| !f.is_none()).map(parse_device_filter).transpose()
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ description: 'Exceptions and error handling | map2 API documentation'
 import map2
 
 try:
-    reader = map2.Reader(path="/dev/input/event3")
+    reader = map2.Reader(filter="/dev/input/event3")
 except map2.DevicePermissionError as e:
     print("no access:", e)          # message includes how to fix it
 except map2.DeviceError as e:

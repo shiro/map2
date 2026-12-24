@@ -310,21 +310,8 @@ pub struct Reader {
     transformer: Arc<XKBTransformer>,
 }
 
-const READER_KWARGS: &[&str] = &[
-    "filter",
-    "name",
-    "kind",
-    "vendor",
-    "product",
-    "path",
-    "grab",
-    "node_name",
-    "model",
-    "layout",
-    "variant",
-    "options",
-    "filters",
-];
+const READER_KWARGS: &[&str] =
+    &["filter", "name", "grab", "grab_immediately", "model", "layout", "variant", "options", "filters"];
 
 #[pymethods]
 impl Reader {
@@ -335,14 +322,14 @@ impl Reader {
             Some(py_dict) => py_dict.extract()?,
             None => HashMap::new(),
         };
-        check_kwargs(&options, READER_KWARGS, &[("patterns", "filter"), ("device_name", "name")], "Reader")?;
+        matcher::reject_removed_kwargs(&options, "Reader", true)?;
+        check_kwargs(&options, READER_KWARGS, &[("patterns", "filter")], "Reader")?;
 
         let filter = matcher::filter_from_kwargs(py, &options, "Reader")?;
-        let mode = GrabMode::from_py(options.get("grab"))?;
+        let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), "Reader")?;
         crate::shutdown::install_signal_handlers(py);
 
-        // `name=` is the device-name filter shortcut, so the node's own name is `node_name=`
-        let name = extract_with_error::<String>(&options, "node_name")?
+        let name = extract_with_error::<String>(&options, "name")?
             .unwrap_or_else(|| format!("Reader {}", node_util::get_id_and_incremen(&ID_COUNTER)));
 
         let kbd_model = extract_with_error::<String>(&options, "model")?;
@@ -481,7 +468,7 @@ impl Reader {
         self.unlink_to_all();
     }
 
-    /// The node name (`node_name=`).
+    /// The node name (`name=`).
     #[getter]
     pub fn name(&self) -> String {
         self.inner.name.clone()
@@ -531,16 +518,13 @@ impl Reader {
         Ok(self.inner.device_shared().iter().any(|d| d.pressed_keys().contains(&code)))
     }
 
-    /// Grabs every device now; devices connecting later are grabbed too (`"when_idle"`).
-    pub fn grab(&self, py: Python) -> PyResult<()> {
-        {
-            let mut mode = lock(&self.inner.mode);
-            if *mode == GrabMode::ReadOnly {
-                *mode = GrabMode::WhenIdle;
-            }
-        }
+    /// Grabs every device (once no key is held on it, or right away with `immediately=True`);
+    /// devices connecting later are grabbed the same way.
+    #[pyo3(signature = (*, immediately=false))]
+    pub fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
+        *lock(&self.inner.mode) = if immediately { GrabMode::Immediate } else { GrabMode::WhenIdle };
         let devices = self.inner.device_shared();
-        py.allow_threads(move || devices.iter().try_for_each(|d| d.grab()))
+        py.allow_threads(move || devices.iter().try_for_each(|d| d.grab(immediately)))
     }
 
     /// Ungrabs every device (with `release=True`, held keys are released first); devices

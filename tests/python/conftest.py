@@ -58,7 +58,7 @@ def chain():
     """``r, *nodes, w = chain(node1, node2, ...)``: Reader -> nodes... -> Writer, all memory-backed."""
 
     def make(*nodes):
-        r, w = map2.Reader(node_name="r"), map2.Writer(name="w")
+        r, w = map2.Reader(name="r"), map2.Writer(name="w")
         map2.link([r, *nodes, w])
         return (r, *nodes, w)
 

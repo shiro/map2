@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Grab modes: `Reader(grab="when_idle")` (new default: waits until no key on the device is held,
-  so keys held while starting a script no longer get stuck), `grab="immediate"` and `grab=False`
-  (read-only: events are not consumed and other programs keep receiving them).
+- Grab options on `Reader` and `Device.open`: `grab: bool = True` and `grab_immediately: bool =
+  False`. By default map2 waits until no key on the device is held, then grabs (keys held while
+  starting a script no longer get stuck); `grab_immediately=True` grabs right away; `grab=False` is
+  read-only (events are not consumed and other programs keep receiving them).
+  `grab=False, grab_immediately=True` raises `ValueError`. `Reader.grab()`/`Device.grab()` take
+  `immediately: bool = False` and likewise wait until no key is held by default.
 - `map2.Device` (one open device: `pressed_keys`, `is_pressed()`, `abs_value()`, `grab()`,
   `ungrab()`, `close()`, `send()`, per-device links), `map2.DeviceInfo` and `map2.list_devices()`.
   `Device.open(filter)` opens exactly one device.
@@ -22,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pressed_keys`, `is_pressed()`. Events go to the device's own links and the Reader's links.
 - `Reader(filter=...)` accepts a path, a `re.Pattern` (device name), a dict (keys `path`, `name`,
   `phys`, `uniq`, `vendor`, `product`, `bustype`, `kind`, `properties`), a callable
-  `(DeviceInfo) -> bool` or a list of these; shortcuts `name=`, `kind=`, `vendor=`, `product=`,
-  `path=`.
+  `(DeviceInfo) -> bool` or a list of these. `filter=` is the only way to choose devices (also for
+  `Watcher`, `Device.open` and `list_devices`).
 - `Mapper(modifier_scope="shared" | "physical" | "node")`: modifiers per physical device or node.
 - `map2.shutdown()`, `map2.on_shutdown(fn)`, `with map2.session():`, `map2.wait(signals=...,
   timeout=..., raise_errors=...)`, `map2.on_error(handler)`, `map2.reset_all()`.
@@ -58,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Writer: events are written in the frames they arrive in (smooth diagonal mouse motion,
   multitouch, gamepad axes); no 1 ms delay per key; `send()` never panics on long strings.
 - `Writer(capabilities={"abs": True})` works (it enables the non-multitouch axes).
-- `filters=` is renamed `filter=` (`filters=` still works with a `DeprecationWarning`). The
-  Reader's own node name is `node_name=` (`name=` filters by device name).
+- `filters=` is renamed `filter=` (`filters=` still works with a `DeprecationWarning`). `name=` is
+  the node's own debug name on every class, including `Reader` and `Watcher`.
 - `map2.wait()` returns the signal name instead of exiting the process; cleanup runs at exit, also
   on SIGTERM/SIGHUP and exceptions. `map2.exit(code)` works from callbacks.
 - Watcher callbacks get `DeviceInfo` objects (`info["path"]` still works).
@@ -73,6 +76,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diagnostics go through Python's `logging` module (logger `"map2"`).
 - `Window.on("foo", ...)` raises `ValueError`; `Window.off()` actually unsubscribes; deprecated
   window methods emit `DeprecationWarning`.
+- Changes from 3.0 pre-release builds (no compatibility aliases):
+  - The filter shortcut kwargs `name=`, `kind=`, `vendor=`, `product=`, `path=` are removed from
+    `Reader`, `Watcher`, `Device.open` and `list_devices`; use `filter={"kind": ...}` etc. (passing
+    them raises `TypeError` showing the `filter=` form). `node_name=` is removed; use `name=`.
+  - The grab mode strings are removed: `grab="when_idle"` is the default (`grab=True`),
+    `grab="immediate"` is `grab_immediately=True`. `grab=True` used to mean "immediate" and now
+    means the default wait-until-idle grab. Strings raise `TypeError` explaining the new kwargs.
+    `Reader.grab()`/`Device.grab()` used to grab right away; they now wait until no key is held
+    unless `immediately=True`.
 - Accessors that were methods in 3.0 pre-release builds are properties now (no compatibility
   aliases): `name()` → `name`, `next()` → `next`, `prev()` → `prev` (Reader, Watcher, Writer,
   Device, mappers), `Reader.pressed_keys()`/`Device.pressed_keys()` → `pressed_keys`.
