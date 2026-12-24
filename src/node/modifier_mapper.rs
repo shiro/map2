@@ -80,13 +80,16 @@ struct ModifierMapperCore {
 
 impl ModifierMapperCore {
     /// The trigger starts acting as its `hold` key: press it downstream (once) and cancel the tap.
-    fn engage_hold(&mut self) {
+    async fn engage_hold(&mut self, shared: &Arc<ModifierMapperLink>) {
         let Some(hold) = self.hold else { return };
         self.tap_pending = false;
         self.hold_timer = None;
         if self.holding {
             return;
         }
+        // mapped keys run without `hold`: layer outputs that are still held (`h -> {left}`) are released first
+        // (their repeats stop) instead of picking up the hold key
+        self.engine.break_out_holds(shared).await;
         self.holding = true;
         self.engine.lifted =
             Modifier::from_key(&hold).map(|m| ModifierSet::EMPTY.with(m)).unwrap_or(ModifierSet::EMPTY);
@@ -240,7 +243,7 @@ impl NodeCore for ModifierMapperCore {
                             self.tap_pending = false;
                             if self.hold.is_some() && !self.holding && !self.handled_by_layer(shared, src, key) {
                                 self.engine.emitter.source = src;
-                                self.engage_hold();
+                                self.engage_hold(shared).await;
                             }
                         }
                         let enabled = self.trigger_down;
@@ -265,7 +268,7 @@ impl NodeCore for ModifierMapperCore {
                     if self.hold_timer == Some(id) {
                         self.hold_timer = None;
                         if self.trigger_down && self.tap_pending {
-                            self.engage_hold();
+                            self.engage_hold(shared).await;
                         }
                     } else if id == self.timer_id {
                         self.release_tap();

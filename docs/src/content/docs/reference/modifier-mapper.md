@@ -69,7 +69,8 @@ Makes the trigger a dual-role key. `hold` is a single key (`"left_ctrl"`, `"ctrl
 `"{f13}"`, a [virtual modifier](/map2/guides/virtual-keys/) such as `"&nav"`, ...). When a key that has no mapping in this node (and no [fallback](#map_fallbackhandler) is
 set) is pressed while the trigger is held, `hold` is pressed downstream and the key is forwarded; `hold`
 stays down for further keys and key repeat until the trigger is released. A tap without another key
-still runs the click action. Explicit mappings win and run with `hold` lifted. Regular modifiers don't
+still runs the click action. Explicit mappings win and run with `hold` lifted; a mapping that is still held when `hold` engages is
+released first. Regular modifiers don't
 engage `hold`. `reset()`, `release_all()` and unplugging release it. See
 [dual-role keys](/map2/guides/modifier-mapper/#dual-role-keys-tap-for-one-key-hold-for-another).
 

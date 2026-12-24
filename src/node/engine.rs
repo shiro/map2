@@ -405,6 +405,17 @@ impl KeyEngine {
         }
     }
 
+    /// Break out of every held layer mapping (`map("h", "{left}")` style), so a key that is still held doesn't
+    /// combine with a modifier pressed later (ModifierMapper `hold=`).
+    pub async fn break_out_holds<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>) {
+        let mut keys: Vec<((SourceId, Key), u64)> =
+            self.active.iter().filter(|(_, a)| a.kind == ActKind::Hold).map(|(k, a)| (*k, a.id)).collect();
+        keys.sort_by_key(|(_, id)| *id);
+        for (k, _) in keys {
+            self.break_out(shared, k, "the ModifierMapper hold key engaged").await;
+        }
+    }
+
     /// Break out of the hold that currently has modifiers lifted (if any).
     async fn break_out_masked<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>) {
         let Some(owner) = self.emitter.mask_owner() else { return };

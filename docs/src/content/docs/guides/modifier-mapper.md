@@ -183,6 +183,9 @@ map2.wait()
 A [fallback](#handling-every-key-with-map_fallback) handles all unmapped keys itself, so with
 `map_fallback()` set, other keys don't engage `hold`.
 
+If a mapped key is still held (`capslock+h` held as left arrow) when an unmapped key engages `hold`, the
+mapped key is released first (no `left` repeats with ctrl) and its repeats are ignored until you release it.
+
 ### Holding without another key: `hold_after_ms`
 
 Some ctrl combinations don't involve a key of the same keyboard: ctrl+click, ctrl+scroll. With

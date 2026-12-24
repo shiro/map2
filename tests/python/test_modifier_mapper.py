@@ -281,6 +281,23 @@ def test_hold_explicit_mappings_win_and_are_not_combined(esc_ctrl, inp, expected
     assert esc_ctrl(inp) == expected
 
 
+def test_hold_engaging_breaks_out_of_a_held_layer_mapping(esc_ctrl):
+    """caps+h is held as {left}; an unmapped key engaging ctrl must not turn the repeats into ctrl+left."""
+    assert esc_ctrl("+capslock +h") == "+left"
+    assert esc_ctrl("+x") == "-left +leftctrl +x"
+    # repeats of the layer key are ignored from now on, the new key repeats with ctrl
+    assert esc_ctrl("=h") == ""
+    assert esc_ctrl("=x") == "=x"
+    # release order: the broken-out key's release is swallowed, then x, then ctrl
+    assert esc_ctrl("-h") == ""
+    assert esc_ctrl("-x") == "-x"
+    assert esc_ctrl("-capslock") == "-leftctrl"
+
+
+def test_hold_engaging_after_layer_key_released_first(esc_ctrl):
+    assert esc_ctrl("+capslock +h +x -h -x -capslock") == "+left -left +leftctrl +x -x -leftctrl"
+
+
 def test_hold_mouse_button(esc_ctrl):
     assert esc_ctrl("+capslock btn_left -capslock") == "+leftctrl btn_left -leftctrl"
 
