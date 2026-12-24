@@ -146,7 +146,8 @@ These changes can break 2.x scripts:
 - Events were silently dropped when a node or callback was busy (bounded queues); `send()` of long
   strings raised `PanicException`.
 - TextMapper: crash on Delete, characters read on key release, hotstrings firing while ctrl/alt/meta
-  were held, wrong backspace count for non-ASCII text, non-ASCII hotstrings.
+  were held, wrong backspace count for non-ASCII text, non-ASCII hotstrings, auto-repeated keys
+  (a held Backspace) not counted in the hotstring buffer.
 - ChordMapper: only 2-key chords fired. ModifierMapper: key repeat reset the tap state.
 - ModifierMapper with the trigger held on several keyboards: the first release turned the layer off
   and typed the tap; unplugging a keyboard that held the trigger typed the tap.

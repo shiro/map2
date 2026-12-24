@@ -61,6 +61,9 @@ The TextMapper forgets what you typed, so a hotstring can't span these keys:
 **Backspace** removes the last character from the buffer, so correcting a typo works: b, t, x,
 Backspace, w still fires "btw".
 
+Holding a key down counts too: each auto-repeat the application sees is one more character (or, for
+Backspace, one more deletion), so the buffer stays equal to the text on screen.
+
 ## Calling a function
 
 A callable runs once per match as `callback(text, state)`, with the matched text and `"down"`. It

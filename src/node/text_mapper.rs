@@ -52,6 +52,7 @@ struct TextCore {
     input: InputTracker,
     emitter: Emitter,
     window: Vec<char>,
+    script: ScriptHolds,
     /// passthrough holds: key -> holder id
     held: HashMap<Key, u64>,
     /// held keys whose repeats are ignored (hotstring trigger, keys held across a reset)
@@ -116,12 +117,16 @@ impl TextCore {
             _ => {
                 if !self.swallow_repeat.contains(&key) && self.held.contains_key(&key) {
                     self.emitter.repeat(key);
+                    // the application sees the repeat as another keystroke: keep the buffer equal to the text on screen
+                    if !key.is_modifier() {
+                        self.record(shared, key).await;
+                    }
                 }
             }
         }
     }
 
-    /// Records the character typed by `key` (on key down, with the modifiers held now) and fires a hotstring.
+    /// Records the character typed by `key` (on key down or forwarded auto-repeat, with the modifiers held now) and fires a hotstring.
     async fn record(&mut self, shared: &Arc<TextMapperLink>, key: Key) {
         use evdev_rs::enums::EV_KEY;
         let mods = self.input.held_modifiers();
@@ -244,6 +249,7 @@ impl NodeCore for TextCore {
                     match c {
                         Control::Reset | Control::ReleaseAll => {
                             self.emitter.release_all();
+                            self.script.clear();
                             self.held.clear();
                             for k in self.input.held() {
                                 self.swallow_repeat.insert(k);
@@ -253,18 +259,9 @@ impl NodeCore for TextCore {
                                 self.pending_callbacks.clear();
                             }
                         }
-                        Control::Press(key, mods) => {
-                            let mods = mods.resolve(self.emitter.physical_mods());
-                            for m in mods.iter() {
-                                self.emitter.press(HolderId::Script, m.key());
-                            }
-                            self.emitter.press(HolderId::Script, key);
+                        Control::Press(..) | Control::Release(..) | Control::Tap(..) | Control::EmitSeq(..) => {
+                            self.script.control(&mut self.emitter, &c)
                         }
-                        Control::Release(key) => self.emitter.release(HolderId::Script, key),
-                        Control::Tap(key, mods) => self
-                            .emitter
-                            .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
-                        Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
                         Control::Timer(id) => self.run_callback(shared, id).await,
                         Control::Sync => {}
                     }

@@ -83,3 +83,24 @@ def test_untypeable_from_raises_parse_error_in_place(io):
     x = io(map2.TextMapper())
     with pytest.raises(map2.ParseError, match="layout 'us'"):
         x.nodes[0].map("é", "x")
+
+
+def test_held_backspace_repeats_pop_the_buffer(io):
+    x = io(map2.TextMapper())
+    x.nodes[0].map("btw", "by the way")
+    x("b t x +backspace =backspace =backspace -backspace")  # three characters deleted on screen
+    assert x("w") == "+w -w"  # buffer is "w": no hotstring, nothing erased
+
+
+def test_held_backspace_keeps_a_real_hotstring_working(io):
+    x = io(map2.TextMapper())
+    x.nodes[0].map("btw", "x")
+    x("b t x +backspace =backspace -backspace")  # screen: "b"
+    assert x("t +w") == f"t +w {bs(3)} x"
+
+
+def test_held_letter_repeats_extend_the_buffer(io):
+    x = io(map2.TextMapper())
+    x.nodes[0].map("aab", "x")
+    x("+a =a =a -a")  # holding 'a' types "aaa" on screen
+    assert x("+b") == f"+b {bs(3)} x"
