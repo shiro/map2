@@ -56,7 +56,7 @@ Raises:
 - `ValueError`: `grab=False, grab_immediately=True`, or unknown `kind` in a dict filter.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
   `DevicePermissionError` (see [Secure setup](/map2/guides/secure-setup/)) or `DeviceBusy`.
-- `RuntimeError`: invalid keyboard layout.
+- `ValueError`: invalid keyboard layout.
 
 Devices that fail to open later (hotplugged, or while others worked) are reported through the `logging`
 logger `"map2"`.

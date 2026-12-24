@@ -184,7 +184,7 @@ impl<M: MappingTable> NodeShared<M> {
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))?;
         match rx {
             Some(rx) => {
-                let timeout = Duration::from_secs_f64(timeout.max(0.0));
+                let timeout = crate::conversions::timeout_secs(timeout);
                 match crate::user_code::wait_recv(py, rx, timeout)? {
                     Some(()) => Ok(()),
                     None => Err(crate::user_code::timed_out(
@@ -319,7 +319,7 @@ pub fn reset_all(py: Python, timeout: f64) -> PyResult<()> {
     let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
     targets.sort_by_key(|t| t.order());
     let can_wait = crate::user_code::may_wait();
-    let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
+    let deadline = std::time::Instant::now() + crate::conversions::timeout_secs(timeout);
     let mut stuck: Option<String> = None;
     // nodes are reset in order; each one is waited for before the next so writers see the releases first
     for t in targets {

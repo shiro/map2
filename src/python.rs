@@ -111,6 +111,25 @@ fn link(py: Python, mut chain: Vec<PyObject>) -> PyResult<()> {
 fn unlink(py: Python, chain: Vec<PyObject>) -> PyResult<()> {
     use itertools::Itertools;
 
+    // the same position checks as link(): every node but the last must be a source, every node but the first a
+    // destination (a Writer has no unlink_to, which would otherwise surface as an AttributeError)
+    let last = chain.len().saturating_sub(1);
+    for (idx, node) in chain.iter().enumerate() {
+        let bound = node.bind(py);
+        let (is_src, is_dst) = (node_to_link_src(bound).is_some(), node_to_link_dst(bound).is_some());
+        let what = match (idx, idx == last) {
+            (0, _) if !is_src => Some("source"),
+            (_, true) if idx > 0 && !is_dst => Some("destination"),
+            (i, false) if i > 0 && !(is_src && is_dst) => Some("source/destination"),
+            _ => None,
+        };
+        if let Some(what) = what {
+            return Err(PyTypeError::new_err(format!(
+                "expected node at index {idx} to be a {what} node, not {}",
+                crate::conversions::get_py_type(bound)
+            )));
+        }
+    }
     for (from, to) in chain.iter().tuple_windows() {
         from.call_method1(py, "unlink_to", (to,))?;
     }

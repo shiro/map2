@@ -267,7 +267,7 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
     if !crate::user_code::may_wait() {
         return Err(crate::user_code::cannot_wait("settle()/advance()/run_timers()"));
     }
-    let timeout = Duration::from_secs_f64(timeout.max(0.0));
+    let timeout = crate::conversions::timeout_secs(timeout);
     let deadline = std::time::Instant::now() + timeout;
     let ok = loop {
         let slice = deadline.saturating_duration_since(std::time::Instant::now()).min(Duration::from_millis(50));
@@ -465,7 +465,7 @@ fn _session_exit(py: Python) {
 #[pyfunction]
 #[pyo3(signature = (seconds))]
 fn _set_async_timeout(seconds: Option<f64>) {
-    crate::node::async_loop::set_timeout(seconds.map(|s| Duration::from_secs_f64(s.max(0.0))));
+    crate::node::async_loop::set_timeout(seconds.map(crate::conversions::timeout_secs));
 }
 
 /// Whether a testing session is active.

@@ -217,7 +217,7 @@ pub fn drop_session_hooks(py: Python) {
 #[pyfunction]
 #[pyo3(signature = (timeout=1.0))]
 pub fn shutdown(py: Python, timeout: f64) -> PyResult<()> {
-    shutdown_impl(py, Duration::from_secs_f64(timeout.max(0.0)))
+    shutdown_impl(py, crate::conversions::timeout_secs(timeout))
 }
 
 /// Registers `fn()` to run at the start of the next shutdown (devices still grabbed, writers
@@ -305,7 +305,7 @@ pub fn wait(
         return Ok(None);
     }
     let signals = signals.unwrap_or_else(|| vec!["SIGINT".into(), "SIGTERM".into(), "SIGHUP".into()]);
-    let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t.max(0.0)));
+    let deadline = timeout.map(|t| Instant::now() + crate::conversions::timeout_secs(t));
     *lock(&WAKE) = None;
 
     // temporarily route the listed signals to us (signal handlers only work on the main thread)
@@ -463,7 +463,7 @@ impl Session {
 
     #[pyo3(signature = (*_args))]
     fn __exit__(&self, py: Python, _args: &Bound<PyTuple>) -> PyResult<bool> {
-        shutdown_impl(py, Duration::from_secs_f64(self.timeout.max(0.0)))?;
+        shutdown_impl(py, crate::conversions::timeout_secs(self.timeout))?;
         Ok(false)
     }
 }

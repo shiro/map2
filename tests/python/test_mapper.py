@@ -186,3 +186,16 @@ def test_mapper_reset_releases_held_outputs(io):
     assert x("+a") == "+b"
     m.reset()
     assert x() == "-b"
+
+
+def test_axis_handler_ctx_has_the_value(io):
+    x = io(map2.Mapper(name="mouse"))
+    seen = []
+
+    def h(axis, value, *, ctx):
+        seen.append(ctx)
+        return True
+
+    x.nodes[0].map_relative(h)
+    x("rel:x:5")
+    assert seen == [{"node": "mouse", "key": "rel_x", "state": "", "value": 5}]

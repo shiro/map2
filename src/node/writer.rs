@@ -469,8 +469,9 @@ impl Writer {
         if !crate::user_code::may_wait() {
             return Ok(());
         }
-        let secs = timeout.max(0.0);
-        match crate::user_code::wait_recv(py, ack_rx, Duration::from_secs_f64(secs))? {
+        let wait = crate::conversions::timeout_secs(timeout);
+        let secs = wait.as_secs_f64();
+        match crate::user_code::wait_recv(py, ack_rx, wait)? {
             Some(()) => Ok(()),
             None => Err(crate::user_code::timed_out(&format!("Writer '{}'", self.shared.name), call, secs)),
         }

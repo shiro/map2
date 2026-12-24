@@ -702,14 +702,22 @@ pub fn key_from_name(name: &str) -> Option<Key> {
 pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
     use crate::modifier::normalize_name;
     let norm = normalize_name(name);
-    if norm.is_empty() {
+    // no key name is this long: suggestions would be noise and cost O(len) per candidate (the input may come
+    // from a callback's return value, so this runs on a node's task)
+    if norm.is_empty() || norm.chars().count() > 32 {
         return vec![];
     }
+    let len = norm.chars().count();
+    let max = (len / 3).max(1) + 1;
     // One entry per key (shown under its canonical name), ranked by its closest spelling.
     let mut best: Vec<(usize, String)> = vec![];
     let mut push = |spelling: &str, key: Key| {
-        let d = levenshtein(&norm, &normalize_name(spelling));
-        let max = (norm.chars().count() / 3).max(1) + 1;
+        let other = normalize_name(spelling);
+        // the edit distance is at least the length difference
+        if other.chars().count().abs_diff(len) > max {
+            return;
+        }
+        let d = levenshtein(&norm, &other);
         if d > max {
             return;
         }

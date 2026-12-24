@@ -80,7 +80,9 @@ def show(key, state, *, ctx):
 mapper.map("f6", show)
 ```
 
-`ctx` always has `node` (the node's name), `key` and `state`, plus node-specific entries, e.g.
+`ctx` always has `node` (the node's name), `key` and `state` (`""` for
+[axis handlers](/map2/guides/mouse-and-gamepads/), whose `ctx` has the axis `value` instead), plus
+node-specific entries, e.g.
 `chord` for [ChordMapper](/map2/guides/chords/) callbacks. Name your nodes with `name=` when one
 function serves several mappers.
 

@@ -393,3 +393,49 @@ def test_async_callback_with_too_many_required_parameters_is_rejected():
 
     with pytest.raises(TypeError, match="3 required positional"):
         map2.Mapper().map("a", cb)
+
+
+# --- timeouts never panic ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("timeout", [float("inf"), 1e20, float("nan"), -1.0])
+def test_huge_or_odd_timeouts_dont_panic(timeout):
+    m = map2.Mapper()
+    w = map2.Writer()
+    # a zero timeout may raise map2.Timeout; the point is that nothing panics
+    for call in (m.sync, m.reset, m.release_all, w.flush, w.release_all):
+        try:
+            call(timeout=timeout)
+        except map2.Timeout:
+            pass
+    t.settle(timeout=timeout if timeout == timeout and timeout > 0 else 5.0)
+
+
+def test_long_unknown_key_name_is_rejected_quickly():
+    import time
+
+    m = map2.Mapper()
+    start = time.monotonic()
+    with pytest.raises(map2.ParseError):
+        m.press("{" + "a" * 5000 + "}")
+    assert time.monotonic() - start < 0.5
+
+
+def test_short_unknown_key_name_still_gets_suggestions():
+    with pytest.raises(map2.ParseError, match="esc"):
+        map2.Mapper().press("{escc}")
+
+
+# --- unlink validates positions like link -----------------------------------------------------------------
+
+
+def test_unlink_with_a_writer_as_source_is_a_type_error():
+    w, m = map2.Writer(), map2.Mapper()
+    with pytest.raises(TypeError, match="index 0 to be a source"):
+        map2.unlink([w, m])
+    r = map2.Reader()
+    with pytest.raises(TypeError, match="index 1 to be a destination"):
+        map2.unlink([m, r])
+    map2.link([m, w])
+    map2.unlink([m, w])
+    assert m.next == []

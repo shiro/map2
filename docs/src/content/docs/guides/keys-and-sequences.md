@@ -81,7 +81,7 @@ A key in braces is **tapped** (pressed and released). Add a state to send only o
 | `{a}` | `a` down, then up |
 | `{a down}` | `a` down (it stays held) |
 | `{a up}` | `a` up |
-| `{a repeat}` | an autorepeat event for `a` |
+| `{a repeat}` | an autorepeat event for `a`; from a mapper only while `a` is held downstream (otherwise nothing) |
 
 ```python
 import map2

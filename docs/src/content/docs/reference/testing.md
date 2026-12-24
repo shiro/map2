@@ -444,8 +444,10 @@ print(t.stats()["out"])   # {'received': ..., 'dropped': 0, 'queued': 0, 'panics
 class CallbackError(Exception)
 ```
 
-A background error that isn't a Python exception (e.g. a callback returned an invalid value). Raised by
-`settle()`/`advance()`/`run_timers()`; Python exceptions raised by callbacks are re-raised as themselves.
+A background error that isn't a Python exception (e.g. an internal failure in a node task). Raised by
+`settle()`/`advance()`/`run_timers()`. Python exceptions raised by callbacks are re-raised as themselves,
+and so are the errors for invalid callback return values (`TypeError` for an unsupported type,
+`map2.ParseError` for an unparsable key sequence).
 
 ### `SettleTimeout`
 

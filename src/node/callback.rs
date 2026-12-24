@@ -153,7 +153,11 @@ pub struct CallInfo {
 
 impl CallInfo {
     pub fn describe(&self) -> String {
-        format!("callback of '{}' for '{}' ({})", self.node_name, self.key, self.state)
+        match self.value {
+            // axis handlers have a value instead of a key state
+            Some(v) if self.state.is_empty() => format!("callback of '{}' for '{}' ({v})", self.node_name, self.key),
+            _ => format!("callback of '{}' for '{}' ({})", self.node_name, self.key, self.state),
+        }
     }
 
     fn ctx<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -161,6 +165,9 @@ impl CallInfo {
         d.set_item("node", &self.node_name)?;
         d.set_item("key", &self.key)?;
         d.set_item("state", &self.state)?;
+        if let Some(v) = self.value {
+            d.set_item("value", v)?;
+        }
         for (k, v) in &self.extra {
             d.set_item(*k, v)?;
         }

@@ -45,8 +45,9 @@ at a time:
 | `m.insert_after(x)` | sources and mappers | puts mapper `x` between `m` and everything `m` links to |
 | `m.insert_before(x)` | mappers | puts mapper `x` between `m` and everything linked to `m` |
 
-Linking a node in the wrong position (a Writer as a source, a Reader as a destination) raises
-`TypeError`. Linking twice is harmless.
+`map2.link()` and `map2.unlink()` raise `TypeError` for a node in the wrong position (a Writer as a
+source, a Reader as a destination); a Writer simply has no `link_to()` method and a Reader no
+`link_from()`. Linking twice is harmless.
 
 `insert_after()` and `insert_before()` add a layer to a running graph without knowing its
 neighbours:

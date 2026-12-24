@@ -92,6 +92,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// A Python `timeout` (seconds, float) as a `Duration`, never panicking: negative and NaN mean 0, and
+/// anything above a year (including `float("inf")`) is a year, i.e. "forever" while still safe to add to an
+/// `Instant`.
+pub fn timeout_secs(timeout: f64) -> std::time::Duration {
+    const MAX_SECS: f64 = 365.0 * 24.0 * 3600.0;
+    let t = if timeout.is_nan() { 0.0 } else { timeout.clamp(0.0, MAX_SECS) };
+    std::time::Duration::from_secs_f64(t)
+}
+
 /// The closest candidate to `word`, if it is close enough to be a likely typo.
 pub fn suggest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
     candidates
@@ -122,6 +131,19 @@ pub fn check_kwargs(options: &HashMap<String, Bound<PyAny>>, allowed: &[&str], c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeouts_never_panic() {
+        use std::time::{Duration, Instant};
+        assert_eq!(timeout_secs(1.5), Duration::from_millis(1500));
+        assert_eq!(timeout_secs(-1.0), Duration::ZERO);
+        assert_eq!(timeout_secs(f64::NAN), Duration::ZERO);
+        for t in [f64::INFINITY, 1e20, f64::MAX] {
+            let d = timeout_secs(t);
+            assert_eq!(d, Duration::from_secs(365 * 24 * 3600));
+            let _ = Instant::now() + d;
+        }
+    }
 
     #[test]
     fn suggestions() {

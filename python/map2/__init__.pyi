@@ -712,7 +712,7 @@ class Reader:
                 ``grab``/``grab_immediately`` not a bool.
             ValueError: ``grab=False, grab_immediately=True``, or unknown ``kind`` in a dict filter.
             DeviceError: Devices match but none could be opened (the first error; subclass by errno).
-            RuntimeError: Invalid keyboard layout.
+            ValueError: Invalid keyboard layout.
         """
     @property
     def devices(self) -> list[Device]:
