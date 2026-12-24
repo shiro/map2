@@ -4,7 +4,7 @@ Example demonstrating the new focus/blur event API for window monitoring.
 This shows how to:
 1. Listen for focus events when a window gains focus
 2. Listen for blur events when a window loses focus
-3. Handle window info dictionaries containing class, instance, and name
+3. Handle window info dictionaries containing class, instance and title
 4. Subscribe and unsubscribe from events
 """
 import map2
@@ -20,7 +20,7 @@ def on_focus(window_info):
     current_focused = window_info
     print(f"✓ FOCUS: {window_info['class']}")
     print(f"  Instance: {window_info['instance']}")
-    print(f"  Title: {window_info['name']}")
+    print(f"  Title: {window_info['title']}")
 
 def on_blur(window_info):
     """Called when a window loses focus (e.g., when switching to desktop)"""
@@ -28,7 +28,7 @@ def on_blur(window_info):
     current_focused = None
     print(f"✗ BLUR: {window_info['class']}")
     print(f"  Instance: {window_info['instance']}")
-    print(f"  Title: {window_info['name']}")
+    print(f"  Title: {window_info['title']}")
 
 # Create window monitor
 window = map2.Window()

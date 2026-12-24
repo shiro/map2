@@ -1,17 +1,15 @@
-'''
-Creates a virtual output keyboard device and types "Hello world!" on it.
-'''
+"""
+Creates a virtual keyboard and types "Hello world!" on it.
+"""
 import map2
-import time
 
-map2.default(layout = "us")
+map2.default(layout="us")
 
-reader = map2.Reader()
-writer = map2.Writer(capabilities = {"keys": True})
+# leaving the session flushes the writer, releases all keys and removes the virtual keyboard
+with map2.session():
+    reader = map2.Reader()
+    writer = map2.Writer(capabilities={"keys": True})
 
-map2.link([reader, writer])
+    map2.link([reader, writer])
 
-reader.send("Hello world!")
-
-# keep running for 1sec so the event can be processed
-time.sleep(1)
+    reader.send("Hello world!")

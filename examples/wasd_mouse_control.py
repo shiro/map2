@@ -14,7 +14,7 @@ class setInterval:
         self.interval = interval / 1000
         self.action = action
         self.stopEvent = threading.Event()
-        thread = threading.Thread(target=self.__setInterval)
+        thread = threading.Thread(target=self.__setInterval, daemon=True)
         thread.start()
 
     def __setInterval(self):
@@ -28,13 +28,13 @@ class setInterval:
 
 
 # read from keyboard
-reader_kbd = map2.Reader(filters=["/dev/input/by-id/example-keyboard"])
+reader_kbd = map2.Reader(filter="/dev/input/by-id/example-keyboard")
 
 # to move the mouse programmatically, we need a mouse reader we can write into
 reader_mouse = map2.Reader()
 
 # add new virtual output devices
-writer_kbd = map2.Writer(clone_from="/dev/input/by-id/example-keyboard")
+writer_kbd = map2.Writer(clone_from=reader_kbd)
 writer_mouse = map2.Writer(capabilities={"rel": True, "buttons": True})
 
 # add mapper
@@ -46,7 +46,7 @@ map2.link([reader_mouse, writer_mouse])
 
 
 # we keep a map of intervals that maps each key to the associated interval
-intervals = {}
+intervals: dict[str, setInterval] = {}
 
 
 def mouse_ctrl(key, state, axis, multiplier):

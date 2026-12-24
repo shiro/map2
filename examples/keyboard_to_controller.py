@@ -3,7 +3,7 @@
 Maps the keyboard to a virtual controller.
 
 WASD keys -> left joystick
-IHJK keys -> right joystick
+IJKL keys -> right joystick
 TFGH keys -> dpad
 arrow keys -> A/B/X/Y
 q key -> left shoulder
@@ -11,7 +11,7 @@ e key -> left shoulder 2
 u key -> right shoulder
 o key -> right shoulder 2
 x key -> left joystick click
-m key -> left joystick click
+m key -> right joystick click
 left shift -> select
 right shift -> start
 spacebar -> exit
@@ -20,7 +20,7 @@ import map2
 
 map2.default(layout = "us")
 
-reader = map2.Reader(filters=["/dev/input/by-id/example-keyboard"])
+reader = map2.Reader(filter="/dev/input/by-id/example-keyboard")
 
 mapper = map2.Mapper()
 
@@ -45,7 +45,6 @@ map2.link([reader, mapper, controller])
 def joystick(axis, offset):
     def fn(*args):
         # the joystick range is [0..255], so 128 is neutral
-        print([axis, offset])
         controller.send("{absolute "+axis+" "+str(128 + offset)+"}")
     return fn
 
@@ -77,7 +76,7 @@ mapper.map("d down", joystick("X", 80))
 mapper.map("d up", joystick("X", 0))
 mapper.nop("d repeat")
 
-# map WASD directional keys to the right joystick
+# map IJKL directional keys to the right joystick
 mapper.map("i down", joystick("RY", -80))
 mapper.map("i up", joystick("RY", 0))
 mapper.nop("i repeat")
@@ -94,13 +93,13 @@ mapper.map("l down", joystick("RX", 80))
 mapper.map("l up", joystick("RX", 0))
 mapper.nop("l repeat")
 
-# TFGH directional keys to the left joystick
+# TFGH directional keys to the dpad
 mapper.map("t down", dpad("hat0Y", -1))
 mapper.map("t up", dpad("hat0Y", 0))
 mapper.nop("t repeat")
 
 mapper.map("f down", dpad("hat0X", -1))
-mapper.map("f up", dpad("hat0x", 0))
+mapper.map("f up", dpad("hat0X", 0))
 mapper.nop("f repeat")
 
 mapper.map("g down", dpad("hat0Y", 1))
@@ -133,8 +132,9 @@ mapper.map("right_shift", "{btn_start}")
 mapper.map("x", "{btn_thumbl}")
 mapper.map("m", "{btn_thumbr}")
 
-# exit wtih space
-mapper.map("space", lambda *args: map2.exit())
+# exit with space
+# (key callbacks are called on every key state: down, repeat and up)
+mapper.map("space", lambda key, state: map2.exit() if state == "down" else None)
 
 
 # keep running

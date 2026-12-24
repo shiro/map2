@@ -1,40 +1,21 @@
+"""
+Maps the 'a' key to 'b', and meta+q to t, on one keyboard.
+
+Find your keyboard with `python -c "import map2; print(map2.list_devices(kind='keyboard'))"` and put its
+path (or `name=...`) in the filter below.
+"""
 import map2
 
-reader = map2.Reader(filters=["/dev/input/by-id/example"])
+# read from the keyboard (grabbed as soon as no key is held, so the desktop doesn't see the raw events)
+reader = map2.Reader(filter="/dev/input/by-id/example")
 mapper = map2.Mapper()
-writer = map2.Writer()
+# a virtual keyboard with the same capabilities as the real one
+writer = map2.Writer(clone_from=reader)
 
 map2.link([reader, mapper, writer])
 
 mapper.map("a", "b")
-
+# '#' is meta (either side): meta+q types 't' (meta is lifted while 't' is typed)
 mapper.map("#q", "t")
-# mapper.map_key("#q down", "t down")
-# mapper.map_key("#q repeat", "t repeat")
-# mapper.map_key("#q up", "t up")
 
-# compatible
-mapper.map_key("#1 down", "^a down")
-mapper.nop("#1 repeat")
-mapper.map_key("#1 up", "^a up")
-
-# compatible
-mapper.map_key("#2 down", "^b down")
-def fn(*args): pass
-mapper.map("#2 repeat", fn)
-mapper.map_key("#2 up", "^b up")
-
-# not compatible - repeat has different mods
-mapper.map_key("#3 down", "^c down")
-mapper.map_key("#3 up", "^c up")
-
-# not compatible - down and up have different mods
-mapper.map_key("#4 down", "^d down")
-mapper.nop("#4 repeat")
-mapper.map_key("#4 up", "!d up")
-
-
-# mods?
-# mapper.map_key("#1 down", "a down", restore_mods=True)
-# mapper.map_key("#2", "b")
-
+map2.wait()
