@@ -36,6 +36,9 @@ static CONN_COUNTER: AtomicU64 = AtomicU64::new(1);
 /// even if the script drops its reference.
 static OPEN_READERS: Mutex<Vec<(Arc<ReaderInner>, Py<PyAny>)>> = Mutex::new(Vec::new());
 
+/// Every Reader (also those without filters), so shutdown can close them all.
+static ALL_READERS: Mutex<Vec<std::sync::Weak<ReaderInner>>> = Mutex::new(Vec::new());
+
 type Next = HashMap<Uuid, Arc<dyn LinkDst>>;
 
 struct DeviceEntry {
@@ -307,6 +310,15 @@ pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
     for ack in acks {
         crate::user_code::internal_recv(&ack, deadline);
     }
+    // Readers without filters have no devices; closing them makes `send()` raise
+    let all: Vec<_> = {
+        let mut all = lock(&ALL_READERS);
+        all.retain(|w| w.strong_count() > 0);
+        all.iter().filter_map(|w| w.upgrade()).collect()
+    };
+    for inner in all {
+        inner.close(false);
+    }
     readers.into_iter().map(|(_, obj)| obj).collect()
 }
 
@@ -370,6 +382,7 @@ impl Reader {
             py_weak: std::sync::OnceLock::new(),
         });
         let link = Arc::new(ReaderLink { id, inner: inner.clone() });
+        lock(&ALL_READERS).push(Arc::downgrade(&inner));
 
         let reader = Py::new(py, Self { id, link, inner: inner.clone(), transformer })?;
         let weak = PyWeakrefReference::new(reader.bind(py))?;

@@ -422,6 +422,7 @@ fn _session_exit(py: Python) {
     }
     crate::node::async_loop::resume(py);
     crate::node::async_loop::set_timeout(None);
+    crate::shutdown::drop_session_hooks(py);
     memory::set_active(false);
     devices::uninstall();
     window::uninstall();

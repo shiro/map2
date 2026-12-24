@@ -381,8 +381,9 @@ def exit(code: int | None = None) -> None:
     """Exits the script cleanly with ``code`` (default 0).
 
     From the main thread, shuts down and raises ``SystemExit(code)``; from a callback, makes
-    ``wait()`` (or the main thread) do that once the callback returned. Inside ``map2.testing.session()`` the exit is only
-    recorded.
+    ``wait()`` (or the main thread) do that once the callback returned. Repeated calls while an exit is already
+    pending are ignored (the first ``code`` wins), so a callback that calls ``exit()`` on both key down and key
+    up raises only one ``SystemExit``. Inside ``map2.testing.session()`` the exit is only recorded.
 
     Raises:
         SystemExit: When called from the main thread.
@@ -392,15 +393,22 @@ def shutdown(timeout: float = 1.0) -> None:
     """Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
 
     Runs the :func:`on_shutdown` hooks, closes every Reader (held keys are released through the
-    graph), waits for the mappers, then closes every Writer. Idempotent. Runs automatically at
-    interpreter exit. In a callback it starts the shutdown and returns at once.
+    graph), waits for the mappers, then closes every Writer. Finally every existing node is closed:
+    Readers and Writers (``closed`` is True) and mappers refuse ``send()``, ``press()`` and the other
+    methods that feed or drive them with :class:`NodeClosed`. Nodes created afterwards are open.
+    Idempotent. Runs automatically at interpreter exit. In a callback it starts the shutdown and returns at once.
 
     Args:
         timeout: Upper bound in seconds for the whole sequence.
     """
 
 def on_shutdown(callback: _F) -> _F:
-    """Registers ``callback()`` to run at the start of shutdown (devices still grabbed, writers alive).
+    """Registers ``callback()`` to run at the start of the next shutdown (devices still grabbed, writers alive).
+
+    Each hook runs once: at the first shutdown after it was registered, in registration order. A
+    later shutdown (``map2.shutdown()`` after ``with map2.session():``, then interpreter exit) does
+    not run it again; register it again to run it again. Hooks registered inside a
+    ``map2.testing.session()`` are dropped when that session ends.
 
     Returns ``callback``, so it can be used as a decorator. Errors it raises are reported like
     other background errors.
@@ -973,7 +981,7 @@ class _MapperBase:
 
         Raises:
             ParseError: Invalid key sequence.
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
         """
     def send_after(self, val: str) -> None:
         """Emit a key sequence on this node's output (bypassing the mappings).
@@ -982,7 +990,7 @@ class _MapperBase:
 
         Raises:
             ParseError: Invalid key sequence.
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
         """
     def state(self) -> NodeState:
         """One consistent snapshot of the node's state. Lock-free; safe from any thread and from callbacks."""
@@ -1007,7 +1015,7 @@ class _MapperBase:
         ``clear_mappings()``). Never waits in a callback: the reset is queued in order and it returns at once.
 
         Raises:
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
             Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
         """
     def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> None:
@@ -1016,7 +1024,7 @@ class _MapperBase:
         Mappings and buffers are kept. Never waits in a callback: it is queued in order and returns at once.
 
         Raises:
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
             Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
         """
     def press(self, key: str) -> None:
@@ -1026,32 +1034,37 @@ class _MapperBase:
 
         Raises:
             ParseError: ``key`` is not a single key (with optional modifier flags).
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
         """
     def release(self, key: str) -> None:
         """Drop a hold taken with ``press()``. Keys also held by an active mapping stay down.
 
         Raises:
             ParseError: ``key`` is not a single key.
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
         """
     def tap(self, key: str) -> None:
         """Tap ``key`` (with modifier flags) on the output side.
 
         Raises:
             ParseError: ``key`` is not a single key (with optional modifier flags).
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
         """
     def sync(self, timeout: float = 1.0) -> None:
         """Block until every event queued to this node before the call has been processed.
 
         Raises:
-            NodeClosed: The node's queue is closed.
+            NodeClosed: map2 shut down (see ``closed``).
             Timeout: The node didn't finish within ``timeout`` seconds.
             RuntimeError: Called in a callback or on a map2 thread, where it can't wait.
         """
     def clear_mappings(self) -> None:
         """Remove all mappings and handlers. Keys held right now still release correctly."""
+    @property
+    def closed(self) -> bool:
+        """Whether map2 shut down. Afterwards ``send()``, ``send_after()``, ``press()``, ``release()``,
+        ``tap()``, ``reset()``, ``release_all()`` and ``sync()`` raise :class:`NodeClosed`; configuring
+        the node (``map()``, ``clear_mappings()``, ...) and reading its state still work."""
 
 @final
 class _MapperSnapshot:

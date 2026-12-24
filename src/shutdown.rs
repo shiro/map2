@@ -9,6 +9,9 @@
 //!    run),
 //! 4. close every Writer: flush, release everything still held, short settle, destroy uinput.
 //!
+//! Hooks run once: shutdown takes the registered hooks, so a later shutdown (e.g. `atexit` after
+//! `with map2.session():`) doesn't repeat them. Afterwards every node that existed is closed.
+//!
 //! A second Ctrl+C while shutting down skips the waiting: releases are queued without waiting
 //! and the process exits with status 130.
 //!
@@ -29,7 +32,12 @@ const RUNNING: u8 = 0;
 const SHUTTING_DOWN: u8 = 1;
 
 static STATE: AtomicU8 = AtomicU8::new(RUNNING);
-static HOOKS: Mutex<Vec<Py<PyAny>>> = Mutex::new(Vec::new());
+/// Registered `on_shutdown` hooks; the flag marks hooks registered inside a `map2.testing`
+/// session (dropped when it ends). Each hook runs once, at the first shutdown after it was
+/// registered.
+static HOOKS: Mutex<Vec<(Py<PyAny>, bool)>> = Mutex::new(Vec::new());
+/// Set by `exit()` until the resulting `SystemExit` is raised, so repeated requests are no-ops.
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Why `wait()` woke up.
@@ -141,8 +149,8 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         let deadline = Instant::now() + timeout;
 
         // 1. user hooks (registration order), as user code: map2 calls in them don't wait
-        let hooks: Vec<Py<PyAny>> = lock(&HOOKS).iter().map(|h| h.clone_ref(py)).collect();
-        for hook in hooks {
+        let hooks: Vec<(Py<PyAny>, bool)> = std::mem::take(&mut *lock(&HOOKS));
+        for (hook, _) in hooks {
             // the hook's return value is dropped inside the scope: its __del__ is user code too
             if let Err(err) = crate::user_code::run(|| "on_shutdown hook".into(), || hook.call0(py).map(drop)) {
                 if err.is_instance_of::<PyKeyboardInterrupt>(py) {
@@ -185,8 +193,22 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         if closed.is_err() {
             emergency_exit();
         }
+
+        // 5. nodes that outlive the sequence (mappers, filterless Readers) refuse further use
+        crate::node::shell::close_all_nodes();
         Ok(())
     }
+}
+
+/// Called when a `map2.testing` session ends: forgets the hooks registered during it.
+pub fn drop_session_hooks(py: Python) {
+    let dropped: Vec<_> = {
+        let mut hooks = lock(&HOOKS);
+        let (session, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut *hooks).into_iter().partition(|(_, s)| *s);
+        *hooks = keep;
+        session
+    };
+    py.allow_threads(move || drop(dropped));
 }
 
 /// Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
@@ -198,8 +220,9 @@ pub fn shutdown(py: Python, timeout: f64) -> PyResult<()> {
     shutdown_impl(py, Duration::from_secs_f64(timeout.max(0.0)))
 }
 
-/// Registers `fn()` to run at the start of shutdown (devices still grabbed, writers alive).
-/// Returns `fn`, so it can be used as a decorator.
+/// Registers `fn()` to run at the start of the next shutdown (devices still grabbed, writers
+/// alive). Each hook runs once; hooks registered inside a `map2.testing` session are dropped when
+/// it ends. Returns `fn`, so it can be used as a decorator.
 #[pyfunction]
 pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
     if !callback.bind(py).is_callable() {
@@ -209,7 +232,7 @@ pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
         )));
     }
     crate::node::callback::reject_async(callback.bind(py), "on_shutdown()")?;
-    lock(&HOOKS).push(callback.clone_ref(py));
+    lock(&HOOKS).push((callback.clone_ref(py), crate::testing::session_active()));
     Ok(callback)
 }
 
@@ -334,6 +357,7 @@ pub fn wait(
         None => Ok(None),
         Some(Wake::Signal(name)) => Ok(Some(name)),
         Some(Wake::Exit(code)) => {
+            EXIT_REQUESTED.store(false, Ordering::SeqCst);
             shutdown_impl(py, Duration::from_secs(1))?;
             Err(PySystemExit::new_err(code))
         }
@@ -353,7 +377,12 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
         return Ok(());
     }
     let main = is_main_thread(py);
+    // repeated requests while one is pending are ignored: the first code wins
+    if EXIT_REQUESTED.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
     if main && crate::user_code::may_wait() {
+        EXIT_REQUESTED.store(false, Ordering::SeqCst);
         shutdown_impl(py, Duration::from_secs(1))?;
         return Err(PySystemExit::new_err(code));
     }
@@ -414,6 +443,8 @@ fn exit_exception_type(py: Python) -> PyResult<Bound<PyAny>> {
 
 #[pyfunction]
 fn _exit_code() -> i32 {
+    // the pending request is being delivered
+    EXIT_REQUESTED.store(false, Ordering::SeqCst);
     EXIT_CODE.load(Ordering::SeqCst)
 }
 

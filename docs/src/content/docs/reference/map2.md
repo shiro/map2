@@ -167,6 +167,9 @@ Exits the script cleanly with `code` (default 0). From the main thread, shuts do
 `SystemExit(code)`; from a callback, makes `wait()` (or the main thread) do that. Inside
 `map2.testing.session()` the exit is only recorded.
 
+Calling `exit()` again while an exit is already pending does nothing: the first `code` wins, and only
+one `SystemExit` is raised.
+
 Raises:
 
 - `SystemExit`: when called from the main thread.
@@ -187,16 +190,23 @@ map2.wait()
 
 Releases every key map2 pressed, ungrabs all devices and destroys all virtual devices. Runs the
 [`on_shutdown`](#on_shutdowncallback) hooks, closes every Reader (held keys are released through the
-graph), waits for the mappers, then closes every Writer. Idempotent. Runs automatically at interpreter
-exit, so you rarely call it yourself. See [Shutdown](/map2/guides/shutdown/).
+graph), waits for the mappers, then closes every Writer. Finally every existing node is closed: Readers
+and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and the other
+methods that feed or drive them (configuring them with `map()` still works). Nodes created afterwards
+are open. Idempotent. Runs automatically at interpreter exit, so you rarely call it yourself. See [Shutdown](/map2/guides/shutdown/).
 
 - `timeout`: upper bound in seconds for the whole sequence.
 
 ### `on_shutdown(callback)`
 
-Registers `callback()` to run at the start of shutdown, while devices are still grabbed and writers
-alive (it may still send keys). Returns `callback`, so it can be used as a decorator. Errors it raises are
-reported like other background errors.
+Registers `callback()` to run at the start of the next shutdown, while devices are still grabbed and
+writers alive (it may still send keys). Returns `callback`, so it can be used as a decorator. Errors it
+raises are reported like other background errors.
+
+Each hook runs once, at the first shutdown after it was registered, in registration order. A later
+shutdown (`map2.shutdown()` after `with map2.session():`, then interpreter exit) doesn't run it again;
+register it again to run it again. Hooks registered inside a
+[`map2.testing.session()`](/map2/reference/testing/) are dropped when that session ends.
 
 Raises:
 

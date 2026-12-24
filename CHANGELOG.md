@@ -49,6 +49,9 @@ These changes can break 2.x scripts:
 - The default keyboard layout honours `XKB_DEFAULT_MODEL`/`LAYOUT`/`VARIANT`/`OPTIONS` (still
   `pc105`/`us` when unset).
 - Unplugging a device or closing a Reader releases every key it was holding.
+- Shutdown closes every Reader and mapper: afterwards `send()`, `press()`, `release()`, `tap()`,
+  `reset()`, `release_all()` and `sync()` of a mapper raise `NodeClosed` (mappers have a `closed`
+  property); `map()` and state reads keep working. Nodes created after a shutdown are open.
 - Writer: events are written in the frames they arrive in, without the 1 ms delay after every key.
 - Writer: key holds are counted per upstream (each device, each linked node, `send()`), like a desktop
   counts presses across a seat's keyboards: a key held on two keyboards stays down until both release
@@ -163,6 +166,9 @@ These changes can break 2.x scripts:
 - Mappers leaked themselves; Readers without a variable stopped immediately.
 - Device removal is detected (udev monitor instead of inotify), so `on_disconnect` works and hotplug
   callbacks no longer deadlock.
+- `on_shutdown` hooks ran again on every later shutdown (`with map2.session():` plus exit), and hooks
+  registered in a `map2.testing` session leaked into later sessions; repeated `map2.exit()` calls
+  raised one `SystemExit` each (the first code now wins).
 - Use-after-free and type-confusion soundness bugs in the vendored evdev bindings.
 
 ### Removed

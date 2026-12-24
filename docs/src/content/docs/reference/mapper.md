@@ -59,6 +59,13 @@ Raises:
 
 ## Options
 
+### `closed`
+
+- Type: `bool`
+
+Whether map2 shut down. The [sending and control methods](#sending-and-control-methods) raise `NodeClosed`
+once it is `True`.
+
 ### `name`
 
 - Type: `str | None`
@@ -291,6 +298,10 @@ Removes all mappings and handlers. Keys held right now still release correctly.
 These methods exist on every mapper type and are safe to call from any thread and from callbacks. See
 [State and control](/map2/guides/state-and-control/).
 
+After [`map2.shutdown()`](/map2/reference/map2/#shutdowntimeout10) (or the end of the script's
+cleanup) the mapper is closed: `closed` is `True` and all methods below raise `NodeClosed`. Configuring
+the mapper and reading its state still work.
+
 ### `send(val)`
 
 Feeds a key sequence into this node's input, as if it came from upstream (it goes through the mappings).
@@ -299,7 +310,7 @@ Keys pressed this way are tracked separately and released by `reset()`.
 Raises:
 
 - `ParseError`: invalid key sequence.
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ### `send_after(val)`
 
@@ -309,7 +320,7 @@ Emits a key sequence on this node's output, bypassing the mappings. `{x down}` s
 Raises:
 
 - `ParseError`: invalid key sequence.
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ```python
 import map2
@@ -375,7 +386,7 @@ Returns `None`. In a callback the reset is queued in order and the call returns 
 
 Raises:
 
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
 
 ### `release_all(*, wait=True, timeout=1.0)`
@@ -387,7 +398,7 @@ Returns `None`. In a callback it is queued in order and returns at once.
 
 Raises:
 
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
 
 ### `press(key)`
@@ -398,7 +409,7 @@ releases it.
 Raises:
 
 - `ParseError`: `key` is not a single key (with optional modifier flags).
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ### `release(key)`
 
@@ -407,7 +418,7 @@ Drops a hold taken with `press()`. Keys also held by an active mapping stay down
 Raises:
 
 - `ParseError`: `key` is not a single key.
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ### `tap(key)`
 
@@ -416,7 +427,7 @@ Taps `key` (with modifier flags) on the output side.
 Raises:
 
 - `ParseError`: `key` is not a single key (with optional modifier flags).
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ```python
 import map2
@@ -436,7 +447,7 @@ Blocks until every event queued to this node before the call has been processed.
 
 Raises:
 
-- `NodeClosed`: the node's queue is closed.
+- `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: the node didn't finish within `timeout` seconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 

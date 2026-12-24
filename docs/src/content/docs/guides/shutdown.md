@@ -109,9 +109,9 @@ mapper.map("^!+q", quit_script)  # ctrl+alt+shift+q stops the script
 map2.wait()
 ```
 
-Check the state: a callback runs on the press **and** the release, and calling `exit()` a second
-time while the script is already exiting raises `SystemExit` again at an unpredictable spot in the
-main thread.
+A callback runs on the press **and** the release, so this one checks the state. It doesn't have
+to: calling `exit()` again while an exit is already pending does nothing (the first exit code
+wins), so you get one `SystemExit`, not one per call.
 
 A keyboard shortcut like this is a good safety net while you develop a script that grabs your
 keyboard.
@@ -134,14 +134,18 @@ map2.wait()
 ```
 
 Errors in hooks are reported like other [background errors](/map2/guides/errors/#errors-in-callbacks).
-Hooks run on every shutdown, so a script that calls `map2.shutdown()` itself runs them again at
-exit.
+Each hook runs once, at the first shutdown after you registered it, so a script that calls
+`map2.shutdown()` itself (or leaves a `with map2.session():` block) doesn't run it again at exit.
+Register a hook again if you want it to run again. Hooks registered inside a
+[`map2.testing.session()`](/map2/reference/testing/) are dropped when the session ends.
 
 ## Shutting down early
 
 `map2.shutdown(timeout=1.0)` runs the cleanup now, for example before the script goes on to do
-something else. Calling it again does no harm. Readers and Writers are closed afterwards, and
-using them raises `map2.NodeClosed`.
+something else. Calling it again does no harm. Afterwards every node that existed is closed:
+Readers and Writers report `closed`, and `send()`, `press()` and the other methods that feed or
+drive a Reader, Writer or mapper raise `map2.NodeClosed`. Configuring a mapper (`map()`) and reading
+state still work. Nodes you create after a shutdown are open again.
 
 For short scripts, `with map2.session():` does the same at the end of the block, however the block
 ends:

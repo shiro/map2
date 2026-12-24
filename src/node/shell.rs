@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -64,6 +65,8 @@ pub struct NodeShared<M> {
     pub snapshot: Arc<SharedSnapshot>,
     pub table: Mutex<M>,
     pub stats: Arc<NodeStats>,
+    /// Set by shutdown: the node refuses `send()`/`press()`/... with `map2.NodeClosed`.
+    closed: AtomicBool,
     /// `weakref.ref` to the Python handle
     py_self: Mutex<Option<PyObject>>,
     make_handle: MakeHandle<M>,
@@ -88,6 +91,7 @@ impl<M: MappingTable> NodeShared<M> {
             snapshot: new_shared_snapshot(),
             table: Mutex::new(M::default()),
             stats,
+            closed: AtomicBool::new(false),
             py_self: Mutex::new(None),
             make_handle,
             weak_self: weak.clone(),
@@ -143,8 +147,21 @@ impl<M: MappingTable> NodeShared<M> {
         }
     }
 
+    fn check_open(&self) -> PyResult<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(crate::error::node_closed(format!("node '{}'", self.name)));
+        }
+        Ok(())
+    }
+
+    /// Whether shutdown closed the node.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
     /// Queues an input event as if it came from `src`.
     pub fn inject(&self, ev: EvdevInputEvent, src: SourceId) -> PyResult<()> {
+        self.check_open()?;
         self.tx
             .send(NodeMsg::Event(InputEvent::Raw(ev), src))
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))
@@ -155,6 +172,7 @@ impl<M: MappingTable> NodeShared<M> {
     /// Never waits from user code (callbacks) or a map2 thread: the message is queued in order and it returns (see
     /// [`crate::user_code`]).
     pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64, kind: &str, call: &str) -> PyResult<()> {
+        self.check_open()?;
         let (reply, rx) = if wait && crate::user_code::may_wait() {
             let (tx, rx) = std::sync::mpsc::channel();
             (Some(tx), Some(rx))
@@ -258,6 +276,8 @@ pub trait ControlTarget: Send + Sync {
     fn order(&self) -> u8 {
         100
     }
+    /// Marks the node closed (shutdown).
+    fn close(&self) {}
 }
 
 impl<M: MappingTable> ControlTarget for NodeShared<M> {
@@ -267,6 +287,9 @@ impl<M: MappingTable> ControlTarget for NodeShared<M> {
     fn request(&self, c: Control, reply: Option<Reply>) -> bool {
         self.tx.send(NodeMsg::Control(c, reply)).is_ok()
     }
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
 }
 
 static REGISTRY: Mutex<Vec<Weak<dyn ControlTarget>>> = Mutex::new(Vec::new());
@@ -275,6 +298,15 @@ pub fn register_node(target: Weak<dyn ControlTarget>) {
     let mut r = lock(&REGISTRY);
     r.retain(|w| w.strong_count() > 0);
     r.push(target);
+}
+
+/// Closes every live node (the last step of shutdown): `send()`, `press()`, `reset()`, ... raise
+/// `map2.NodeClosed` afterwards. Events still arriving over links are processed normally.
+pub fn close_all_nodes() {
+    let targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
+    for t in targets {
+        t.close();
+    }
 }
 
 /// `map2.reset_all(timeout=1.0)`: `reset()` on every live node (mappers first, writers last) and wait for them.
@@ -635,6 +667,13 @@ macro_rules! node_pymethods {
                 // the old callbacks are dropped after the lock is released (dropping can run Python code)
                 let old = std::mem::take(&mut *$crate::node::shell::lock(&self.link.table));
                 drop(old);
+            }
+
+            /// Whether map2 shut down: `send()`, `press()` and the other methods that feed or drive the node
+            /// raise `map2.NodeClosed`.
+            #[getter]
+            pub fn closed(&self) -> bool {
+                self.link.is_closed()
             }
 
             fn __repr__(&self) -> String {
