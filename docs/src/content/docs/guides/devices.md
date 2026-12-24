@@ -210,9 +210,9 @@ map2.wait()
 - `on_connect(callback)` is called right away for the devices already open, then for each new
   one. The device's events are held back until the callback returns, so you can set up
   [per-device links](#per-device-routing) before its first key arrives.
-- Returning `False` from `on_connect` rejects a device that connects later: it is ungrabbed and
-  closed. A device that was already open when you set the callback stays open; call
-  `device.close()` on it instead.
+- Returning `False` from `on_connect` rejects the device, whether it connects later or was already
+  open when you set the callback: it is ungrabbed and closed, and `on_disconnect` isn't called for
+  it. Only `False` itself rejects; `None` or other falsy values keep the device.
 - `on_disconnect(callback)` runs after a device was unplugged (or the Reader closed). By then map2
   has already sent a release for every key held on it, so nothing stays stuck, and
   `device.connected` is `False`.

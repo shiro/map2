@@ -249,6 +249,40 @@ def test_on_connect_false_rejects_device():
     assert late.open_handles == 0
 
 
+def test_on_connect_false_rejects_already_open_device(kbd):
+    r, w = read_chain(filter=kbd.path)
+    assert kbd.grabbed and len(r.devices) == 1
+    gone = []
+    r.on_disconnect(lambda dev: gone.append(dev.name))
+    r.on_connect(lambda dev: False)
+    t.settle()
+    assert r.devices == []
+    assert not kbd.grabbed
+    assert kbd.open_handles == 0
+    kbd.write("a")
+    t.settle()
+    assert t.drain(w) == ""
+    assert gone == []
+
+
+def test_on_connect_false_only_rejects_matching_open_devices(kbd):
+    other = t.add_device("Other Keyboard", kind="keyboard")
+    r, w = read_chain(filter={"kind": "keyboard"})
+    r.on_connect(lambda dev: dev.name != "Other Keyboard")
+    t.settle()
+    assert [d.name for d in r.devices] == ["Fake Keyboard"]
+    assert other.open_handles == 0 and not other.grabbed
+    assert kbd.grabbed
+
+
+def test_on_connect_non_false_falsy_keeps_open_device(kbd):
+    r, w = read_chain(filter=kbd.path)
+    r.on_connect(lambda dev: None)
+    r.on_connect(lambda dev: 0)
+    t.settle()
+    assert len(r.devices) == 1 and kbd.grabbed
+
+
 def test_unplug_with_key_held_sends_synthetic_release(kbd):
     r, w = read_chain(filter=kbd.path)
     gone = []

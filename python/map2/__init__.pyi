@@ -731,7 +731,10 @@ class Reader:
         """Sets the callback for devices that connect.
 
         It is called right away for devices that are already connected. Device events are held
-        back until it returns. ``None`` removes it.
+        back until it returns. Returning ``False`` (exactly ``False``, not just a falsy value)
+        rejects the device, whether it was already open or connects later: the Reader stops
+        reading it, releases its held keys, ungrabs and closes it, and ``on_disconnect`` is not
+        called for it. ``None`` removes the callback.
 
         ``device.grab()``, ``device.ungrab()`` and ``device.inject()`` can be called inside it; they
         take effect before the first event is delivered.

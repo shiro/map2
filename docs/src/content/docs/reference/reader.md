@@ -191,7 +191,9 @@ Sets the callback `handler(device)` for devices that connect. It is called right
 are already connected. Device events are held back until it returns, so you can link the device first.
 Inside it, `device.grab()`, `device.ungrab()` and `device.inject()` work and take effect before the first
 event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
-`None` removes it. See [Routing](/map2/guides/routing/) for per-device mappings.
+Returning `False` (exactly `False`) rejects the device, whether it was already open or connects later:
+it is released, ungrabbed and closed, and `on_disconnect` isn't called for it. `None` removes the
+callback. See [Routing](/map2/guides/routing/) for per-device mappings.
 
 Raises:
 

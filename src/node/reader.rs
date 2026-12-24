@@ -447,7 +447,8 @@ impl Reader {
     }
 
     /// Sets the callback for devices that connect (and calls it right away for devices that are
-    /// already connected). Device events are held back until it returns. `None` removes it.
+    /// already connected). Device events are held back until it returns. Returning `False` rejects
+    /// the device (already open or connecting later): it is closed and ungrabbed. `None` removes it.
     pub fn on_connect(&self, py: Python, handler: PyObject) -> PyResult<()> {
         if handler.bind(py).is_none() {
             let old = lock(&self.inner.on_connect).take();
@@ -466,7 +467,20 @@ impl Reader {
         };
         drop(old);
         for device in present {
-            call_handler(py, &handler, &device, &format!("Reader '{}' on_connect", self.inner.name));
+            let rejected = call_handler(py, &handler, &device, &format!("Reader '{}' on_connect", self.inner.name));
+            if rejected {
+                // same as for a device that connects later: stop reading, release held keys, ungrab, close
+                let shared = device.borrow(py).shared().clone();
+                let entry = {
+                    let mut devices = lock(&self.inner.devices);
+                    let key = devices.iter().find(|(_, e)| Arc::ptr_eq(&e.shared, &shared)).map(|(k, _)| k.clone());
+                    key.and_then(|k| devices.remove(&k))
+                };
+                if let Some(entry) = entry {
+                    entry.task.stop();
+                    py.allow_threads(|| wait_ended(&entry.shared));
+                }
+            }
         }
         Ok(())
     }
