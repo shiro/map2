@@ -268,11 +268,36 @@ pub fn report_error(py: Python, err: PyErr, info: &CallInfo) {
     crate::error::report_callback_error_ctx(py, err, &info.describe(), ctx);
 }
 
-/// Runs the callback on the blocking pool and waits for it; for an `async def` callback, also awaits its coroutine
-/// (without occupying a thread or holding the GIL).
+/// Runs the callback and waits for it without blocking the async runtime; for an `async def` callback, also awaits
+/// its coroutine (without occupying a thread or holding the GIL).
+///
+/// On the multi-threaded runtime (always the case for node tasks) the callback runs right here with
+/// `block_in_place`: tokio hands this worker's other tasks to another thread first, so a callback that waits for the
+/// GIL or blocks doesn't stall them, and the node task continues on this thread afterwards. That saves two thread
+/// hand-offs per call compared to `spawn_blocking`, which dominated the latency of a trivial callback. Runtime
+/// workers are map2 threads, so the no-wait rule applies to the callback as before. Elsewhere (a current-thread
+/// runtime, e.g. in unit tests) it falls back to `spawn_blocking`.
 pub async fn call(cb: Arc<Callback>, info: CallInfo, transformer: Arc<XKBTransformer>) -> CallbackReturn {
     let describe = info.describe();
-    match tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer)).await {
+    let multi_thread = tokio::runtime::Handle::try_current()
+        .map(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+        .unwrap_or(false);
+    let res = if multi_thread {
+        tokio::task::block_in_place(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call_blocking(&cb, &info, &transformer)))
+        })
+        .map_err(|panic| {
+            let msg = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            format!("panicked with message {msg:?}")
+        })
+    } else {
+        tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer)).await.map_err(|e| e.to_string())
+    };
+    match res {
         Ok(Called::Ready(r)) => r,
         Ok(Called::Pending(pending)) => super::async_loop::await_result(pending).await,
         Err(err) => {

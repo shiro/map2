@@ -137,6 +137,8 @@ Any other return value (a number, a list), an unparsable string or an exception 
 
 Callbacks run in the background, one at a time per node. While a callback runs, its node
 processes no other events: a callback that sleeps for a second freezes your keyboard for a second.
+Each call may run on a different one of map2's threads, so data in a `threading.local()` doesn't carry
+over from one call to the next; keep state in ordinary variables (a global, a closure, an object).
 Keep callbacks short and start anything slow in a thread:
 
 ```python
