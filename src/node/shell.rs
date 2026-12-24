@@ -224,6 +224,9 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
     fn send_from(&self, ev: InputEvent, source: SourceId, _origin: Origin) -> Result<()> {
         self.tx.send(NodeMsg::Event(ev, source)).map_err(|_| anyhow!("node '{}' is closed", self.name))
     }
+    fn source_closing(&self, source: SourceId) {
+        let _ = self.tx.send(NodeMsg::SourceClosing(source));
+    }
     fn source_gone(&self, source: SourceId) {
         let _ = self.tx.send(NodeMsg::SourceGone(source));
     }

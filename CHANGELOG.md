@@ -148,6 +148,8 @@ These changes can break 2.x scripts:
 - TextMapper: crash on Delete, characters read on key release, hotstrings firing while ctrl/alt/meta
   were held, wrong backspace count for non-ASCII text, non-ASCII hotstrings.
 - ChordMapper: only 2-key chords fired. ModifierMapper: key repeat reset the tap state.
+- ModifierMapper with the trigger held on several keyboards: the first release turned the layer off
+  and typed the tap; unplugging a keyboard that held the trigger typed the tap.
 - Typing `#$()*+` (and digits on `fr`) used keypad or exotic keycodes; AltGr characters were misread;
   `left_ctrl` mapped to the right control key; right shift was recorded as left shift.
 - Callbacks no longer release and re-press modifiers around every call (which could open the GNOME

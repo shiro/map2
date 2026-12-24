@@ -118,3 +118,57 @@ def test_tap_release_does_not_block_following_input(caps):
 def test_constructor_rejects_flags_and_trailing():
     with pytest.raises(Exception):
         map2.ModifierMapper("^a")
+
+
+# --- trigger held on several sources -----------------------------------------------------------------------
+
+def _two_keyboards():
+    r, m, w = map2.Reader(filter={"kind": "keyboard"}), map2.ModifierMapper("capslock"), map2.Writer()
+    map2.link([r, m, w])
+    m.map("a", "x")
+    k1, k2 = t.add_device("K1"), t.add_device("K2")
+    t.settle()
+    return k1, k2, w
+
+
+def test_trigger_stays_on_while_any_source_holds_it():
+    k1, k2, w = _two_keyboards()
+    k1.write("+capslock")
+    t.settle()
+    k2.write("+capslock -capslock")  # not the last release: no tap, layer stays on
+    t.settle()
+    k1.write("+a -a")
+    t.settle()
+    assert t.drain(w) == "+x -x"
+    k1.write("-capslock")  # the last release; "a" was used as a layer key, so no tap
+    k1.write("+a -a")
+    t.settle()
+    assert t.drain(w) == "+a -a"
+
+
+def test_tap_fires_on_last_release_only():
+    k1, k2, w = _two_keyboards()
+    k1.write("+capslock")
+    t.settle()
+    k2.write("+capslock -capslock")
+    t.settle()
+    assert t.drain(w) == ""
+    k1.write("-capslock")
+    t.settle()
+    assert t.drain(w) == "+capslock"
+    t.advance(TAP_MS)
+    t.settle()
+    assert t.drain(w) == "-capslock"
+
+
+def test_unplugging_a_source_holding_the_trigger_is_not_a_tap():
+    k1, k2, w = _two_keyboards()
+    k1.write("+capslock")
+    t.settle()
+    k1.unplug()
+    t.settle()
+    t.advance(TAP_MS)
+    assert t.drain(w) == ""
+    k2.write("+a -a")
+    t.settle()
+    assert t.drain(w) == "+a -a"  # the layer is off again

@@ -192,6 +192,10 @@ pub trait LinkDst: Send + Sync {
         let _ = (source, origin);
         self.send(ev)
     }
+    /// `source` is about to end: the key releases sent next are synthetic. Default: nothing to do.
+    fn source_closing(&self, source: crate::node::state::SourceId) {
+        let _ = source;
+    }
     /// `source` is gone; its synthetic releases were already sent. Default: nothing to forget.
     fn source_gone(&self, source: crate::node::state::SourceId) {
         let _ = source;

@@ -8,7 +8,9 @@ sidebar:
 A `ModifierMapper` turns a key into a modifier of its own. While the trigger key is held, other keys use
 this node's mappings; keys pressed while it is up pass through. Tapping the trigger alone runs the click
 action (by default it types the trigger key itself). Regular and virtual modifiers always pass through and
-don't cancel the tap. See [Modifier mapper](/map2/guides/modifier-mapper/).
+don't cancel the tap. With several keyboards the trigger counts as held while any of them holds it; the
+tap runs when the last one releases it, and unplugging a keyboard that holds it is never a tap. See
+[Modifier mapper](/map2/guides/modifier-mapper/).
 
 ```python
 import map2

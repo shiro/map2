@@ -317,6 +317,11 @@ impl DeviceShared {
         self.for_each_dst(|dst, link| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source, link));
     }
 
+    fn emit_source_closing(&self) {
+        let source = self.source;
+        self.for_each_dst(|dst, _| dst.source_closing(source));
+    }
+
     fn emit_source_gone(&self) {
         let source = self.source;
         self.for_each_dst(|dst, _| source_gone(dst, source));
@@ -603,6 +608,7 @@ pub fn spawn_device_task(
             }
         };
 
+        shared.emit_source_closing();
         *lock(&shared.ctl) = None;
         // the kernel's own releases are unreadable after ENODEV: release what we forwarded
         for ev in tracker.release_all() {

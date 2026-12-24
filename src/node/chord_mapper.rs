@@ -319,6 +319,7 @@ impl NodeCore for ChordCore {
                 NodeMsg::Handover(key, from, to) => {
                     self.input.handover(key, from, to);
                 }
+                NodeMsg::SourceClosing(_) => {}
                 NodeMsg::SourceGone(src) => {
                     self.emitter.source = src;
                     for key in self.input.held_by(src) {

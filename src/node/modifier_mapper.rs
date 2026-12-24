@@ -58,6 +58,8 @@ struct ModifierMapperCore {
     tap_pending: bool,
     timer_id: u64,
     tap_key_held: bool,
+    /// sources that are ending: their releases are synthetic and never count as a tap
+    closing: Vec<SourceId>,
 }
 
 impl ModifierMapperCore {
@@ -98,10 +100,12 @@ impl ModifierMapperCore {
         }
     }
 
-    async fn handle_trigger(&mut self, shared: &Arc<ModifierMapperLink>, src: SourceId, value: i32) {
+    /// `unplugged`: the release is synthetic (the source disappeared) and never counts as a tap.
+    async fn handle_trigger(&mut self, shared: &Arc<ModifierMapperLink>, src: SourceId, value: i32, unplugged: bool) {
         self.engine.emitter.source = src;
         let edge = self.engine.input.update(src, self.trigger, value);
-        if edge == Edge::Spurious {
+        // the trigger counts as held while any source holds it: only the first press and the last release act
+        if !matches!((value, edge), (1, Edge::Press) | (0, Edge::Release)) {
             return;
         }
         match value {
@@ -131,7 +135,7 @@ impl ModifierMapperCore {
                 if let Some(action) = action {
                     self.run(shared, action, 0).await;
                 }
-                if std::mem::take(&mut self.tap_pending) {
+                if std::mem::take(&mut self.tap_pending) && !unplugged {
                     match click {
                         Some(click) => self.run(shared, click, 0).await,
                         None => {
@@ -166,7 +170,8 @@ impl NodeCore for ModifierMapperCore {
                             self.release_tap();
                         }
                         if key == self.trigger {
-                            self.handle_trigger(shared, src, ev.value).await;
+                            let unplugged = self.closing.contains(&src);
+                            self.handle_trigger(shared, src, ev.value, unplugged).await;
                             return;
                         }
                         if ev.value == 1 && self.trigger_down && !key.is_modifier() {
@@ -181,9 +186,11 @@ impl NodeCore for ModifierMapperCore {
                     }
                 },
                 NodeMsg::Handover(key, from, to) => self.engine.handover(key, from, to),
+                NodeMsg::SourceClosing(src) => self.closing.push(src),
                 NodeMsg::SourceGone(src) => {
+                    self.closing.retain(|s| *s != src);
                     if self.engine.input.held_by(src).contains(&self.trigger) {
-                        self.handle_trigger(shared, src, 0).await;
+                        self.handle_trigger(shared, src, 0, true).await;
                     }
                     let enabled = self.trigger_down;
                     self.engine.source_gone(shared, src, enabled).await;
@@ -260,6 +267,7 @@ impl ModifierMapper {
             tap_pending: false,
             timer_id: 0,
             tap_key_held: false,
+            closing: Vec::new(),
         };
         spawn_task(&link, rx, core);
         super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);

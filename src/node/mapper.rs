@@ -105,6 +105,7 @@ impl NodeCore for MapperCore {
                 NodeMsg::Control(c, _) => {
                     self.engine.control(&c);
                 }
+                NodeMsg::SourceClosing(_) => {}
                 NodeMsg::SourceGone(src) => self.engine.source_gone(shared, src, true).await,
                 NodeMsg::Handover(key, from, to) => self.engine.handover(key, from, to),
             }
