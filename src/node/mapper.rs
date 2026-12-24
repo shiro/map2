@@ -122,6 +122,16 @@ impl NodeCore for MapperCore {
         })
     }
 
+    fn changes_state(&self, msg: &NodeMsg) -> bool {
+        // relative/absolute handlers may emit keys (`"{a down}"`); other non-key events are only forwarded
+        match msg {
+            NodeMsg::Event(InputEvent::Raw(ev), _) => {
+                matches!(ev.event_code, EventCode::EV_REL(_) | EventCode::EV_ABS(_)) || !is_passthrough_event(msg)
+            }
+            _ => true,
+        }
+    }
+
     fn snapshot(&self, seq: u64) -> NodeSnapshot {
         self.engine.snapshot(seq, NodeExtra::None)
     }

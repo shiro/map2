@@ -219,6 +219,13 @@ impl InputTracker {
     }
 }
 
+/// True for events that only pass through a node without touching its state (SYN_REPORT, MSC_SCAN, ...): every
+/// node forwards events other than keys (real or virtual) unchanged. Mapper's relative/absolute handlers are the
+/// exception, see `MapperCore::changes_state`.
+pub fn is_passthrough_event(msg: &NodeMsg) -> bool {
+    matches!(msg, NodeMsg::Event(InputEvent::Raw(ev), _) if Key::from_key_event(&ev.event_code).is_none())
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // output tracking
 
@@ -642,6 +649,7 @@ pub enum NodeExtra {
 /// Immutable snapshot of a node, published by the node task after it handled a message.
 #[derive(Debug, Clone, Default)]
 pub struct NodeSnapshot {
+    /// the message count when this snapshot was built (`NodeState.seq` comes from `NodeShared::state`)
     pub seq: u64,
     /// held on the input side, merged over sources (including keys swallowed by reset)
     pub pressed: Vec<Key>,

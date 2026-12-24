@@ -282,6 +282,10 @@ impl NodeCore for TextCore {
         })
     }
 
+    fn changes_state(&self, msg: &NodeMsg) -> bool {
+        !is_passthrough_event(msg)
+    }
+
     fn snapshot(&self, seq: u64) -> NodeSnapshot {
         NodeSnapshot {
             seq,

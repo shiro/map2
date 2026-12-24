@@ -294,6 +294,10 @@ impl NodeCore for ModifierMapperCore {
         })
     }
 
+    fn changes_state(&self, msg: &NodeMsg) -> bool {
+        !is_passthrough_event(msg)
+    }
+
     fn snapshot(&self, seq: u64) -> NodeSnapshot {
         self.engine.snapshot(
             seq,

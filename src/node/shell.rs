@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -62,7 +62,10 @@ pub struct NodeShared<M> {
     pub transformer: Arc<XKBTransformer>,
     pub tx: Sender<NodeMsg>,
     pub links: Mutex<Links>,
+    /// The node's state as of the last message that could change it (see [`NodeShared::state`]).
     pub snapshot: Arc<SharedSnapshot>,
+    /// Number of messages the node has processed (`NodeState.seq`).
+    pub seq: AtomicU64,
     pub table: Mutex<M>,
     pub stats: Arc<NodeStats>,
     /// Set by shutdown: the node refuses `send()`/`press()`/... with `map2.NodeClosed`.
@@ -89,6 +92,7 @@ impl<M: MappingTable> NodeShared<M> {
             tx,
             links: Mutex::new(Links::default()),
             snapshot: new_shared_snapshot(),
+            seq: AtomicU64::new(0),
             table: Mutex::new(M::default()),
             stats,
             closed: AtomicBool::new(false),
@@ -200,6 +204,21 @@ impl<M: MappingTable> NodeShared<M> {
 
     pub fn snapshot(&self) -> Arc<NodeSnapshot> {
         self.snapshot.load_full()
+    }
+
+    /// The current state with its message count: a consistent pair, i.e. `snapshot` is the state after message
+    /// `seq`. The node task only rebuilds the snapshot for messages that can change it, publishing it before it
+    /// bumps `seq`; so a snapshot loaded after `seq` that isn't newer than `seq` is the state as of `seq`.
+    pub fn state(&self) -> (Arc<NodeSnapshot>, u64) {
+        loop {
+            let seq = self.seq.load(Ordering::SeqCst);
+            let snapshot = self.snapshot.load_full();
+            if snapshot.seq <= seq {
+                return (snapshot, seq);
+            }
+            // the node published a newer state in between: read again
+            std::hint::spin_loop();
+        }
     }
 }
 
@@ -357,6 +376,12 @@ pub trait NodeCore: Send + 'static {
     /// Handles one message (control replies are sent by the runner afterwards).
     fn handle<'a>(&'a mut self, shared: &'a Arc<NodeShared<Self::Table>>, msg: NodeMsg) -> BoxFuture<'a, ()>;
     fn snapshot(&self, seq: u64) -> NodeSnapshot;
+    /// Whether handling `msg` can change what [`NodeCore::snapshot`] returns. Rebuilding the snapshot is a large
+    /// part of the per-message cost, and most messages are SYN_REPORTs that are just forwarded. Default: true.
+    fn changes_state(&self, msg: &NodeMsg) -> bool {
+        let _ = msg;
+        true
+    }
     fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)>;
     /// Keys the node handed over to another source while handling the message (see `Emitter::source_gone`).
     fn take_handovers(&mut self) -> Vec<(crate::key_primitives::Key, SourceId, SourceId)> {
@@ -378,6 +403,7 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 NodeMsg::Control(c, reply) => (NodeMsg::Control(c, None), reply),
                 m => (m, None),
             };
+            let changes_state = core.changes_state(&msg);
             let gone = match &msg {
                 NodeMsg::SourceGone(src) => Some(*src),
                 _ => None,
@@ -400,6 +426,7 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 None
             };
             let res = AssertUnwindSafe(core.handle(&shared, msg)).catch_unwind().await;
+            let panicked = res.is_err();
             if let Err(panic) = res {
                 stats.record_panic();
                 let what = panic
@@ -439,7 +466,10 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 }
             }
             seq += 1;
-            shared.snapshot.store(Arc::new(core.snapshot(seq)));
+            if changes_state || panicked {
+                shared.snapshot.store(Arc::new(core.snapshot(seq)));
+            }
+            shared.seq.store(seq, Ordering::SeqCst);
             if let Some(reply) = reply {
                 let _ = reply.send(());
             }
@@ -646,7 +676,8 @@ macro_rules! node_pymethods {
 
             /// One consistent snapshot of the node's state. Lock-free; safe from any thread and from callbacks.
             pub fn state(&self) -> $crate::node::state_py::NodeState {
-                $crate::node::state_py::NodeState::new(self.link.snapshot())
+                let (snapshot, seq) = self.link.state();
+                $crate::node::state_py::NodeState::new(snapshot, seq)
             }
 
             /// Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl', '&nav'})`.

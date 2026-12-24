@@ -385,6 +385,10 @@ impl NodeCore for ChordCore {
         })
     }
 
+    fn changes_state(&self, msg: &NodeMsg) -> bool {
+        !is_passthrough_event(msg)
+    }
+
     fn snapshot(&self, seq: u64) -> NodeSnapshot {
         let mut consumed: Vec<Key> = self.consumed.iter().copied().collect();
         consumed.sort();

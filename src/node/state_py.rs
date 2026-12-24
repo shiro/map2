@@ -15,11 +15,13 @@ use crate::xkb::XKBTransformer;
 #[pyclass(frozen, module = "map2")]
 pub struct NodeState {
     inner: Arc<NodeSnapshot>,
+    /// messages processed (the snapshot can be older if the later messages didn't change the state)
+    seq: u64,
 }
 
 impl NodeState {
-    pub fn new(inner: Arc<NodeSnapshot>) -> Self {
-        Self { inner }
+    pub fn new(inner: Arc<NodeSnapshot>, seq: u64) -> Self {
+        Self { inner, seq }
     }
 }
 
@@ -33,7 +35,7 @@ impl NodeState {
     /// Number of messages the node has processed.
     #[getter]
     fn seq(&self) -> u64 {
-        self.inner.seq
+        self.seq
     }
 
     /// Keys held on the input side, merged over all sources (including ones ignored after `reset()`).
