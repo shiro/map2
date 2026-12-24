@@ -33,15 +33,25 @@ def test_non_matching_text_passes_through(txt):
 
 
 def test_hotstring_replaced_with_char_count_backspaces(txt):
-    # recorded on key down: the replacement follows the last key's down, its up passes through at the end
-    assert txt("h e l l +o") == f"h e l l +o {bs(5)} b y e"
-    assert txt("-o") == "-o"
+    # recorded on key down: the last key is released right away, then erased and replaced; its physical
+    # release emits nothing
+    assert txt("h e l l +o") == f"h e l l +o -o {bs(5)} b y e"
+    assert txt("-o") == ""
+
+
+def test_replacement_containing_the_trigger_key_is_typed_and_released(io):
+    x = io(map2.TextMapper())
+    x.nodes[0].map("btw", "by the way")
+    out = x("b t +w")
+    assert out == f"b t +w -w {bs(3)} b y space t h e space w a y"
+    assert x.w.pressed_keys == frozenset()  # nothing left held on the output while w is still down
+    assert x("=w =w -w") == ""  # its repeats and release are swallowed
 
 
 def test_case_sensitive_hotstring_with_shift(txt):
     typed = "+left_shift l -left_shift a +left_shift s -left_shift e +left_shift r -left_shift +s"
     out = txt(typed)
-    expected = t.ev(typed) + t.ev(bs(6))
+    expected = t.ev(typed) + t.ev("-s") + t.ev(bs(6))
     assert out[: len(expected)] == expected
     # the replacement "lAsErS": key downs in order, shift held for the capitals
     rest = out[len(expected):]
@@ -52,11 +62,11 @@ def test_case_sensitive_hotstring_with_shift(txt):
 
 def test_hotstring_callback_runs_after_backspaces(txt):
     typed = "+left_shift s -left_shift o m e t h i n +g"
-    assert txt(typed) == f"{typed} {bs(9)}"
+    assert txt(typed) == f"{typed} -g {bs(9)}"
     assert txt.calls == []  # delayed until the backspaces are written (node timer)
     t.run_timers()
     assert txt.calls == [("Something", "down")]
-    assert txt("-g") == "-g"
+    assert txt("-g") == ""
 
 
 def test_delete_on_empty_window_no_panic(txt):
@@ -70,13 +80,13 @@ def test_ctrl_held_never_matches(txt):
 def test_backspaces_count_chars_not_bytes(io):
     x = io(map2.TextMapper(layout="de"))
     x.nodes[0].map("bä", "x")  # 'ä' is the apostrophe key on de; 2 chars, 3 bytes
-    assert x("b apostrophe") == f"b +apostrophe {bs(2)} x -apostrophe"
+    assert x("b apostrophe") == f"b +apostrophe -apostrophe {bs(2)} x"
 
 
 def test_layout_dependent_replacement(io):
     x = io(map2.TextMapper(layout="de"))
     x.nodes[0].map("über", "y")  # 'y' is the z key on de
-    assert x("leftbrace b e +r") == f"leftbrace b e +r {bs(4)} z"
+    assert x("leftbrace b e +r") == f"leftbrace b e +r -r {bs(4)} z"
 
 
 def test_untypeable_from_raises_parse_error_in_place(io):
@@ -96,11 +106,21 @@ def test_held_backspace_keeps_a_real_hotstring_working(io):
     x = io(map2.TextMapper())
     x.nodes[0].map("btw", "x")
     x("b t x +backspace =backspace -backspace")  # screen: "b"
-    assert x("t +w") == f"t +w {bs(3)} x"
+    assert x("t +w") == f"t +w -w {bs(3)} x"
 
 
 def test_held_letter_repeats_extend_the_buffer(io):
     x = io(map2.TextMapper())
     x.nodes[0].map("aab", "x")
     x("+a =a =a -a")  # holding 'a' types "aaa" on screen
-    assert x("+b") == f"+b {bs(3)} x"
+    assert x("+b") == f"+b -b {bs(3)} x"
+
+
+def test_virtual_key_repeats_are_not_text(io):
+    base, text = map2.Mapper(), map2.TextMapper()
+    base.map("f13", "{%launch}")
+    text.map("btw", "x")
+    x = io(base, text)
+    # a held virtual key's repeats pass through without touching the buffer; the trigger is still released first
+    assert x("b t +f13 =f13 =f13 -f13 +w") == f"b t +w -w {bs(3)} x"
+    assert x("-w") == ""

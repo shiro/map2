@@ -118,7 +118,7 @@ impl TextCore {
                 if !self.swallow_repeat.contains(&key) && self.held.contains_key(&key) {
                     self.emitter.repeat(key);
                     // the application sees the repeat as another keystroke: keep the buffer equal to the text on screen
-                    if !key.is_modifier() {
+                    if !key.is_modifier() && !key.is_virtual() {
                         self.record(shared, key).await;
                     }
                 }
@@ -161,6 +161,12 @@ impl TextCore {
         self.window.clear();
         // the trigger key is still held: don't let its auto-repeat type more characters
         self.swallow_repeat.insert(key);
+        // release its output now: the character it typed is erased anyway, and a key left down on the output
+        // device would be auto-repeated by the desktop and couldn't be typed by the replacement (`btw` -> `by the
+        // way` ends with a `w`). Its physical release then emits nothing.
+        if let Some(id) = self.held.remove(&key) {
+            self.emitter.release(HolderId::Activation(id), key);
+        }
 
         let backspace = Key::from(EV_KEY::KEY_BACKSPACE);
         let mut erase = Vec::with_capacity(len * 2);

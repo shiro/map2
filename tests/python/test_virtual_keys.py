@@ -522,7 +522,7 @@ def test_text_mapper_ignores_virtual_names(io):
     text.map("hey", "bye")
     nav.map("{&nav}h", "{left}")
     x = io(base, text, nav)
-    hotstring = "e +y " + "backspace " * 3 + "b -y +y e -y"
+    hotstring = "e +y -y " + "backspace " * 3 + "b y e"
     # a virtual key between the characters doesn't reset the typed text
     assert x("h f13 e y") == "h " + hotstring
     assert x("+capslock") == ""

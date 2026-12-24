@@ -33,7 +33,8 @@ Replace the filter with your own keyboard (see [devices](/map2/guides/devices/))
 
 Every key you type passes through unchanged. The TextMapper also remembers the characters you
 typed (the last 32). A hotstring fires on the key press that completes it: as soon as you type the
-w of "btw", map2 sends three backspaces and then "by the way".
+w of "btw", map2 releases that w, sends three backspaces and then "by the way". The rest of that
+key press (its repeats and release) is ignored, so holding the w a bit longer types nothing extra.
 
 - **Matching is on the end of the typed text**, even in the middle of a word: typing "subtwo" fires
   "btw". Start hotstrings with a character you don't otherwise type in that position, such as `;`
