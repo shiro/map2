@@ -587,6 +587,8 @@ impl KeyEngine {
         self.input.drop_source(src);
         self.active.retain(|(s, _), _| *s != src);
         self.emitter.settle();
+        let input = &self.input;
+        self.emitter.source_gone(src, |k| input.successor(k));
     }
 
     /// Releases everything held downstream; every held input key is ignored until released.
@@ -604,6 +606,7 @@ impl KeyEngine {
 
     /// Output-side control messages shared by all key nodes. Returns false for messages it doesn't handle.
     pub fn control(&mut self, c: &Control) -> bool {
+        self.emitter.source = SourceId::SCRIPT;
         match c {
             Control::Reset | Control::ReleaseAll => self.release_all(),
             Control::Press(key, mods) => {
@@ -656,7 +659,7 @@ impl KeyEngine {
             pressed: self.input.held(),
             pressed_by_source: self.input.by_source(),
             modifiers: self.effective_mods(),
-            output: self.emitter.down().to_vec(),
+            output: self.emitter.down(),
             active,
             extra,
         }
@@ -872,6 +875,49 @@ mod tests {
         rt.block_on(e.source_gone(&s, dev, true));
         assert_eq!(fmt(&e.emitter.take_output()), "-b -left_shift");
         assert!(e.input.held().is_empty());
+    }
+
+    fn tags(e: &mut KeyEngine) -> Vec<u32> {
+        e.emitter
+            .take_output()
+            .iter()
+            .filter(|(ev, _)| matches!(ev.event_code, EventCode::EV_KEY(_)))
+            .map(|(_, s)| s.0)
+            .collect()
+    }
+
+    #[test]
+    fn output_keeps_the_source_of_each_press() {
+        let (kbd1, kbd2) = (SourceId(20), SourceId(21));
+        // ^a -> b, ctrl on kbd1, a on kbd2: ctrl's lift and restore stay attributed to kbd1
+        let (s, mut e) = setup(&[("^a", "b")]);
+        run_src(&s, &mut e, "+leftctrl", kbd1);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(async {
+            e.handle_key(&s, kbd2, KEY_A.into(), 1, true).await;
+            e.handle_key(&s, kbd2, KEY_A.into(), 0, true).await;
+            e.handle_key(&s, kbd1, KEY_LEFTCTRL.into(), 0, true).await;
+        });
+        // "+left_ctrl" was taken by run_src; then -ctrl +b -b +ctrl -ctrl
+        assert_eq!(tags(&mut e), vec![20, 21, 21, 20, 20]);
+
+        // script press/release are tagged script, whatever was handled in between
+        let (s, mut e) = setup(&[]);
+        e.control(&Control::Press(KEY_LEFTSHIFT.into(), ModifierPattern::EMPTY));
+        assert_eq!(tags(&mut e), vec![1]);
+        assert_eq!(run_src(&s, &mut e, "+a -a", kbd1), "+a -a");
+        e.control(&Control::Release(KEY_LEFTSHIFT.into()));
+        assert_eq!(tags(&mut e), vec![1]);
+
+        // same key on two sources; the first one goes away while the second still holds it: handed over
+        let (s, mut e) = setup(&[]);
+        run_src(&s, &mut e, "+leftshift", kbd1);
+        run_src(&s, &mut e, "+leftshift", kbd2);
+        rt.block_on(e.source_gone(&s, kbd1, true));
+        assert_eq!(fmt(&e.emitter.take_output()), "+left_shift");
+        assert_eq!(e.emitter.down_tag(&KEY_LEFTSHIFT.into()), Some(kbd2));
+        run_src(&s, &mut e, "-leftshift", kbd2);
+        assert!(e.emitter.down().is_empty());
     }
 
     #[test]

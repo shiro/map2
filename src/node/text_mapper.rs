@@ -57,8 +57,8 @@ struct TextCore {
     /// held keys whose repeats are ignored (hotstring trigger, keys held across a reset)
     swallow_repeat: std::collections::HashSet<Key>,
     next_id: u64,
-    /// hotstring callbacks waiting for their delay: (timer id, callback, matched text)
-    pending_callbacks: std::collections::VecDeque<(u64, Arc<super::callback::Callback>, String)>,
+    /// hotstring callbacks waiting for their delay: (timer id, callback, matched text, source of the trigger key)
+    pending_callbacks: std::collections::VecDeque<(u64, Arc<super::callback::Callback>, String, SourceId)>,
     timer_id: u64,
 }
 
@@ -172,7 +172,7 @@ impl TextCore {
                 // give applications a moment to process the backspaces before the callback runs; the node keeps
                 // processing input meanwhile (a timer, not a sleep)
                 self.timer_id += 1;
-                self.pending_callbacks.push_back((self.timer_id, cb, mapping.text.clone()));
+                self.pending_callbacks.push_back((self.timer_id, cb, mapping.text.clone(), self.emitter.source));
                 super::shell::start_timer(&shared.tx, Duration::from_millis(10 * len as u64), self.timer_id);
             }
             RuntimeAction::Hold(dst) => self.emitter.emit_seq(&[
@@ -186,11 +186,12 @@ impl TextCore {
 
 impl TextCore {
     async fn run_callback(&mut self, shared: &Arc<TextMapperLink>, id: u64) {
-        let Some(pos) = self.pending_callbacks.iter().position(|(i, _, _)| *i == id) else { return };
+        let Some(pos) = self.pending_callbacks.iter().position(|(i, ..)| *i == id) else { return };
         // callbacks run in order: anything scheduled earlier runs first
         let due: Vec<_> = self.pending_callbacks.drain(..=pos).collect();
-        for (_, cb, text) in due {
+        for (_, cb, text, src) in due {
             shared.flush(self.emitter.take_output());
+            self.emitter.source = src;
             let info = CallInfo {
                 node_name: shared.name.clone(),
                 key: text.clone(),
@@ -228,8 +229,14 @@ impl NodeCore for TextCore {
                     }
                     self.input.drop_source(src);
                     self.emitter.settle();
+                    let input = &self.input;
+                    self.emitter.source_gone(src, |k| input.successor(k));
+                    for cb in self.pending_callbacks.iter_mut().filter(|cb| cb.3 == src) {
+                        cb.3 = SourceId::SCRIPT;
+                    }
                 }
                 NodeMsg::Control(c, _) => {
+                    self.emitter.source = SourceId::SCRIPT;
                     match c {
                         Control::Reset | Control::ReleaseAll => {
                             self.emitter.release_all();
@@ -269,7 +276,7 @@ impl NodeCore for TextCore {
             pressed: self.input.held(),
             pressed_by_source: self.input.by_source(),
             modifiers: self.input.held_modifiers(),
-            output: self.emitter.down().to_vec(),
+            output: self.emitter.down(),
             active: vec![],
             extra: NodeExtra::Text { buffer: self.window.iter().collect() },
         }

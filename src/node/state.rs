@@ -3,6 +3,10 @@
 //! Invariants the nodes rely on:
 //! - **No up without a down**: the emitter only emits a key-up for a key it holds downstream.
 //! - **No double down**: a second holder of a key doesn't re-emit the down.
+//! - **Release follows the press's source**: every repeat and release a node emits for a key carries the same
+//!   [`SourceId`] as the press it continues or ends ([`Emitter`] records the tag per held key). Downstream key nodes
+//!   track keys per source and drop a release from a source that never pressed the key, so a mismatch would leave
+//!   the key stuck there.
 //! - After every handled input event, [`Emitter::settle`] has run, so the downstream modifier state equals
 //!   "modifiers somebody holds" minus the mask of the active hold mapping.
 
@@ -141,6 +145,17 @@ impl InputTracker {
         v
     }
 
+    /// A source that holds `key` (the lowest id, for determinism), if any.
+    pub fn source_holding(&self, key: &Key) -> Option<SourceId> {
+        self.by_source.iter().filter(|(_, s)| s.contains(key)).map(|(src, _)| *src).min()
+    }
+
+    /// The source a key node attributes a key to after the source it was attributed to went away: another source
+    /// still holding it on the input, else [`SourceId::SCRIPT`].
+    pub fn successor(&self, key: &Key) -> SourceId {
+        self.source_holding(key).unwrap_or(SourceId::SCRIPT)
+    }
+
     pub fn held_modifiers(&self) -> ModifierSet {
         self.count.keys().filter_map(Modifier::from_key).collect()
     }
@@ -199,16 +214,25 @@ pub enum HolderId {
 
 /// All output of a node goes through one emitter. It reference-counts holders per key, tracks what downstream sees
 /// as pressed and emits events into an output buffer (`take_output`).
+///
+/// Source tags: every key event goes out through [`Emitter::emit`], which tags a press with the source of the key's
+/// first holder (the source that was being handled when that holder was added; [`SourceId::SCRIPT`] for
+/// `press()`), remembers that tag while the key is down, and tags the key's repeats and its release with it, no
+/// matter which source is being handled when they happen. A key held by several holders from different sources
+/// keeps the tag of the press until it is released. [`Emitter::source_gone`] hands a key over to a remaining
+/// holder's source when the source its press was tagged with goes away.
 #[derive(Default, Debug)]
 pub struct Emitter {
-    holders: HashMap<Key, Vec<HolderId>>,
-    /// physically down downstream, in press order
-    down: Vec<Key>,
+    /// holders of each key, in the order they were added, with the source they were added for
+    holders: HashMap<Key, Vec<(HolderId, SourceId)>>,
+    /// physically down downstream, in press order, with the source tag of the press
+    down: Vec<(Key, SourceId)>,
     /// modifiers that are logically held but must be physically up (owned by `mask_owner`)
     mask: ModifierSet,
     mask_owner: Option<u64>,
     out: Vec<(EvdevInputEvent, SourceId)>,
-    /// source attached to emitted events (the source of the event being handled)
+    /// the source being handled: new holders are attributed to it and non-key events are tagged with it. Set it to
+    /// the input event's source before handling it, and to [`SourceId::SCRIPT`] for control messages.
     pub source: SourceId,
 }
 
@@ -222,37 +246,78 @@ impl Emitter {
         !self.out.is_empty()
     }
 
+    /// The only place key events are emitted. A press of a key that isn't down is tagged with the source of its
+    /// first holder (or the current source if nobody holds it, e.g. a tap) and the tag is recorded; a repeat or
+    /// release is tagged with the recorded tag. Repeats and releases of keys that aren't down are dropped (no up
+    /// without a down).
     fn emit(&mut self, key: Key, value: i32) {
-        self.out.push((key.to_input_ev(value), self.source));
-        match value {
-            1 => {
-                if !self.down.contains(&key) {
-                    self.down.push(key);
-                }
+        let pos = self.down.iter().position(|(k, _)| *k == key);
+        let tag = match (value, pos) {
+            (1, None) => {
+                let tag = self.press_tag(&key);
+                self.down.push((key, tag));
+                tag
             }
-            0 => self.down.retain(|k| *k != key),
-            _ => {}
+            (0, Some(i)) => self.down.remove(i).1,
+            (_, Some(i)) => self.down[i].1,
+            (_, None) => return,
+        };
+        self.out.push((key.to_input_ev(value), tag));
+    }
+
+    /// Source tag for a new press of `key`.
+    fn press_tag(&self, key: &Key) -> SourceId {
+        self.holders.get(key).and_then(|hs| hs.first()).map(|(_, s)| *s).unwrap_or(self.source)
+    }
+
+    /// Adds a holder (attributed to the current source; the script's holds to [`SourceId::SCRIPT`]).
+    fn add_holder(&mut self, h: HolderId, key: Key) {
+        let src = if h == HolderId::Script { SourceId::SCRIPT } else { self.source };
+        let hs = self.holders.entry(key).or_default();
+        if !hs.iter().any(|(x, _)| *x == h) {
+            hs.push((h, src));
         }
     }
 
+    /// Removes a holder; returns whether the key has no holders left.
+    fn remove_holder(&mut self, h: HolderId, key: Key) -> bool {
+        let empty = match self.holders.get_mut(&key) {
+            Some(hs) => {
+                hs.retain(|(x, _)| *x != h);
+                hs.is_empty()
+            }
+            None => true,
+        };
+        if empty {
+            self.holders.remove(&key);
+        }
+        empty
+    }
+
     pub fn is_down(&self, key: &Key) -> bool {
-        self.down.contains(key)
+        self.down.iter().any(|(k, _)| k == key)
     }
 
     /// Keys physically held downstream, in press order.
-    pub fn down(&self) -> &[Key] {
-        &self.down
+    pub fn down(&self) -> Vec<Key> {
+        self.down.iter().map(|(k, _)| *k).collect()
+    }
+
+    /// The source tag the press of a key held downstream was emitted with.
+    pub fn down_tag(&self, key: &Key) -> Option<SourceId> {
+        self.down.iter().find(|(k, _)| k == key).map(|(_, s)| *s)
     }
 
     /// Keys held by `h`.
     pub fn held_by(&self, h: HolderId) -> Vec<Key> {
-        let mut keys: Vec<Key> = self.holders.iter().filter(|(_, hs)| hs.contains(&h)).map(|(k, _)| *k).collect();
+        let mut keys: Vec<Key> =
+            self.holders.iter().filter(|(_, hs)| hs.iter().any(|(x, _)| *x == h)).map(|(k, _)| *k).collect();
         keys.sort();
         keys
     }
 
     pub fn physical_mods(&self) -> ModifierSet {
-        self.down.iter().filter_map(Modifier::from_key).collect()
+        self.down.iter().filter_map(|(k, _)| Modifier::from_key(k)).collect()
     }
 
     /// Modifiers somebody holds.
@@ -264,7 +329,7 @@ impl Emitter {
     pub fn explicit_mods(&self) -> ModifierSet {
         self.holders
             .iter()
-            .filter(|(_, h)| h.iter().any(|h| matches!(h, HolderId::Script | HolderId::Detached)))
+            .filter(|(_, h)| h.iter().any(|(h, _)| matches!(h, HolderId::Script | HolderId::Detached)))
             .filter_map(|(k, _)| Modifier::from_key(k))
             .collect()
     }
@@ -297,10 +362,7 @@ impl Emitter {
 
     /// Adds a holder; emits the down if nobody held the key (modifiers: subject to the mask, see `settle`).
     pub fn press(&mut self, h: HolderId, key: Key) {
-        let hs = self.holders.entry(key).or_default();
-        if !hs.contains(&h) {
-            hs.push(h);
-        }
+        self.add_holder(h, key);
         if let Some(m) = Modifier::from_key(&key)
             && self.mask.contains(m)
         {
@@ -313,25 +375,15 @@ impl Emitter {
 
     /// Removes a holder; emits the up if it was the last one and the key is down.
     pub fn release(&mut self, h: HolderId, key: Key) {
-        let empty = match self.holders.get_mut(&key) {
-            Some(hs) => {
-                hs.retain(|x| *x != h);
-                hs.is_empty()
-            }
-            None => true,
-        };
-        if empty {
-            self.holders.remove(&key);
-            if self.is_down(&key) {
-                self.emit(key, 0);
-            }
+        if self.remove_holder(h, key) {
+            self.emit(key, 0);
         }
     }
 
     /// Releases every key held by `h`: other keys first (reverse press order), then modifiers.
     pub fn release_holder(&mut self, h: HolderId) {
         let mut keys = self.held_by(h);
-        let order = |k: &Key| self.down.iter().position(|d| d == k).unwrap_or(usize::MAX);
+        let order = |k: &Key| self.down.iter().position(|(d, _)| d == k).unwrap_or(usize::MAX);
         keys.sort_by_key(|k| (Modifier::from_key(k).is_some(), std::cmp::Reverse(order(k))));
         for k in keys {
             self.release(h, k);
@@ -340,9 +392,7 @@ impl Emitter {
 
     /// Emits a repeat if the key is down.
     pub fn repeat(&mut self, key: Key) {
-        if self.is_down(&key) {
-            self.emit(key, 2);
-        }
+        self.emit(key, 2);
     }
 
     /// Forwards a non-key event (or SYN) unchanged.
@@ -388,10 +438,7 @@ impl Emitter {
                                     // re-press a key that is already down so the tap registers
                                     self.emit(action.key, 0);
                                 }
-                                let hs = self.holders.entry(action.key).or_default();
-                                if !hs.contains(&HolderId::Detached) {
-                                    hs.push(HolderId::Detached);
-                                }
+                                self.add_holder(HolderId::Detached, action.key);
                                 self.emit(action.key, 1);
                             }
                         }
@@ -399,27 +446,16 @@ impl Emitter {
                             let held_otherwise = self
                                 .holders
                                 .get(&action.key)
-                                .map(|hs| hs.iter().any(|h| *h != HolderId::Detached))
+                                .map(|hs| hs.iter().any(|(h, _)| *h != HolderId::Detached))
                                 .unwrap_or(false);
                             if is_mod || held_otherwise {
                                 self.release(HolderId::Detached, action.key);
                             } else {
-                                if let Some(hs) = self.holders.get_mut(&action.key) {
-                                    hs.retain(|h| *h != HolderId::Detached);
-                                    if hs.is_empty() {
-                                        self.holders.remove(&action.key);
-                                    }
-                                }
-                                if self.is_down(&action.key) {
-                                    self.emit(action.key, 0);
-                                }
+                                self.remove_holder(HolderId::Detached, action.key);
+                                self.emit(action.key, 0);
                             }
                         }
-                        v => {
-                            if self.is_down(&action.key) {
-                                self.emit(action.key, v);
-                            }
-                        }
+                        v => self.emit(action.key, v),
                     }
                 }
                 _ => self.out.push((action.key.to_input_ev(action.value), self.source)),
@@ -433,11 +469,41 @@ impl Emitter {
     pub fn release_all(&mut self) {
         self.holders.clear();
         self.clear_mask();
-        let mut keys: Vec<Key> = self.down.clone();
+        let mut keys: Vec<Key> = self.down();
         keys.reverse();
         keys.sort_by_key(|k| Modifier::from_key(k).is_some());
         for k in keys {
             self.emit(k, 0);
+        }
+    }
+
+    /// A source went away (after its keys were released). Downstream nodes will forget whatever they hold for
+    /// `gone`, so nothing this node keeps down may stay attributed to it: holders added for `gone` that are still
+    /// there (e.g. `{x down}` or a key also held by another source in nodes that merge sources) are attributed to
+    /// `new_source(key)`, and every key still down whose press was tagged `gone` is handed over by emitting another
+    /// press tagged with its new first holder's source (downstream counts it as a second holder, then drops the
+    /// `gone` hold). A key down with no holder left is released. Afterwards the current source is
+    /// [`SourceId::SCRIPT`].
+    pub fn source_gone(&mut self, gone: SourceId, new_source: impl Fn(&Key) -> SourceId) {
+        for (key, hs) in self.holders.iter_mut() {
+            for (_, s) in hs.iter_mut() {
+                if *s == gone {
+                    *s = new_source(key);
+                }
+            }
+        }
+        self.source = SourceId::SCRIPT;
+        let stale: Vec<Key> = self.down.iter().filter(|(_, s)| *s == gone).map(|(k, _)| *k).collect();
+        for key in stale {
+            let tag = self.press_tag(&key);
+            if !self.holders.contains_key(&key) || tag == gone {
+                self.emit(key, 0);
+                continue;
+            }
+            if let Some(entry) = self.down.iter_mut().find(|(k, _)| *k == key) {
+                entry.1 = tag;
+            }
+            self.out.push((key.to_input_ev(1), tag));
         }
     }
 }
@@ -622,6 +688,188 @@ mod tests {
         assert!(e.is_down(&k(KEY_A)));
         e.release(HolderId::Activation(1), k(KEY_A));
         assert_eq!(fmt(&e.take_output()), "-a");
+    }
+
+    /// Like `fmt`, with the source tag of each event (`+a@20`).
+    fn fmt_src(evs: &[(EvdevInputEvent, SourceId)]) -> String {
+        evs.iter()
+            .map(|(e, s)| {
+                let name = Key { event_code: e.event_code }.canonical_name();
+                let v = match e.value {
+                    1 => "+",
+                    0 => "-",
+                    _ => "=",
+                };
+                format!("{v}{name}@{}", s.0)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Checks the invariant on an output stream: every repeat/release carries the tag of the press it continues or
+    /// ends, and there is no double down except a handover by `source_gone` (`handover`), which moves the key to a
+    /// new tag. `down` is updated to the keys left down.
+    fn check_tags(evs: &[(EvdevInputEvent, SourceId)], down: &mut HashMap<Key, SourceId>, handover: bool) {
+        for (e, s) in evs {
+            let key = Key { event_code: e.event_code };
+            match e.value {
+                1 => {
+                    let old = down.insert(key, *s);
+                    assert!(old.is_none() || (handover && old != Some(*s)), "double down {}", key.canonical_name());
+                }
+                v => {
+                    let tag = down.get(&key).copied();
+                    assert_eq!(tag, Some(*s), "{} {v} tagged {s:?}, press was {tag:?}", key.canonical_name());
+                    if v == 0 {
+                        down.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn emitter_release_keeps_press_source() {
+        // the same key held for two sources: the last release carries the first press's tag
+        let (s0, s1) = (SourceId(20), SourceId(21));
+        let mut e = Emitter { source: s0, ..Default::default() };
+        e.press(HolderId::Activation(1), k(KEY_A));
+        e.source = s1;
+        e.press(HolderId::Activation(2), k(KEY_A));
+        e.source = s0;
+        e.release(HolderId::Activation(1), k(KEY_A));
+        e.source = s1;
+        e.repeat(k(KEY_A));
+        e.release(HolderId::Activation(2), k(KEY_A));
+        assert_eq!(fmt_src(&e.take_output()), "+a@20 =a@20 -a@20");
+    }
+
+    #[test]
+    fn emitter_modifier_lift_and_restore_keep_holder_source() {
+        // ^a -> b with ctrl on source 20 and a on source 21
+        let (kbd1, kbd2) = (SourceId(20), SourceId(21));
+        let mut e = Emitter { source: kbd1, ..Default::default() };
+        e.press(HolderId::Activation(1), k(KEY_LEFTCTRL));
+        e.source = kbd2;
+        e.set_mask(2, ModifierSet::single(Modifier::LeftCtrl));
+        e.settle();
+        e.press(HolderId::Activation(2), k(KEY_B));
+        e.release_holder(HolderId::Activation(2));
+        e.clear_mask_of(2);
+        e.settle();
+        // sequences lift and restore it the same way
+        e.emit_seq(&[
+            KeyActionWithMods::new(k(KEY_X), 1, ModifierPattern::EMPTY),
+            KeyActionWithMods::new(k(KEY_X), 0, ModifierPattern::EMPTY),
+        ]);
+        e.source = kbd1;
+        e.release(HolderId::Activation(1), k(KEY_LEFTCTRL));
+        assert_eq!(
+            fmt_src(&e.take_output()),
+            "+left_ctrl@20 -left_ctrl@20 +b@21 -b@21 +left_ctrl@20 -left_ctrl@20 +x@21 -x@21 +left_ctrl@20 -left_ctrl@20"
+        );
+    }
+
+    #[test]
+    fn emitter_script_holds_are_tagged_script() {
+        let mouse = SourceId(30);
+        let mut e = Emitter { source: mouse, ..Default::default() };
+        e.press(HolderId::Script, k(KEY_LEFTSHIFT));
+        e.release(HolderId::Script, k(KEY_LEFTSHIFT));
+        assert_eq!(fmt_src(&e.take_output()), "+left_shift@1 -left_shift@1");
+    }
+
+    #[test]
+    fn emitter_release_all_keeps_press_sources() {
+        let (s0, s1) = (SourceId(20), SourceId(21));
+        let mut e = Emitter { source: s0, ..Default::default() };
+        e.press(HolderId::Activation(1), k(KEY_LEFTSHIFT));
+        e.press(HolderId::Activation(1), k(KEY_A));
+        e.source = s1;
+        e.press(HolderId::Activation(2), k(KEY_B));
+        e.source = SourceId::SCRIPT;
+        e.release_all();
+        assert_eq!(fmt_src(&e.take_output()), "+left_shift@20 +a@20 +b@21 -b@21 -a@20 -left_shift@20");
+    }
+
+    #[test]
+    fn emitter_source_gone_hands_over_keys_still_held() {
+        let (s0, s1) = (SourceId(20), SourceId(21));
+        // a held for both sources, pressed by s0; c only by s0 and released before s0 goes away
+        let mut e = Emitter { source: s0, ..Default::default() };
+        e.press(HolderId::Activation(1), k(KEY_A));
+        e.press(HolderId::Activation(3), k(KEY_C));
+        e.source = s1;
+        e.press(HolderId::Activation(2), k(KEY_A));
+        e.source = s0;
+        e.release(HolderId::Activation(1), k(KEY_A));
+        e.release(HolderId::Activation(3), k(KEY_C));
+        // {shift down} latched while handling s0
+        e.emit_seq(&[KeyActionWithMods::new(k(KEY_LEFTSHIFT), 1, ModifierPattern::EMPTY)]);
+        e.take_output();
+        e.source_gone(s0, |_| SourceId::SCRIPT);
+        // a goes to its remaining holder (s1), the latched shift to the script
+        assert_eq!(fmt_src(&e.take_output()), "+a@21 +left_shift@1");
+        assert_eq!(e.down_tag(&k(KEY_A)), Some(s1));
+        e.release(HolderId::Activation(2), k(KEY_A));
+        e.release_all();
+        assert_eq!(fmt_src(&e.take_output()), "-a@21 -left_shift@1");
+    }
+
+    #[test]
+    fn emitter_tags_are_consistent_under_random_use() {
+        // seeded pseudo-random holders from three sources, masks, sequences, release_all and source_gone
+        let keys = [KEY_A, KEY_B, KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_RIGHTALT];
+        let mut seed: u64 = 0x5eed;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut e = Emitter::default();
+        let mut down = HashMap::new();
+        for _ in 0..20000 {
+            e.source = SourceId(20 + rnd(3) as u32);
+            let key = k(keys[rnd(keys.len() as u64) as usize]);
+            let h = match rnd(6) {
+                0 => HolderId::Script,
+                1 => HolderId::Detached,
+                n => HolderId::Activation(n),
+            };
+            let mut handover = false;
+            match rnd(12) {
+                0..=3 => e.press(h, key),
+                4..=7 => e.release(h, key),
+                8 => e.repeat(key),
+                9 => {
+                    let mask = if rnd(2) == 0 { ModifierSet::single(Modifier::LeftCtrl) } else { ModifierSet::EMPTY };
+                    e.set_mask(rnd(6), mask);
+                    e.settle();
+                }
+                10 => e.emit_seq(&[
+                    KeyActionWithMods::new(key, 1, ModifierPattern::any_of(ModifierKind::Shift)),
+                    KeyActionWithMods::new(key, rnd(3) as i32, ModifierPattern::EMPTY),
+                ]),
+                _ => match rnd(4) {
+                    0 => e.release_all(),
+                    _ => {
+                        let gone = SourceId(20 + rnd(3) as u32);
+                        e.source_gone(gone, |_| SourceId::SCRIPT);
+                        handover = true;
+                    }
+                },
+            }
+            check_tags(&e.take_output(), &mut down, handover);
+            let mut expected: Vec<Key> = down.keys().copied().collect();
+            let mut actual = e.down();
+            expected.sort();
+            actual.sort();
+            assert_eq!(expected, actual);
+        }
+        e.release_all();
+        check_tags(&e.take_output(), &mut down, false);
+        assert!(down.is_empty());
     }
 
     #[test]

@@ -77,6 +77,8 @@ struct ChordCore {
     next_id: u64,
     timer_id: u64,
     timer_running: bool,
+    /// source of the latest key event; a chord timeout's output is attributed to it
+    key_src: SourceId,
 }
 
 impl ChordCore {
@@ -307,6 +309,7 @@ impl NodeCore for ChordCore {
                     self.emitter.source = src;
                     match Key::from_key_event(&ev.event_code) {
                         Some(key) => {
+                            self.key_src = src;
                             self.on_key(shared, src, key, ev.value).await;
                             self.emitter.settle();
                         }
@@ -320,45 +323,54 @@ impl NodeCore for ChordCore {
                     }
                     self.input.drop_source(src);
                     self.emitter.settle();
+                    let input = &self.input;
+                    self.emitter.source_gone(src, |k| input.successor(k));
+                    if self.key_src == src {
+                        self.key_src = SourceId::SCRIPT;
+                    }
                 }
                 NodeMsg::Control(Control::Timer(id), _) => {
                     if id == self.timer_id && self.timer_running {
+                        self.emitter.source = self.key_src;
                         self.on_timeout(shared).await;
                         self.emitter.settle();
                     }
                 }
-                NodeMsg::Control(c, _) => match c {
-                    Control::Reset | Control::ReleaseAll => {
-                        let reset = matches!(c, Control::Reset);
-                        self.emitter.release_all();
-                        self.held.clear();
-                        if reset {
-                            // pending keys are dropped (never emitted); release_all keeps them and their timer
-                            self.cancel_timer();
-                            self.stack.clear();
-                        }
-                        // everything still held (but not pending) is ignored until released; modifiers always
-                        // pass through, so they never need to be listed
-                        for k in self.input.held() {
-                            if !k.is_modifier() && (reset || !self.stack.contains(&k)) {
-                                self.consumed.insert(k);
+                NodeMsg::Control(c, _) => {
+                    self.emitter.source = SourceId::SCRIPT;
+                    match c {
+                        Control::Reset | Control::ReleaseAll => {
+                            let reset = matches!(c, Control::Reset);
+                            self.emitter.release_all();
+                            self.held.clear();
+                            if reset {
+                                // pending keys are dropped (never emitted); release_all keeps them and their timer
+                                self.cancel_timer();
+                                self.stack.clear();
+                            }
+                            // everything still held (but not pending) is ignored until released; modifiers always
+                            // pass through, so they never need to be listed
+                            for k in self.input.held() {
+                                if !k.is_modifier() && (reset || !self.stack.contains(&k)) {
+                                    self.consumed.insert(k);
+                                }
                             }
                         }
-                    }
-                    Control::Press(key, mods) => {
-                        let mods = mods.resolve(self.emitter.physical_mods());
-                        for m in mods.iter() {
-                            self.emitter.press(HolderId::Script, m.key());
+                        Control::Press(key, mods) => {
+                            let mods = mods.resolve(self.emitter.physical_mods());
+                            for m in mods.iter() {
+                                self.emitter.press(HolderId::Script, m.key());
+                            }
+                            self.emitter.press(HolderId::Script, key);
                         }
-                        self.emitter.press(HolderId::Script, key);
+                        Control::Release(key) => self.emitter.release(HolderId::Script, key),
+                        Control::Tap(key, mods) => self
+                            .emitter
+                            .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
+                        Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
+                        Control::Sync | Control::Timer(_) => {}
                     }
-                    Control::Release(key) => self.emitter.release(HolderId::Script, key),
-                    Control::Tap(key, mods) => self
-                        .emitter
-                        .emit_seq(&[KeyActionWithMods::new(key, 1, mods), KeyActionWithMods::new(key, 0, mods)]),
-                    Control::EmitSeq(seq) => self.emitter.emit_seq(&seq),
-                    Control::Sync | Control::Timer(_) => {}
-                },
+                }
             }
         })
     }
@@ -371,7 +383,7 @@ impl NodeCore for ChordCore {
             pressed: self.input.held(),
             pressed_by_source: self.input.by_source(),
             modifiers: self.input.held_modifiers(),
-            output: self.emitter.down().to_vec(),
+            output: self.emitter.down(),
             active: vec![],
             extra: NodeExtra::Chord { pending: self.pending(), consumed },
         }
