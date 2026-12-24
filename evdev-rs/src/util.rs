@@ -51,7 +51,16 @@ pub fn event_code_to_int(event_code: &EventCode) -> (c_uint, c_uint) {
 }
 
 pub fn int_to_event_code(event_type: c_uint, event_code: c_uint) -> EventCode {
-    let ev_type: EventType = int_to_event_type(event_type as u32).unwrap();
+    // unknown event types (newer kernels, garbage) map to EV_UNK instead of panicking
+    let ev_type: EventType = match int_to_event_type(event_type as u32) {
+        Some(t) => t,
+        None => {
+            return EventCode::EV_UNK {
+                event_type,
+                event_code,
+            }
+        }
+    };
     let code = event_code as u32;
 
     let ev_code = match ev_type {

@@ -7,9 +7,7 @@ use std::process::Command;
 #[cfg(feature = "libevdev-1-10")]
 // ver_str is string of the form "major.minor.patch"
 fn parse_version(ver_str: &str) -> Option<(u32, u32, u32)> {
-    let mut major_minor_patch = ver_str
-        .split(".")
-        .map(|str| str.parse::<u32>().unwrap());
+    let mut major_minor_patch = ver_str.split(".").map(|str| str.parse::<u32>().unwrap());
     let major = major_minor_patch.next()?;
     let minor = major_minor_patch.next()?;
     let patch = major_minor_patch.next()?;
@@ -30,7 +28,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (major, minor, patch) = parse_version(&lib.version)
                         .expect("Could not parse version information");
                     assert_eq!(major, 1, "evdev-rs works only with libevdev 1");
-                    assert!(minor >= 10,
+                    assert!(
+                        minor >= 10,
                         "Feature libevdev-1-10 was enabled, when compiling \
                         for a system with libevdev version {}.{}.{}",
                         major,

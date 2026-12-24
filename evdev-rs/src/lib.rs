@@ -9,7 +9,7 @@
 //!
 //! ```rust,no_run
 //! use evdev_rs::Device;
-//! use evdev_rs::device::File;
+//! use std::fs::File;
 //!
 //! let file = File::open("/dev/input/event0").unwrap();
 //! let mut d = Device::new_from_file(file).unwrap();
@@ -19,7 +19,7 @@
 //!
 //! ```rust,no_run
 //! use evdev_rs::Device;
-//! use evdev_rs::device::File;
+//! use std::fs::File;
 //! use evdev_rs::ReadFlag;
 //!
 //! let file = File::open("/dev/input/event0").unwrap();
@@ -64,6 +64,7 @@ use util::*;
 use evdev_sys as raw;
 
 #[doc(inline)]
+pub use device::CodeData;
 pub use device::Device;
 #[doc(inline)]
 pub use device::DeviceWrapper;

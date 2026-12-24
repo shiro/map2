@@ -2,37 +2,52 @@ use crate::{AbsInfo, GrabMode, InputEvent, LedState, ReadFlag, ReadStatus, TimeV
 use libc::{c_int, c_uint, c_void};
 use std::any::Any;
 use std::ffi::CString;
-use std::mem::ManuallyDrop;
-use std::os::unix::io::{AsRawFd};
-use std::{io, ptr};
 use std::fs::File;
+use std::mem::ManuallyDrop;
+use std::os::unix::io::AsRawFd;
+use std::{io, ptr};
 
 use crate::enums::*;
 use crate::util::*;
 
 use evdev_sys as raw;
 
-// pub type File = Box<dyn AsRawFd>;
+/// Extra data required by `DeviceWrapper::enable_event_code`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CodeData {
+    /// For every event type except `EV_ABS` and `EV_REP`.
+    None,
+    /// Axis description, required for `EV_ABS` codes.
+    Abs(AbsInfo),
+    /// Repeat delay/period value, required for `EV_REP` codes.
+    Rep(c_int),
+}
 
 /// Abstraction over structs which contain an inner `*mut libevdev`
 pub trait DeviceWrapper {
     fn raw(&self) -> *mut raw::libevdev;
 
-    /// Forcibly enable an EventType/InputProp on this device, even if the underlying
+    /// Forcibly enable an EventType/InputProp/EventCode on this device, even if the underlying
     /// device does not support it. While this cannot make the device actually
     /// report such events, it will now return true for has().
     ///
+    /// Event codes that need extra data (`EV_ABS`, `EV_REP`) must be enabled with
+    /// `enable_event_code` instead; passing them here returns `InvalidInput`.
+    ///
     /// This is a local modification only affecting only this representation of
     /// this device.
-    fn enable(&self, blob: &dyn Any) -> io::Result<()> {
+    fn enable(&mut self, blob: &dyn Any) -> io::Result<()> {
         if let Some(ev_type) = blob.downcast_ref::<EventType>() {
             self.enable_event_type(ev_type)
         } else if let Some(ev_code) = blob.downcast_ref::<EventCode>() {
-            self.enable_event_code(ev_code, None)
+            self.enable_event_code(ev_code, CodeData::None)
         } else if let Some(prop) = blob.downcast_ref::<InputProp>() {
             self.enable_property(prop)
         } else {
-            Err(io::Error::from_raw_os_error(-1))
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected an EventType, EventCode or InputProp",
+            ))
         }
     }
 
@@ -40,7 +55,7 @@ pub trait DeviceWrapper {
     ///
     /// Note: Please use the `enable` function instead. This function is only
     /// available for the sake of maintaining compatibility with libevdev.
-    fn enable_property(&self, prop: &InputProp) -> io::Result<()> {
+    fn enable_property(&mut self, prop: &InputProp) -> io::Result<()> {
         let result =
             unsafe { raw::libevdev_enable_property(self.raw(), *prop as c_uint) as i32 };
 
@@ -59,7 +74,7 @@ pub trait DeviceWrapper {
     ///
     /// Note: Please use the `enable` function instead. This function is only
     /// available for the sake of maintaining compatibility with libevdev.
-    fn enable_event_type(&self, ev_type: &EventType) -> io::Result<()> {
+    fn enable_event_type(&mut self, ev_type: &EventType) -> io::Result<()> {
         let result =
             unsafe { raw::libevdev_enable_event_type(self.raw(), *ev_type as c_uint) };
 
@@ -69,34 +84,44 @@ pub trait DeviceWrapper {
         }
     }
 
-    /// Forcibly enable an event type on this device, even if the underlying
+    /// Forcibly enable an event code on this device, even if the underlying
     /// device does not support it. While this cannot make the device actually
     /// report such events, it will now return true for libevdev_has_event_code().
     ///
-    /// The last argument depends on the type and code:
-    /// If type is EV_ABS, data must be a pointer to a struct input_absinfo
-    /// containing the data for this axis.
-    /// If type is EV_REP, data must be a pointer to a int containing the data
-    /// for this axis.
-    /// For all other types, the argument must be NULL.
-    ///
-    /// Note: Please use the `enable` function instead. This function is only
-    /// available for the sake of maintaining compatibility with libevdev.
+    /// The data must match the event type: `EV_ABS` requires `CodeData::Abs`,
+    /// `EV_REP` requires `CodeData::Rep`, and every other type requires `CodeData::None`.
+    /// A mismatch returns `InvalidInput` without calling libevdev.
     fn enable_event_code(
-        &self,
+        &mut self,
         ev_code: &EventCode,
-        blob: Option<&dyn Any>,
+        data: CodeData,
     ) -> io::Result<()> {
         let (ev_type, ev_code) = event_code_to_int(ev_code);
 
-        // keep the raw absinfo alive until after the libevdev call; taking a
-        // pointer to a temporary left libevdev reading dangling memory
-        let raw_absinfo = blob.and_then(|data| data.downcast_ref::<AbsInfo>()).map(|absinfo| absinfo.as_raw());
-
-        let data = match (&raw_absinfo, blob) {
-            (Some(raw_absinfo), _) => raw_absinfo as *const _ as *const c_void,
-            (None, Some(data)) => data as *const _ as *const c_void,
-            (None, None) => ptr::null() as *const _ as *const c_void,
+        // both locals live until after the libevdev call
+        let raw_absinfo;
+        let rep_value: c_int;
+        let ptr: *const c_void = match (ev_type, data) {
+            (t, CodeData::Abs(absinfo)) if t == EventType::EV_ABS as c_uint => {
+                raw_absinfo = absinfo.as_raw();
+                &raw_absinfo as *const _ as *const c_void
+            }
+            (t, CodeData::Rep(value)) if t == EventType::EV_REP as c_uint => {
+                rep_value = value;
+                &rep_value as *const _ as *const c_void
+            }
+            (t, CodeData::None)
+                if t != EventType::EV_ABS as c_uint
+                    && t != EventType::EV_REP as c_uint =>
+            {
+                ptr::null()
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "event code data does not match the event type",
+                ))
+            }
         };
 
         let result = unsafe {
@@ -104,7 +129,7 @@ pub trait DeviceWrapper {
                 self.raw(),
                 ev_type as c_uint,
                 ev_code as c_uint,
-                data,
+                ptr,
             )
         };
 
@@ -126,7 +151,7 @@ pub trait DeviceWrapper {
     ///
     /// This is a local modification only affecting only this representation of
     /// this device.
-    fn disable(&self, blob: &dyn Any) -> io::Result<()> {
+    fn disable(&mut self, blob: &dyn Any) -> io::Result<()> {
         if let Some(ev_type) = blob.downcast_ref::<EventType>() {
             self.disable_event_type(ev_type)
         } else if let Some(ev_code) = blob.downcast_ref::<EventCode>() {
@@ -153,7 +178,7 @@ pub trait DeviceWrapper {
     ///
     /// Note: Please use the `disable` function instead. This function is only
     /// available for the sake of maintaining compatibility with libevdev.
-    fn disable_event_type(&self, ev_type: &EventType) -> io::Result<()> {
+    fn disable_event_type(&mut self, ev_type: &EventType) -> io::Result<()> {
         let result =
             unsafe { raw::libevdev_disable_event_type(self.raw(), *ev_type as c_uint) };
 
@@ -179,7 +204,7 @@ pub trait DeviceWrapper {
     ///
     /// Note: Please use the `disable` function instead. This function is only
     /// available for the sake of maintaining compatibility with libevdev.
-    fn disable_event_code(&self, code: &EventCode) -> io::Result<()> {
+    fn disable_event_code(&mut self, code: &EventCode) -> io::Result<()> {
         let (ev_type, ev_code) = event_code_to_int(code);
         let result =
             unsafe { raw::libevdev_disable_event_code(self.raw(), ev_type, ev_code) };
@@ -292,7 +317,7 @@ pub trait DeviceWrapper {
     ///
     /// This function has no effect if `has_event_code` returns false for
     /// this code.
-    fn set_abs_info(&self, code: &EventCode, absinfo: &AbsInfo) {
+    fn set_abs_info(&mut self, code: &EventCode, absinfo: &AbsInfo) {
         let (_, ev_code) = event_code_to_int(code);
 
         unsafe {
@@ -337,7 +362,7 @@ pub trait DeviceWrapper {
     /// If the device supports ABS_MT_SLOT and the type is EV_ABS and the code is
     /// ABS_MT_SLOT, the value must be a positive number less then the number of
     /// slots on the device. Otherwise, `set_event_value` returns Err.
-    fn set_event_value(&self, code: &EventCode, val: i32) -> io::Result<()> {
+    fn set_event_value(&mut self, code: &EventCode, val: i32) -> io::Result<()> {
         let (ev_type, ev_code) = event_code_to_int(code);
         let result = unsafe {
             raw::libevdev_set_event_value(self.raw(), ev_type, ev_code, val as c_int)
@@ -406,7 +431,12 @@ pub trait DeviceWrapper {
     ///
     /// This function does not set event values for axes outside the ABS_MT range,
     /// use `set_event_value` instead.
-    fn set_slot_value(&self, slot: u32, code: &EventCode, val: i32) -> io::Result<()> {
+    fn set_slot_value(
+        &mut self,
+        slot: u32,
+        code: &EventCode,
+        val: i32,
+    ) -> io::Result<()> {
         let (_, ev_code) = event_code_to_int(code);
         let result = unsafe {
             raw::libevdev_set_slot_value(
@@ -514,8 +544,8 @@ impl UninitDevice {
     }
 
     #[deprecated(
-    since = "0.5.0",
-    note = "Prefer `set_file`. Some function names were changed so they
+        since = "0.5.0",
+        note = "Prefer `set_file`. Some function names were changed so they
         more closely match their type signature. See issue 42 for discussion
         https://github.com/ndesh26/evdev-rs/issues/42"
     )]
@@ -555,7 +585,7 @@ impl Device {
     ///
     /// ```rust,no_run
     /// use evdev_rs::{Device, UninitDevice};
-    /// # use evdev_rs::device::File;
+    /// # use std::fs::File;
     ///
     /// let uninit_device = UninitDevice::new().unwrap();
     /// # let file = File::open("/dev/input/event0").unwrap();
@@ -576,8 +606,8 @@ impl Device {
     }
 
     #[deprecated(
-    since = "0.5.0",
-    note = "Prefer `new_from_file`. Some function names were changed so they
+        since = "0.5.0",
+        note = "Prefer `new_from_file`. Some function names were changed so they
         more closely match their type signature. See issue 42 for discussion
         https://github.com/ndesh26/evdev-rs/issues/42"
     )]
@@ -608,7 +638,7 @@ impl Device {
     ///
     /// ```rust,no_run
     /// use evdev_rs::{Device, UninitDevice, ReadFlag, ReadStatus};
-    /// # use evdev_rs::device::File;
+    /// # use std::fs::File;
     /// # fn hidden() -> std::io::Result<()> {
     /// let mut dev = Device::new_from_file(File::open("/dev/input/input0")?)?;
     /// dev.change_file(File::open("/dev/input/input1")?)?;
@@ -635,8 +665,8 @@ impl Device {
     }
 
     #[deprecated(
-    since = "0.5.0",
-    note = "Prefer new_from_file. Some function names were changed so they
+        since = "0.5.0",
+        note = "Prefer new_from_file. Some function names were changed so they
         more closely match their type signature. See issue 42 for discussion
         https://github.com/ndesh26/evdev-rs/issues/42"
     )]
@@ -688,7 +718,7 @@ impl Device {
 
     /// Set the device's EV_ABS axis to the value defined in the abs
     /// parameter. This will be written to the kernel.
-    pub fn set_kernel_abs_info(&self, code: &EventCode, absinfo: &AbsInfo) {
+    pub fn set_kernel_abs_info(&mut self, code: &EventCode, absinfo: &AbsInfo) {
         let (_, ev_code) = event_code_to_int(code);
 
         unsafe {
@@ -704,7 +734,7 @@ impl Device {
     ///
     /// enabling an LED requires write permissions on the device's file descriptor.
     pub fn kernel_set_led_value(
-        &self,
+        &mut self,
         code: &EventCode,
         value: LedState,
     ) -> io::Result<()> {
@@ -724,7 +754,7 @@ impl Device {
     ///
     /// This is a modification only affecting this representation of
     /// this device.
-    pub fn set_clock_id(&self, clockid: i32) -> io::Result<()> {
+    pub fn set_clock_id(&mut self, clockid: i32) -> io::Result<()> {
         let result = unsafe { raw::libevdev_set_clock_id(self.raw, clockid) };
 
         match result {
