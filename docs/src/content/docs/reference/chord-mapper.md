@@ -94,4 +94,5 @@ Without an argument, returns an opaque snapshot of the mappings; with a snapshot
 `send()`, `send_after()`, `state()`, `is_held()`, `reset()`, `release_all()`, `press()`, `release()`,
 `tap()`, `sync()`, `clear_mappings()` and the routing methods (`link_to()`, `link_from()`,
 `insert_before()`, ...) work as for [Mapper](/map2/reference/mapper/#sending-and-control-methods).
-`reset()` also drops the pending chord keys.
+`reset()` also drops the pending chord keys; `release_all()` keeps them, so a key waiting for its chord is
+still typed (or completes the chord) when the timeout ends.

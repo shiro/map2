@@ -102,10 +102,10 @@ impl ChordCore {
     }
 
     fn tap(&mut self, key: Key) {
-        self.emitter.emit_seq(&[
-            KeyActionWithMods::new(key, 1, crate::modifier::ModifierPattern::EMPTY),
-            KeyActionWithMods::new(key, 0, crate::modifier::ModifierPattern::EMPTY),
-        ]);
+        // a plain press/release keeps whatever modifiers the user holds (emit_seq would lift them)
+        let id = self.new_id();
+        self.emitter.press(HolderId::Activation(id), key);
+        self.emitter.release(HolderId::Activation(id), key);
     }
 
     fn cancel_timer(&mut self) {
@@ -262,6 +262,14 @@ impl ChordCore {
                     return;
                 }
                 if let Some(pos) = self.stack.iter().position(|k| *k == key) {
+                    if !self.consumed.contains(&key) {
+                        // a quick tap of an exact chord that also has a larger chord: fire it now
+                        let set = sorted(&self.stack);
+                        let chord = lock(&shared.table).mappings.get(&set).cloned();
+                        if let Some(chord) = chord {
+                            self.fire(shared, &set, chord).await;
+                        }
+                    }
                     self.stack.remove(pos);
                     if !self.consumed.remove(&key) {
                         // released before the chord was decided: it was a plain tap
@@ -321,13 +329,20 @@ impl NodeCore for ChordCore {
                 }
                 NodeMsg::Control(c, _) => match c {
                     Control::Reset | Control::ReleaseAll => {
-                        self.cancel_timer();
+                        let reset = matches!(c, Control::Reset);
                         self.emitter.release_all();
                         self.held.clear();
-                        // pending keys are dropped (never emitted); everything still held is ignored until released
-                        self.stack.clear();
+                        if reset {
+                            // pending keys are dropped (never emitted); release_all keeps them and their timer
+                            self.cancel_timer();
+                            self.stack.clear();
+                        }
+                        // everything still held (but not pending) is ignored until released; modifiers always
+                        // pass through, so they never need to be listed
                         for k in self.input.held() {
-                            self.consumed.insert(k);
+                            if !k.is_modifier() && (reset || !self.stack.contains(&k)) {
+                                self.consumed.insert(k);
+                            }
                         }
                     }
                     Control::Press(key, mods) => {

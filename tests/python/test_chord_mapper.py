@@ -117,3 +117,80 @@ def test_chord_callback_receives_args(io):
     x.nodes[0].map(["a", "b"], lambda *args: calls.append(args))
     x("+a +b -a -b", run_timers=True)
     assert calls and len(calls[0]) > 0
+
+
+def test_quick_tap_keeps_held_modifier(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["j", "k"], "{esc}")
+    assert x("+leftctrl +k -k -leftctrl", run_timers=True) == "+leftctrl +k -k -leftctrl"
+    assert x("+leftshift +j -j -leftshift", run_timers=True) == "+leftshift +j -j -leftshift"
+
+
+def test_flush_as_taps_keeps_held_modifier(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["j", "k"], "{esc}")
+    x.nodes[0].map(["l", "m"], "{esc}")
+    # j and l can't form a chord: both are typed as taps while ctrl is held
+    assert x("+leftctrl +j +l", run_timers=True) == "+leftctrl +j -j +l -l"
+    assert x("-j -l -leftctrl") == "-leftctrl"
+
+
+def test_quick_tap_of_chord_with_superset_fires(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["j", "k"], "x")
+    x.nodes[0].map(["j", "k", "l"], "y")
+    assert x("+j +k -j -k", run_timers=True) == "x"
+    assert x("+j +k", advance=100) == "x"
+    assert x("-j -k", run_timers=True) == ""
+    assert x("+j +k +l -j -k -l", run_timers=True) == "y"
+
+
+def test_quick_tap_of_superset_chord_does_not_double_fire(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["j", "k"], "x")
+    x.nodes[0].map(["j", "k", "l"], "y")
+    assert x("+j +k -k", run_timers=True) == "x"
+    assert x("-j", run_timers=True) == ""
+    assert x("j", run_timers=True) == "j"
+
+
+def test_reset_does_not_leave_modifier_consumed(io):
+    x = io(map2.ChordMapper())
+    c = x.nodes[0]
+    c.map(["j", "k"], "x")
+    x("+leftshift")
+    c.reset()
+    x("-leftshift")
+    assert c.state().consumed == frozenset()
+
+
+def test_release_all_keeps_pending_chord_key(io):
+    x = io(map2.ChordMapper())
+    c = x.nodes[0]
+    c.map(["j", "k"], "x")
+    x("+j")
+    assert c.state().pending == ("j",)
+    c.release_all()
+    assert c.state().pending == ("j",)
+    assert x(advance=100) == "+j"
+    assert x("-j") == "-j"
+
+
+def test_release_all_keeps_pending_chord_completes(io):
+    x = io(map2.ChordMapper())
+    c = x.nodes[0]
+    c.map(["j", "k"], "x")
+    x("+j")
+    c.release_all()
+    assert x("+k -j -k", run_timers=True) == "x"
+
+
+def test_reset_drops_pending_chord_key(io):
+    x = io(map2.ChordMapper())
+    c = x.nodes[0]
+    c.map(["j", "k"], "x")
+    x("+j")
+    c.reset()
+    assert c.state().pending == ()
+    assert x(advance=100) == ""
+    assert x("-j") == ""
