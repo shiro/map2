@@ -1,0 +1,46 @@
+---
+// The table of valid key names, generated from the Rust key definitions
+// (src/data/keys.json, regenerate with scripts/gen-key-table.sh).
+import keys from '../data/keys.json';
+
+interface KeyDef {
+	name: string;
+	aliases: string[];
+	evdev: string;
+	code: number;
+}
+
+const rows = (keys as KeyDef[]).filter((k) => k.name !== 'reserved');
+---
+
+<table>
+	<thead>
+		<tr>
+			<th>Name</th>
+			<th>Aliases</th>
+			<th>evdev code</th>
+		</tr>
+	</thead>
+	<tbody>
+		{
+			rows.map((k) => (
+				<tr>
+					<td>
+						<code>{k.name}</code>
+					</td>
+					<td>
+						{k.aliases.map((a, i) => (
+							<>
+								{i > 0 && ', '}
+								<code>{a}</code>
+							</>
+						))}
+					</td>
+					<td>
+						<code>{k.evdev}</code> ({k.code})
+					</td>
+				</tr>
+			))
+		}
+	</tbody>
+</table>

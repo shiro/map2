@@ -1,0 +1,45 @@
+{
+  "sidebar": [
+    {
+      "label": "Basics",
+      "items": [
+        {
+          "autogenerate": {
+            "directory": "basics"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Advanced",
+      "items": [
+        {
+          "autogenerate": {
+            "directory": "advanced"
+          }
+        }
+      ]
+    },
+    {
+      "label": "API",
+      "items": [
+        {
+          "autogenerate": {
+            "directory": "api"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Examples",
+      "items": [
+        {
+          "autogenerate": {
+            "directory": "examples"
+          }
+        }
+      ]
+    }
+  ],
+  "excluded": []
+}

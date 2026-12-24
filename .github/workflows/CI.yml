@@ -117,16 +117,6 @@ jobs:
           name: wheels-${{ matrix.target }}
           path: dist
 
-  build-docs:
-    name: Build docs
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install, build and upload
-        uses: withastro/action@v3
-        with:
-          path: docs
-
   changelog:
     name: Changelog
     runs-on: ubuntu-latest
@@ -179,22 +169,6 @@ jobs:
         with:
           command: upload
           args: --non-interactive --skip-existing dist/*
-
-  deploy-docs:
-    name: Deploy docs
-    needs: [ build-docs ]
-    if: "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')"
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
 
   deploy-package-aur:
     name: Deploy package AUR
