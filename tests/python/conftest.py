@@ -1,0 +1,100 @@
+"""Shared fixtures for the map2 pytest suite.
+
+Every test runs inside ``map2.testing.session()`` (memory backends, virtual clock, callback errors collected
+and re-raised from settle()). On teardown the session settles and fails the test if events were dropped or
+a node panicked.
+"""
+
+import pytest
+
+import map2
+from map2 import testing as t
+
+
+def pytest_configure(config):
+    # (also registered in pyproject.toml; repeated so the suite works from any rootdir)
+    config.addinivalue_line("markers", "uinput: needs /dev/uinput and root-ish permissions (CI smoke job only)")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Real-device tests only run when selected explicitly with ``-m uinput``."""
+    expr = config.getoption("-m") or ""
+    if "uinput" in expr and "not uinput" not in expr:
+        return
+    skip = pytest.mark.skip(reason="real uinput test: run with `pytest -m uinput` (as root, CI smoke job)")
+    for item in items:
+        if item.get_closest_marker("uinput"):
+            item.add_marker(skip)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    rep = yield
+    if rep.when == "call":
+        item._map2_call_failed = rep.failed or hasattr(rep, "wasxfail")
+    return rep
+
+
+@pytest.fixture(autouse=True)
+def session(request):
+    if request.node.get_closest_marker("uinput"):
+        # real-device smoke tests run outside a testing session
+        yield None
+        return
+    s = t.session(clock="virtual", errors="collect")
+    s.__enter__()
+    try:
+        yield s
+    finally:
+        if getattr(request.node, "_map2_call_failed", False):
+            # the test already failed (or xfailed): don't pile a teardown error on top
+            s.__exit__(AssertionError, None, None)
+        else:
+            s.__exit__(None, None, None)
+
+
+@pytest.fixture
+def chain():
+    """``r, *nodes, w = chain(node1, node2, ...)``: Reader -> nodes... -> Writer, all memory-backed."""
+
+    def make(*nodes):
+        r, w = map2.Reader(node_name="r"), map2.Writer(name="w")
+        map2.link([r, *nodes, w])
+        return (r, *nodes, w)
+
+    return make
+
+
+@pytest.fixture
+def io(chain):
+    """``io = io_factory(node)``; returns a helper with ``io(input) -> output`` semantics:
+    push the input (event notation) into the Reader, settle, and return what the Writer wrote."""
+
+    class IO:
+        def __init__(self, *nodes):
+            self.r, *self.nodes, self.w = chain(*nodes)
+
+        def __call__(self, events="", *, advance=None, run_timers=False):
+            if events:
+                t.push(self.r, events)
+            t.settle()
+            if advance is not None:
+                t.advance(advance)
+            if run_timers:
+                t.run_timers()
+            return t.drain(self.w)
+
+    return IO
+
+
+def pytest_assertrepr_compare(op, left, right):
+    if op == "==" and isinstance(left, t.Events):
+        right_ev = t.ev(right) if isinstance(right, str) else t.Events(right)
+        out = ["Events differ:", f"  got:      {left}", f"  expected: {right_ev}"]
+        a, b = list(left), list(right_ev)
+        for i in range(max(len(a), len(b))):
+            if i >= len(a) or i >= len(b) or a[i] != b[i]:
+                out.append(f"  first difference at index {i}")
+                break
+        return out
+    return None

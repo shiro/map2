@@ -1,0 +1,317 @@
+"""X1: errors are raised in place, with Pythonic types and helpful messages; background errors re-raise from
+settle() (see test_testing_api.py) and go to map2.on_error()."""
+
+import errno
+import logging
+
+import pytest
+
+import map2
+from map2 import testing as t
+
+# --- hierarchy --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cls, bases",
+    [
+        ("Error", (Exception,)),
+        ("ParseError", ("Error", ValueError)),
+        ("DeviceError", ("Error", OSError)),
+        ("DeviceNotFound", ("DeviceError",)),
+        ("DevicePermissionError", ("DeviceError", PermissionError)),
+        ("DeviceBusy", ("DeviceError",)),
+        ("DeviceDisconnected", ("DeviceError",)),
+        ("BackendUnavailable", ("Error", RuntimeError)),
+        ("NodeClosed", ("Error", RuntimeError)),
+    ],
+)
+def test_exception_hierarchy(cls, bases):
+    c = getattr(map2, cls)
+    assert c.__module__ == "map2"
+    assert c.__doc__
+    for b in bases:
+        b = getattr(map2, b) if isinstance(b, str) else b
+        assert issubclass(c, b), f"{cls} should subclass {b.__name__}"
+    assert issubclass(c, map2.Error) or c is map2.Error
+
+
+# --- parse errors -----------------------------------------------------------------------------------------
+
+
+def test_unknown_key_in_map_suggests():
+    with pytest.raises(map2.ParseError) as ei:
+        map2.Mapper().map("leftmetaa", "b")
+    e = ei.value
+    assert isinstance(e, ValueError)
+    assert (e.input, e.position) == ("leftmetaa", 0)
+    assert "leftmeta" in e.hint
+    assert "leftmetaa" in str(e)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: map2.Mapper().map("a", "{notakey}"),
+        lambda: map2.Mapper().map_key("a", "notakey"),
+        lambda: map2.Mapper().send("{nope}"),
+        lambda: map2.Mapper().send_after("{nope}"),
+        lambda: map2.Mapper().press("notakey"),
+        lambda: map2.Mapper().is_held("notakey"),
+        lambda: map2.ModifierMapper("notakey"),
+        lambda: map2.ChordMapper().map(["a", "notakey"], "b"),
+        lambda: map2.TextMapper().map("a" * 40, "b"),
+        lambda: map2.TextMapper().map("é", "b"),
+    ],
+)
+def test_parse_errors_raised_in_place(call):
+    with pytest.raises(map2.ParseError) as ei:
+        call()
+    assert ei.value.input is not None
+
+
+def test_lone_modifier_flag_hint():
+    with pytest.raises(map2.ParseError, match="without a key") as ei:
+        map2.Mapper().map("^", "b")
+    assert "escape" in ei.value.hint
+
+
+@pytest.mark.parametrize(
+    "call",
+    [lambda: map2.Writer().send("{nope}"), lambda: map2.Reader().send("{nope}")],
+    ids=["writer", "reader"],
+)
+def test_send_parse_error_is_structured(call):
+    with pytest.raises(map2.ParseError) as ei:
+        call()
+    assert ei.value.input == "{nope}"
+    assert ei.value.position == 1
+
+
+# --- type errors: wrong kwargs/types ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: map2.Reader(foo=1),
+        lambda: map2.Watcher(foo=1),
+        lambda: map2.Writer(foo=1),
+        lambda: map2.Mapper(foo=1),
+        lambda: map2.TextMapper(foo=1),
+        lambda: map2.ChordMapper(foo=1),
+        lambda: map2.ModifierMapper("a", foo=1),
+        lambda: map2.Window(foo=1),
+        lambda: map2.VirtualWriter(foo=1),
+    ],
+    ids=["Reader", "Watcher", "Writer", "Mapper", "TextMapper", "ChordMapper", "ModifierMapper", "Window", "VirtualWriter"],
+)
+def test_all_constructors_reject_unknown_kwargs(factory):
+    with pytest.raises(TypeError, match="foo"):
+        factory()
+
+
+def test_unknown_kwarg_did_you_mean():
+    with pytest.raises(TypeError, match="did you mean 'capabilities'"):
+        map2.Writer(capabilitis={"keys": True})
+
+
+@pytest.mark.parametrize("kwargs", [{"layout": 123}, {"foo": 1}])
+def test_default_rejects_bad_arguments(kwargs):
+    with pytest.raises(TypeError):
+        map2.default(**kwargs)
+
+
+def test_default_validates_layout_up_front():
+    with pytest.raises(ValueError, match="zz-notalayout"):
+        map2.default(layout="zz-notalayout")
+
+
+def test_unknown_layout_is_valueerror():
+    with pytest.raises(ValueError, match="zz-notalayout"):
+        map2.Mapper(layout="zz-notalayout")
+
+
+def test_writer_rejects_unknown_capability_key():
+    with pytest.raises(TypeError, match="kyes"):
+        map2.Writer(capabilities={"kyes": True})
+
+
+def test_writer_capability_errors():
+    with pytest.raises(ValueError, match="NOPE"):
+        map2.Writer(capabilities={"abs": {"NOPE": True}})
+    with pytest.raises(TypeError, match="only one of"):
+        map2.Writer(capabilities={"keys": True}, clone_from="/dev/input/event0")
+
+
+def test_map_wrong_types():
+    m = map2.Mapper()
+    with pytest.raises(TypeError, match="callable or a key sequence"):
+        m.map("a", 5)
+
+    async def cb(key, state):
+        pass
+
+    with pytest.raises(TypeError, match="async"):
+        m.map("a", cb)
+
+
+def test_chord_needs_two_keys():
+    with pytest.raises(ValueError, match="at least 2"):
+        map2.ChordMapper().map(["a"], "b")
+
+
+def test_link_type_errors_name_the_index():
+    with pytest.raises(TypeError, match="index 0"):
+        map2.link([map2.Writer(), map2.Mapper()])
+
+
+def test_snapshot_wrong_type():
+    with pytest.raises(TypeError, match="MapperSnapshot") as ei:
+        map2.Mapper().snapshot(map2.ChordMapper().snapshot())
+    assert "KeyMapperSnapshot" not in str(ei.value)
+
+
+def test_window_argument_errors():
+    w = map2.Window()
+    with pytest.raises(ValueError, match="'focus' or 'blur'"):
+        w.on("foo", print)
+    with pytest.raises(TypeError, match="callable"):
+        w.on("focus", 5)
+
+
+def test_on_error_requires_callable():
+    with pytest.raises(TypeError, match="callable"):
+        map2.on_error(5)
+
+
+# --- device errors ----------------------------------------------------------------------------------------
+
+
+def test_device_not_found():
+    with pytest.raises(map2.DeviceNotFound):
+        map2.Device.open("/dev/input/none")
+
+
+@pytest.mark.parametrize(
+    "err, cls, match",
+    [
+        (errno.EACCES, "DevicePermissionError", "input' group"),
+        (errno.ENOENT, "DeviceNotFound", "No such file"),
+        (errno.EBUSY, "DeviceBusy", None),
+    ],
+)
+def test_device_open_errors_carry_errno_path_and_hint(err, cls, match):
+    d = t.add_device("Broken", open_errno=err)
+    with pytest.raises(getattr(map2, cls), match=match) as ei:
+        map2.Device.open(d.path)
+    e = ei.value
+    assert isinstance(e, OSError)
+    assert e.errno == err
+    assert e.path == d.path
+
+
+def test_reader_raises_if_no_matching_device_could_be_opened():
+    d = t.add_device("Locked", open_errno=errno.EACCES)
+    with pytest.raises(map2.DevicePermissionError):
+        map2.Reader(filter=d.path)
+
+
+# --- closed nodes -----------------------------------------------------------------------------------------
+
+
+def test_closed_writer_raises_nodeclosed():
+    w = map2.Writer(name="w1")
+    w.close()
+    with pytest.raises(map2.NodeClosed, match="w1"):
+        w.send("a")
+
+
+def test_closed_reader_raises_nodeclosed():
+    r = map2.Reader()
+    r.close()
+    with pytest.raises(map2.NodeClosed):
+        r.send("a")
+
+
+# --- backends ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def outside_session(monkeypatch):
+    """Leave the testing session (real backends), with no display server in the environment."""
+    for var in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
+        monkeypatch.delenv(var, raising=False)
+    t._session_exit()
+    try:
+        yield
+    finally:
+        t._session_enter()
+
+
+def test_window_without_backend_is_backendunavailable(outside_session):
+    with pytest.raises(map2.BackendUnavailable, match="Hyprland.*X11"):
+        map2.Window()
+
+
+def test_virtual_writer_without_wayland_is_backendunavailable(outside_session):
+    with pytest.raises(map2.BackendUnavailable, match="Wayland"):
+        map2.VirtualWriter()
+
+
+# --- background errors: on_error and logging --------------------------------------------------------------
+
+
+@pytest.fixture
+def default_errors():
+    """Session with the production error policy (no collection by map2.testing)."""
+    t._session_exit()
+    t._session_enter(errors="default")
+    yield
+    map2.on_error(None)
+
+
+def test_on_error_handler_gets_exception_and_context(default_errors):
+    seen = []
+    map2.on_error(lambda exc, ctx: seen.append((exc, ctx)))
+    r, m, w = map2.Reader(), map2.Mapper(name="m"), map2.Writer()
+    map2.link([r, m, w])
+
+    def boom(key, state):
+        raise KeyError("boom")
+
+    m.map("a", boom)
+    t.push(r, "+a")
+    t.settle()
+    assert len(seen) == 1
+    exc, ctx = seen[0]
+    assert isinstance(exc, KeyError)
+    assert "m" in str(ctx.get("context", "")) or ctx.get("node") == "m"
+    # the failing event was dropped, the chain keeps working
+    t.push(r, "-a b")
+    t.settle()
+    assert t.drain(w) == "b"
+
+
+def test_unhandled_background_error_is_logged(default_errors, caplog):
+    r, m, w = map2.Reader(), map2.Mapper(), map2.Writer()
+    map2.link([r, m, w])
+    m.map("a", lambda key, state: 1 / 0)
+    with caplog.at_level(logging.ERROR, logger="map2"):
+        t.push(r, "+a")
+        t.settle()
+    assert any("ZeroDivisionError" in (rec.exc_text or "") + rec.getMessage() for rec in caplog.records)
+
+
+def test_wait_raise_errors_reraises_first_background_error(default_errors):
+    r, m, w = map2.Reader(), map2.Mapper(), map2.Writer()
+    map2.link([r, m, w])
+    m.map("a", lambda key, state: 1 / 0)
+    t.push(r, "+a")
+    t.settle()
+    t._session_exit()  # wait() returns immediately inside a session; use a timeout outside
+    try:
+        with pytest.raises(ZeroDivisionError):
+            map2.wait(timeout=0.5, raise_errors=True, signals=())
+    finally:
+        t._session_enter(errors="default")

@@ -1,0 +1,155 @@
+"""Real-kernel smoke tests (T8): uinput devices, evdev grabs, udev hotplug, SYN framing.
+
+These create real virtual input devices, so they only run when selected explicitly and need write access to
+/dev/uinput and read access to the created /dev/input/event* nodes (CI: `sudo modprobe uinput` and run as
+root):
+
+    sudo -E env PATH=$PATH python -m pytest -m uinput tests/python/smoke
+
+They run outside map2.testing sessions (real backends). Kernel and udev work can't be tracked by settle(), so
+waits here are bounded polls with a deadline (never fixed sleeps).
+"""
+
+import time
+import uuid
+
+import pytest
+
+import map2
+
+pytestmark = pytest.mark.uinput
+
+TIMEOUT = 5.0
+
+
+def wait_for(cond, what, timeout=TIMEOUT):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = cond()
+        if value:
+            return value
+        time.sleep(0.01)
+    pytest.fail(f"timed out after {timeout}s waiting for {what}")
+
+
+def unique(prefix):
+    return f"map2 smoke {prefix} {uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture(autouse=True)
+def cleanup():
+    yield
+    map2.shutdown(timeout=1.0)
+
+
+class Recorder:
+    """Reads a device (by name) without grabbing it and records (key, state) of every key event."""
+
+    def __init__(self, device_name):
+        wait_for(lambda: map2.list_devices(name=device_name), f"device {device_name!r} to appear")
+        self.events = []
+        self.reader = map2.Reader(name=device_name, grab=False)
+        self.mapper = map2.Mapper()
+
+        def record(key, state):
+            self.events.append((key, state))
+            return None
+
+        self.mapper.map_fallback(record)
+        map2.link([self.reader, self.mapper])
+        wait_for(lambda: self.reader.devices, "the recorder to open the device")
+
+
+def test_writer_creates_a_device_and_events_arrive():
+    name = unique("out")
+    w = map2.Writer(device_name=name, capabilities={"keys": True})
+    rec = Recorder(name)
+    w.send("ab")
+    wait_for(lambda: len(rec.events) >= 4, "4 key events")
+    assert [e for e in rec.events if e[1] != "repeat"][:4] == [("a", "down"), ("a", "up"), ("b", "down"), ("b", "up")]
+
+
+def test_end_to_end_grab_and_mapping():
+    src_name, out_name = unique("src"), unique("mapped")
+    src = map2.Writer(device_name=src_name, capabilities={"keys": True})
+    wait_for(lambda: map2.list_devices(name=src_name), "the source device")
+    r = map2.Reader(name=src_name, grab="immediate")
+    m = map2.Mapper()
+    m.map("a", "b")
+    out = map2.Writer(device_name=out_name, clone_from=r)
+    map2.link([r, m, out])
+    wait_for(lambda: r.devices and r.devices[0].grabbed, "the grab")
+    rec = Recorder(out_name)
+    src.send("a")
+    wait_for(lambda: ("b", "up") in rec.events, "b to be typed on the output device")
+    assert ("a", "down") not in rec.events
+
+
+def test_second_exclusive_grab_is_device_busy():
+    name = unique("busy")
+    src = map2.Writer(device_name=name, capabilities={"keys": True})
+    wait_for(lambda: map2.list_devices(name=name), "the device")
+    first = map2.Device.open(name=name, grab="immediate")
+    assert first.grabbed
+    with pytest.raises(map2.DeviceBusy):
+        map2.Device.open(name=name, grab="immediate")
+    first.close()
+    del src
+
+
+def test_capabilities_abs_true_accepted_by_kernel():
+    map2.Writer(device_name=unique("abs"), capabilities={"abs": True, "buttons": True})
+
+
+def test_controller_capabilities_from_example():
+    w = map2.Writer(
+        device_name=unique("pad"),
+        capabilities={
+            "buttons": True,
+            "abs": {
+                "X": {"value": 128, "min": 0, "max": 255},
+                "Y": {"value": 128, "min": 0, "max": 255},
+                "hat0X": {"value": 0, "min": -1, "max": 1},
+            },
+        },
+    )
+    w.send("{absolute X 200}")
+    assert w.flush()
+
+
+def test_hotplug_connect_and_disconnect():
+    name = unique("hotplug")
+    connected, disconnected = [], []
+    watcher = map2.Watcher(name=name)
+    watcher.on_connect(lambda info: connected.append(info.name))
+    watcher.on_disconnect(lambda info: disconnected.append(info.name))
+    w = map2.Writer(device_name=name, capabilities={"keys": True})
+    wait_for(lambda: connected == [name], "on_connect")
+    w.close()
+    wait_for(lambda: disconnected == [name], "on_disconnect")
+
+
+def test_unplug_with_key_held_releases_downstream():
+    src_name, out_name = unique("unplug-src"), unique("unplug-out")
+    src = map2.Writer(device_name=src_name, capabilities={"keys": True})
+    wait_for(lambda: map2.list_devices(name=src_name), "the source device")
+    r = map2.Reader(name=src_name, grab="immediate")
+    out = map2.Writer(device_name=out_name, capabilities={"keys": True})
+    map2.link([r, out])
+    wait_for(lambda: r.devices, "the reader to open the source")
+    rec = Recorder(out_name)
+    src.send("{a down}")
+    wait_for(lambda: ("a", "down") in rec.events, "a down")
+    src.close()  # the source device disappears while 'a' is held
+    wait_for(lambda: ("a", "up") in rec.events, "the synthetic release")
+
+
+def test_frames_one_syn_per_key_step():
+    """A tap is never written as one frame (down and up of the same key in one SYN frame get merged by
+    consumers); the reader sees down and up as separate events."""
+    name = unique("frames")
+    w = map2.Writer(device_name=name, capabilities={"keys": True})
+    rec = Recorder(name)
+    w.send("aa")
+    wait_for(lambda: len([e for e in rec.events if e[1] != "repeat"]) >= 4, "two taps")
+    assert [e for e in rec.events if e[1] != "repeat"][:4] == [("a", "down"), ("a", "up")] * 2

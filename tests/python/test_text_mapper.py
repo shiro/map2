@@ -1,0 +1,85 @@
+"""TextMapper. Ported from examples/tests/text_mapping.rs.
+
+Old -> new:
+  passes_through_unrealated_sequences -> test_non_matching_text_passes_through
+  hold_key                            -> test_hotstring_replaced_with_char_count_backspaces
+  capital_leters                      -> test_case_sensitive_hotstring_with_shift
+  map_to_function                     -> test_hotstring_callback_runs_after_backspaces
+"""
+
+import pytest
+
+import map2
+from map2 import testing as t
+
+
+def bs(n):
+    return " ".join(["backspace"] * n)
+
+
+@pytest.fixture
+def txt(io):
+    x = io(map2.TextMapper())
+    m = x.nodes[0]
+    m.map("hello", "bye")
+    m.map("LaSeRs", "lAsErS")
+    x.calls = []
+    m.map("Something", lambda *args: x.calls.append(args))
+    return x
+
+
+def test_non_matching_text_passes_through(txt):
+    assert txt("h e l l p") == "h e l l p"
+
+
+def test_hotstring_replaced_with_char_count_backspaces(txt):
+    # recorded on key down: the replacement follows the last key's down, its up passes through at the end
+    assert txt("h e l l +o") == f"h e l l +o {bs(5)} b y e"
+    assert txt("-o") == "-o"
+
+
+def test_case_sensitive_hotstring_with_shift(txt):
+    typed = "+leftshift l -leftshift a +leftshift s -leftshift e +leftshift r -leftshift +s"
+    out = txt(typed)
+    expected = t.ev(typed) + t.ev(bs(6))
+    assert out[: len(expected)] == expected
+    # the replacement "lAsErS": key downs in order, shift held for the capitals
+    rest = out[len(expected):]
+    downs = [e.name for e in rest if e.value == 1 and e.name != "KEY_LEFTSHIFT"]
+    assert downs == ["KEY_L", "KEY_A", "KEY_S", "KEY_E", "KEY_R", "KEY_S"]
+    txt("-s")
+
+
+def test_hotstring_callback_runs_after_backspaces(txt):
+    typed = "+leftshift s -leftshift o m e t h i n +g"
+    assert txt(typed) == f"{typed} {bs(9)}"
+    assert txt.calls == []  # delayed until the backspaces are written (node timer)
+    t.run_timers()
+    assert txt.calls == [("Something", "down")]
+    assert txt("-g") == "-g"
+
+
+def test_delete_on_empty_window_no_panic(txt):
+    assert txt("delete") == "delete"
+
+
+def test_ctrl_held_never_matches(txt):
+    assert txt("+leftctrl h e l l o -leftctrl") == "+leftctrl h e l l o -leftctrl"
+
+
+def test_backspaces_count_chars_not_bytes(io):
+    x = io(map2.TextMapper(layout="de"))
+    x.nodes[0].map("bä", "x")  # 'ä' is the apostrophe key on de; 2 chars, 3 bytes
+    assert x("b apostrophe") == f"b +apostrophe {bs(2)} x -apostrophe"
+
+
+def test_layout_dependent_replacement(io):
+    x = io(map2.TextMapper(layout="de"))
+    x.nodes[0].map("über", "y")  # 'y' is the z key on de
+    assert x("leftbrace b e +r") == f"leftbrace b e +r {bs(4)} z"
+
+
+def test_untypeable_from_raises_parse_error_in_place(io):
+    x = io(map2.TextMapper())
+    with pytest.raises(map2.ParseError, match="layout 'us'"):
+        x.nodes[0].map("é", "x")

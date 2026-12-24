@@ -1,0 +1,119 @@
+"""ChordMapper. Ported from examples/tests/chords.rs (sleeps replaced by the virtual clock).
+
+Old -> new:
+  basic1, basic2                -> test_non_chord_taps_pass_through
+  hold1                         -> test_single_key_held_past_timeout_emits_down
+  break_chord1                  -> test_non_chord_key_flushes_stack
+  simple_chord1, foo1           -> test_two_key_chord_fires_on_second_down
+  multi_chord1                  -> test_retrigger_while_anchor_held
+  multi_chord2                  -> test_no_chord_after_timeout
+  multi_chord3                  -> test_chained_chords_share_anchor
+  multi_chord4                  -> test_overlapping_three_key_resolution
+  chord_to_function             -> test_chord_callback_called_once
+  unrelated_1, unrelated_2      -> test_unchorded_keys_pass_through
+  unrelated_3                   -> test_keys_from_different_chords_flush
+"""
+
+import pytest
+
+import map2
+from map2 import testing as t
+
+TIMEOUT = 50
+
+
+@pytest.fixture
+def c_io(io):
+    x = io(map2.ChordMapper())
+    c = x.nodes[0]
+    c.map(["a", "b"], "c")
+    c.map(["a", "d"], "e")
+    c.map(["i", "j"], "o")
+    x.calls = []
+    c.map(["c", "d"], lambda *args: x.calls.append(args))
+    return x
+
+
+def test_non_chord_taps_pass_through(c_io):
+    assert c_io("a") == "a"
+    assert c_io("b", advance=TIMEOUT + 5) == "b"
+
+
+def test_single_key_held_past_timeout_emits_down(c_io):
+    assert c_io("+a") == ""  # buffered: observable before the timeout
+    assert c_io(advance=TIMEOUT - 1) == ""
+    assert c_io(advance=1) == "+a"
+    assert c_io("=a -a") == "=a -a"
+
+
+def test_non_chord_key_flushes_stack(c_io):
+    assert c_io("+a") == ""
+    assert c_io("+z") == "+a +z"
+    assert c_io("-a -z") == "-a -z"
+
+
+def test_two_key_chord_fires_on_second_down(c_io):
+    assert c_io("+a +b") == "c"
+    assert c_io("-a -b", run_timers=True) == ""
+
+
+def test_retrigger_while_anchor_held(c_io):
+    assert c_io("+a +b -b +b -a -b", run_timers=True) == "c c"
+
+
+def test_no_chord_after_timeout(c_io):
+    assert c_io("+a", advance=TIMEOUT) == "+a"
+    assert c_io("+b -a a") == "+b -a a"
+
+
+def test_chained_chords_share_anchor(c_io):
+    out = c_io("+a +b", advance=TIMEOUT + 5)
+    out += c_io("-b +d", advance=TIMEOUT + 5)
+    out += c_io("-d -a")
+    assert out == "c e"
+
+
+def test_overlapping_three_key_resolution(c_io):
+    out = c_io("+a +b", advance=TIMEOUT + 5)
+    out += c_io("+d -b", advance=TIMEOUT + 5)
+    out += c_io("-d -a")
+    assert out == "c e"
+
+
+def test_chord_callback_called_once(c_io):
+    assert c_io("+c +d -c -d", run_timers=True) == ""
+    assert len(c_io.calls) == 1
+
+
+def test_unchorded_keys_pass_through(c_io):
+    assert c_io("+z") == "+z"
+    assert c_io("-z") == "-z"
+    assert c_io("+z +x") == "+z +x"
+    assert c_io("-z -x") == "-z -x"
+
+
+def test_keys_from_different_chords_flush(c_io):
+    assert c_io("+a +i") == "a i"
+    assert c_io("-a -i") == ""
+
+
+def test_modifiers_pass_through(c_io):
+    assert c_io("+leftshift") == "+leftshift"
+    assert c_io("-leftshift") == "-leftshift"
+
+
+def test_three_key_chord_validated_or_works(io):
+    x = io(map2.ChordMapper())
+    try:
+        x.nodes[0].map(["a", "b", "c"], "x")
+    except (ValueError, TypeError):
+        return  # rejected up front: fine
+    assert x("+a +b +c -a -b -c", run_timers=True) == "x"
+
+
+def test_chord_callback_receives_args(io):
+    x = io(map2.ChordMapper())
+    calls = []
+    x.nodes[0].map(["a", "b"], lambda *args: calls.append(args))
+    x("+a +b -a -b", run_timers=True)
+    assert calls and len(calls[0]) > 0

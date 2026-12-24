@@ -1,0 +1,168 @@
+"""Property tests (DT§3.13) over real node chains with seeded random inputs and mapping tables.
+
+Invariants on what the Writer receives:
+1. no stray up/repeat: ``-k``/``=k`` only while ``k`` is down;
+2. no double down: ``+k`` never twice without ``-k`` in between;
+3. no stuck keys: once every physical key is released and timers ran, nothing is held;
+4. transparency: with no mappings the output equals the input.
+"""
+
+import random
+
+import pytest
+
+import map2
+from map2 import testing as t
+
+KEYS = ["a", "b", "q", "x", "leftshift", "rightshift", "leftctrl", "leftmeta", "capslock"]
+SEEDS = range(40)
+
+
+def random_input(rng, n=30):
+    held, out = [], []
+    for _ in range(n):
+        r = rng.random()
+        free = [k for k in KEYS if k not in held]
+        if held and r < 0.35:
+            k = held.pop(rng.randrange(len(held)))
+            out.append(f"-{k}")
+        elif held and r < 0.45:
+            out.append(f"={rng.choice(held)}")
+        elif free:
+            k = rng.choice(free)
+            held.append(k)
+            out.append(f"+{k}")
+    rng.shuffle(held)
+    out += [f"-{k}" for k in held]
+    return " ".join(out)
+
+
+def check(out, context):
+    down = set()
+    for e in out:
+        s = str(e)
+        if s == "|" or e.type != 1:
+            continue
+        k = s[1:]
+        if s[0] == "+":
+            assert k not in down, f"double down {s} in {out} ({context})"
+            down.add(k)
+        elif s[0] == "-":
+            assert k in down, f"stray up {s} in {out} ({context})"
+            down.discard(k)
+        elif s[0] == "=":
+            assert k in down, f"stray repeat {s} in {out} ({context})"
+    assert not down, f"stuck keys {sorted(down)} after {out} ({context})"
+
+
+SOURCES = ["a", "^a", "+b", "#q", "!a", "capslock", "x", "{left_ctrl}b"]
+TARGETS = ["b", "x", "^c", "{leftctrl}", "hi", "q", "+a", "{leftshift}"]
+
+
+def mapper(rng):
+    m = map2.Mapper()
+    for _ in range(rng.randint(1, 4)):
+        src, dst = rng.choice(SOURCES), rng.choice(TARGETS)
+        if rng.random() < 0.3:
+            m.map_key(src if src.startswith("{") or len(src) <= 2 else src, rng.choice(["b", "leftctrl", "x"]))
+        elif rng.random() < 0.15:
+            m.map(src, lambda key, state, _r=rng.choice([None, True, "z"]): _r)
+        else:
+            m.map(src, dst)
+    return m
+
+
+def modifier_mapper(rng):
+    m = map2.ModifierMapper(rng.choice(["capslock", "q"]))
+    for _ in range(rng.randint(1, 3)):
+        m.map(rng.choice(["a", "b", "x", "#q"]), rng.choice(TARGETS))
+    return m
+
+
+def chord_mapper(rng):
+    c = map2.ChordMapper()
+    c.map(["a", "b"], rng.choice(["x", "hi", "^c"]))
+    if rng.random() < 0.5:
+        c.map(["q", "x"], "b")
+    return c
+
+
+def text_mapper(rng):
+    tm = map2.TextMapper()
+    tm.map("ab", rng.choice(["x", "hi"]))
+    return tm
+
+
+FACTORIES = {"mapper": mapper, "modifier": modifier_mapper, "chord": chord_mapper, "text": text_mapper}
+
+
+def run(nodes, inp):
+    r, w = map2.Reader(), map2.Writer()
+    map2.link([r, *nodes, w])
+    t.push(r, inp)
+    t.settle()
+    t.run_timers()
+    return t.drain(w)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("kind", list(FACTORIES))
+def test_single_node_invariants(kind, seed):
+    rng = random.Random(f"{kind}-{seed}")
+    node = FACTORIES[kind](rng)
+    inp = random_input(rng)
+    check(run([node], inp), f"{kind} seed={seed} input={inp!r}")
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_chain_invariants(seed):
+    rng = random.Random(f"chain-{seed}")
+    kinds = [rng.choice(list(FACTORIES)) for _ in range(2)]
+    nodes = [FACTORIES[k](rng) for k in kinds]
+    inp = random_input(rng)
+    check(run(nodes, inp), f"chain {kinds} seed={seed} input={inp!r}")
+
+
+@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("kind", ["mapper", "modifier_noop", "chord_noop", "text_noop"])
+def test_unmapped_transparency(kind, seed):
+    rng = random.Random(f"transparent-{kind}-{seed}")
+    node = {
+        "mapper": map2.Mapper,
+        "modifier_noop": lambda: map2.Mapper(),
+        "chord_noop": map2.ChordMapper,
+        "text_noop": map2.TextMapper,
+    }[kind]()
+    inp = random_input(rng).replace("=", "+").split()
+    # repeats of held keys are fine too, but keep a simple, valid sequence
+    held, seq = set(), []
+    for item in inp:
+        k = item[1:]
+        if item[0] == "+" and k not in held:
+            held.add(k)
+            seq.append(item)
+        elif item[0] == "-" and k in held:
+            held.discard(k)
+            seq.append(item)
+    spec = " ".join(seq)
+    assert run([node], spec) == spec
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_reset_releases_everything_and_is_idempotent(seed):
+    rng = random.Random(f"reset-{seed}")
+    m = mapper(rng)
+    r, w = map2.Reader(), map2.Writer()
+    map2.link([r, m, w])
+    inp = random_input(rng).split()
+    inp = " ".join(i for i in inp[: len(inp) // 2])  # stop with keys still held
+    t.push(r, inp)
+    t.settle()
+    out = t.drain(w)
+    m.reset()
+    t.settle()
+    out += t.drain(w)
+    check(out, f"reset seed={seed} input={inp!r}")
+    m.reset()
+    t.settle()
+    assert t.drain(w) == ""
