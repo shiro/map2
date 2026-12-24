@@ -24,13 +24,8 @@ shows `map_fallback()` on a
   and `"up"`, which drops those events. On `"down"` it returns a key sequence that holds the three
   modifiers, types the key and releases them.
 
-:::caution[Only for keys that type a character]
-`key` is the character for keys that type one (`"a"`, `"["`), but the key name for the others
-(`"f1"`, `"space"`). Inserted into a sequence as is, tab+f1 types the letters f and 1. To support
-every key, wrap names in braces, as the
-[modifier mapper guide](/map2/guides/modifier-mapper/#handling-every-key-with-map_fallback) does:
-`k = key if len(key) == 1 else "{" + key + "}"`.
-:::
+Keys that don't type a single character come in as names (`"f1"`, `"space"`), so `as_sequence`
+wraps them in braces, and escapes the characters that are special in sequences (`{`, `}`, `\`).
 
 ## Try it
 

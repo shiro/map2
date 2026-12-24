@@ -77,6 +77,16 @@ def test_shift_tab(run):
     assert {"KEY_LEFTALT", "KEY_LEFTMETA", "KEY_LEFTSHIFT"} <= set(downs)
 
 
+@pytest.mark.parametrize("key, expected", [("f1", "KEY_F1"), ("space", "KEY_SPACE"), ("leftbrace", "KEY_LEFTBRACE")])
+def test_shift_tab_named_and_special_keys(run, key, expected):
+    # named keys ("f1") and characters special in sequences ("[" comes in as "[", "{" with shift)
+    kbd, g = run("shift_tab.py")
+    kbd.write(f"+tab {key} -tab")
+    t.run_timers()
+    downs = [e.name for e in t.drain(g["writer"]) if e.value == 1]
+    assert downs[-1] == expected
+
+
 def test_text_mapping(run):
     kbd, g = run("text_mapping.py")
     kbd.write("h e l l o")
