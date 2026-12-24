@@ -7,17 +7,19 @@ pkgdesc="Linux input remapping library"
 url="https://github.com/shiro/map2"
 arch=('x86_64' 'i686')
 license=('MIT')
-depends=('python-pip' 'python-wheel' 'python')
-depends_x86_64=('libxkbcommon')
-source_i686=('lib32-libxkbcommon')
-makedepends=()
-source_x86_64=("https://github.com/shiro/map2/releases/download/$pkgver/map2-$pkgver-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl")
-source_i686=("https://github.com/shiro/map2/releases/download/$pkgver/map2-$pkgver-cp312-cp312-manylinux_2_17_i686.manylinux2014_i686.whl")
+# the wheels are abi3 (any CPython >= 3.10) and bundle libxkbcommon/libudev (auditwheel)
+depends=('python')
+makedepends=('python-installer')
+_wheel_x86_64="map2-$pkgver-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+_wheel_i686="map2-$pkgver-cp310-abi3-manylinux_2_17_i686.manylinux2014_i686.whl"
+source_x86_64=("https://github.com/shiro/map2/releases/download/$pkgver/$_wheel_x86_64")
+source_i686=("https://github.com/shiro/map2/releases/download/$pkgver/$_wheel_i686")
+noextract=("$_wheel_x86_64" "$_wheel_i686")
 sha256sums_x86_64=('')
 sha256sums_i686=('')
 
 
 package() {
   cd "$srcdir"
-  PIP_CONFIG_FILE=/dev/null pip install --isolated --root="$pkgdir" --ignore-installed --no-deps *.whl
+  python -m installer --destdir="$pkgdir" *.whl
 }

@@ -74,6 +74,7 @@ These changes can break 2.x scripts:
   are queued in order and return at once. For example, `device.grab()` in `Reader.on_connect` used
   to block for 2 s and then fail. `sync()`, `Writer.flush()`, `map2.wait()` and
   `map2.testing.settle()` only wait, so they raise `RuntimeError` in a callback.
+- Wheels use the stable ABI (`abi3`): one wheel per platform works on every CPython >= 3.10.
 
 ### Added
 
@@ -173,6 +174,8 @@ These changes can break 2.x scripts:
   registered in a `map2.testing` session leaked into later sessions; repeated `map2.exit()` calls
   raised one `SystemExit` each (the first code now wins).
 - Use-after-free and type-confusion soundness bugs in the vendored evdev bindings.
+- AUR package: install the abi3 wheel with `python-installer` (it pinned a Python 3.12 wheel, which
+  doesn't install on newer Arch Python), and drop the bogus i686 source entry.
 
 ### Removed
 
