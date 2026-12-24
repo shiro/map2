@@ -172,6 +172,7 @@ fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
     crate::shutdown::register(_py, &m)?;
     crate::device::py::register(&m)?;
     crate::node::register(&m)?;
+    crate::trace::register(_py, &m)?;
     m.add_class::<crate::node::state_py::NodeState>()?;
 
     m.add_class::<Reader>()?;

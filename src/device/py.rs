@@ -436,7 +436,7 @@ impl DevicePy {
         let (dev, grabbed) =
             py.allow_threads(|| reading::open_device(&*backend, &info, mode)).map_err(|err| err.to_py())?;
 
-        let shared = DeviceShared::new(info, None);
+        let shared = DeviceShared::new(info, None, None);
         let device = DevicePy::new_py(py, shared.clone())?;
         let ended_device = device.clone_ref(py);
         let ended_shared = shared.clone();

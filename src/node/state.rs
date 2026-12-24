@@ -257,6 +257,9 @@ pub struct Emitter {
     /// the source being handled: new holders are attributed to it and non-key events are tagged with it. Set it to
     /// the input event's source before handling it, and to [`SourceId::SCRIPT`] for control messages.
     pub source: SourceId,
+    /// set by the node shell while a message is handled with tracing on (`map2.trace()`): collects the output
+    /// taken (including output flushed before a callback) and notes on what the node did
+    pub trace: Option<Box<crate::trace::NodeTrace>>,
 }
 
 /// Bookkeeping for `press()` / `release()`: which modifiers a script press added for which key, so that
@@ -313,6 +316,9 @@ impl ScriptHolds {
 impl Emitter {
     /// Emitted events with the source they are attributed to.
     pub fn take_output(&mut self) -> Vec<(EvdevInputEvent, SourceId)> {
+        if let Some(t) = self.trace.as_mut() {
+            t.out.extend(self.out.iter().map(|(e, _)| e.clone()));
+        }
         std::mem::take(&mut self.out)
     }
 
@@ -320,6 +326,14 @@ impl Emitter {
     /// `NodeMsg::Handover`) after the output and before `SourceGone`.
     pub fn take_handovers(&mut self) -> Vec<(Key, SourceId, SourceId)> {
         std::mem::take(&mut self.handovers)
+    }
+
+    /// Adds a trace note (formatted only while tracing).
+    #[inline]
+    pub fn note(&mut self, f: impl FnOnce() -> String) {
+        if let Some(t) = self.trace.as_mut() {
+            t.notes.push(f());
+        }
     }
 
     pub fn has_output(&self) -> bool {

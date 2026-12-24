@@ -129,12 +129,43 @@ impl Activation {
     fn trigger_string(&self) -> Option<String> {
         match self.kind {
             ActKind::Passthrough | ActKind::Fallback => None,
-            _ => {
-                let name = self.key.canonical_name();
-                let name = if name.chars().count() == 1 { name } else { format!("{{{name}}}") };
-                Some(format!("{}{}", self.pattern.to_prefix_string(), name))
+            _ => Some(trigger(self.pattern, &self.key)),
+        }
+    }
+
+    /// What this activation does, for trace lines (`mapping "^a": hold b`).
+    fn trace_desc(&self) -> String {
+        let t = || trigger(self.pattern, &self.key);
+        match self.kind {
+            ActKind::Passthrough if self.pattern.is_empty() => "passthrough".to_string(),
+            ActKind::Passthrough => format!("mapping \"{}\" (no down action): passthrough", t()),
+            ActKind::Fallback => "fallback handler".to_string(),
+            ActKind::Hold => match self.hold_key {
+                Some(k) => format!("mapping \"{}\": hold {}", t(), trigger(ModifierPattern::EMPTY, &k)),
+                None => format!("mapping \"{}\": hold", t()),
+            },
+            ActKind::Mapped => format!("mapping \"{}\"", t()),
+            ActKind::Callback => format!("mapping \"{}\": callback", t()),
+            ActKind::Swallowed => {
+                "swallowed: held across reset()/release_all() or a break-out, ignored until released".to_string()
             }
         }
+    }
+}
+
+/// A mapping trigger in key syntax: `"^a"`, `"{left_ctrl}{f1}"`.
+fn trigger(pattern: ModifierPattern, key: &Key) -> String {
+    let name = key.canonical_name();
+    let name = if name.chars().count() == 1 { name } else { format!("{{{name}}}") };
+    format!("{}{}", pattern.to_prefix_string(), name)
+}
+
+/// Trace note for what a callback returned.
+pub(crate) fn return_note(ret: &CallbackReturn) -> String {
+    match ret {
+        CallbackReturn::Nothing => "callback returned nothing to emit".to_string(),
+        CallbackReturn::Seq(_) => "callback returned a key sequence".to_string(),
+        CallbackReturn::PassThrough => "callback returned True: passthrough".to_string(),
     }
 }
 
@@ -293,6 +324,7 @@ impl KeyEngine {
     }
 
     fn apply_return(&mut self, act: &mut Activation, ret: CallbackReturn, value: i32) {
+        self.emitter.note(|| return_note(&ret));
         match ret {
             CallbackReturn::Nothing => {}
             CallbackReturn::Seq(seq) => self.emitter.emit_seq(&seq),
@@ -336,8 +368,9 @@ impl KeyEngine {
     }
 
     /// Releases an activation's output now and ignores the rest of its key's events.
-    async fn break_out<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, k: (SourceId, Key)) {
+    async fn break_out<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, k: (SourceId, Key), why: &str) {
         let Some(mut act) = self.active.remove(&k) else { return };
+        self.emitter.note(|| format!("break-out of mapping \"{}\" ({why})", trigger(act.pattern, &act.key)));
         if let Some(up) = act.on_up.take() {
             self.run_action(shared, &mut act, up, 0).await;
         }
@@ -364,7 +397,7 @@ impl KeyEngine {
             .collect();
         keys.sort_by_key(|(_, id)| *id);
         for (k, _) in keys {
-            self.break_out(shared, k).await;
+            self.break_out(shared, k, "its modifiers changed").await;
         }
     }
 
@@ -373,7 +406,7 @@ impl KeyEngine {
         let Some(owner) = self.emitter.mask_owner() else { return };
         let k = self.active.iter().find(|(_, a)| a.id == owner).map(|(k, _)| *k);
         match k {
-            Some(k) => self.break_out(shared, k).await,
+            Some(k) => self.break_out(shared, k, "another key was pressed").await,
             None => self.emitter.clear_mask(),
         }
     }
@@ -406,6 +439,7 @@ impl KeyEngine {
     ) {
         let edge = self.input.update(src, key, 1);
         if edge == Edge::Inner && self.active.contains_key(&(src, key)) {
+            self.emitter.note(|| "ignored: already held (duplicate press)".to_string());
             return; // duplicate down from the same source
         }
         let is_mod = key.is_modifier();
@@ -461,12 +495,17 @@ impl KeyEngine {
             None => match fallback {
                 Some(cb) => {
                     act.kind = ActKind::Fallback;
+                    self.emitter.note(|| "no mapping: fallback handler".to_string());
                     act.on_repeat = Some(RuntimeAction::PythonCallback(cb.clone()));
                     act.on_up = Some(RuntimeAction::PythonCallback(cb.clone()));
                     let ret = self.call(shared, &cb, key, 1).await;
                     self.apply_return(&mut act, ret, 1);
                 }
                 None => {
+                    self.emitter.note(|| {
+                        if mappings_enabled { "no mapping: passthrough" } else { "mappings inactive: passthrough" }
+                            .to_string()
+                    });
                     self.emitter.press(holder, key);
                     act.passed = true;
                 }
@@ -476,13 +515,19 @@ impl KeyEngine {
                 act.pattern = plan.pattern;
                 act.on_repeat = plan.repeat;
                 act.on_up = plan.up;
+                let t = || trigger(plan.pattern, &key);
                 match plan.down {
                     None => {
+                        self.emitter.note(|| format!("mapping \"{}\" (no down action): passthrough", t()));
                         self.emitter.press(holder, key);
                         act.passed = true;
                     }
-                    Some(RuntimeAction::NOP) => act.kind = ActKind::Mapped,
+                    Some(RuntimeAction::NOP) => {
+                        self.emitter.note(|| format!("mapping \"{}\": nop", t()));
+                        act.kind = ActKind::Mapped;
+                    }
                     Some(RuntimeAction::ActionSequence(seq)) => {
+                        self.emitter.note(|| format!("mapping \"{}\": sequence", t()));
                         act.kind = ActKind::Mapped;
                         if let Some(held) = split_hold {
                             let mods = held.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
@@ -495,6 +540,7 @@ impl KeyEngine {
                         self.emitter.emit_seq(&seq);
                     }
                     Some(RuntimeAction::Hold(dst)) => {
+                        self.emitter.note(|| format!("mapping \"{}\": hold {}", t(), trigger(dst.modifiers, &dst.key)));
                         act.kind = ActKind::Hold;
                         let mods = dst.modifiers.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
                         // lift the modifiers that triggered the mapping but aren't part of its output (for `*`: only the
@@ -508,6 +554,7 @@ impl KeyEngine {
                         act.hold_key = Some(dst.key);
                     }
                     Some(RuntimeAction::PythonCallback(cb)) => {
+                        self.emitter.note(|| format!("mapping \"{}\": callback", t()));
                         act.kind = ActKind::Callback;
                         let ret = self.call(shared, &cb, key, 1).await;
                         self.apply_return(&mut act, ret, 1);
@@ -520,9 +567,11 @@ impl KeyEngine {
 
     async fn on_repeat<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, src: SourceId, key: Key) {
         if self.input.update(src, key, 2) == Edge::Spurious {
+            self.emitter.note(|| "ignored: not pressed on this node".to_string());
             return;
         }
         let Some(mut act) = self.active.remove(&(src, key)) else { return };
+        self.emitter.note(|| act.trace_desc());
         match act.kind {
             ActKind::Swallowed => {}
             ActKind::Hold => {
@@ -547,9 +596,11 @@ impl KeyEngine {
 
     async fn on_release<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, src: SourceId, key: Key) {
         if self.input.update(src, key, 0) == Edge::Spurious {
+            self.emitter.note(|| "ignored: not pressed on this node".to_string());
             return;
         }
         let Some(mut act) = self.active.remove(&(src, key)) else { return };
+        self.emitter.note(|| act.trace_desc());
         let was_effective = act.counts_as_modifier();
         let holder = HolderId::Activation(act.id);
         match act.kind {
@@ -1123,6 +1174,30 @@ mod tests {
         let snap = e.snapshot(0, NodeExtra::None);
         let h = snap.active.iter().find(|a| a.key == Key::from(KEY_H)).unwrap();
         assert_eq!(h.trigger.as_deref(), Some("*{&eng_t}h"));
+    }
+
+    fn traced(s: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str) -> (String, Vec<String>) {
+        e.emitter.trace = Some(Box::default());
+        let out = run(s, e, input);
+        (out, e.emitter.trace.take().unwrap().notes)
+    }
+
+    #[test]
+    fn trace_notes() {
+        let (s, mut e) = setup(&[("^a", "b"), ("x", "hello")]);
+        assert!(run(&s, &mut e, "+q -q") == "+q -q" && e.emitter.trace.is_none(), "no notes unless tracing");
+        assert_eq!(traced(&s, &mut e, "+leftctrl").1, ["no mapping: passthrough"]);
+        assert_eq!(traced(&s, &mut e, "+a").1, ["mapping \"^a\": hold b"]);
+        let (out, notes) = traced(&s, &mut e, "-leftctrl");
+        assert_eq!(out, "-b");
+        assert_eq!(notes, ["passthrough", "break-out of mapping \"^a\" (its modifiers changed)"]);
+        assert_eq!(
+            traced(&s, &mut e, "-a").1,
+            ["swallowed: held across reset()/release_all() or a break-out, ignored until released"]
+        );
+        assert_eq!(traced(&s, &mut e, "-a").1, ["ignored: not pressed on this node"]);
+        assert_eq!(traced(&s, &mut e, "+x").1, ["mapping \"x\": sequence"]);
+        assert_eq!(traced(&s, &mut e, "-x").1, ["mapping \"x\""]);
     }
 
     #[test]

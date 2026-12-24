@@ -117,10 +117,17 @@ struct FrameWriter {
     /// Who holds each `EV_KEY` code that is down on the output device (never empty).
     holders: BTreeMap<u16, Vec<Origin>>,
     write_error_logged: bool,
+    /// events written while tracing a batch (`map2.trace()`)
+    trace: Option<Vec<EvdevInputEvent>>,
 }
 
 impl FrameWriter {
     fn raw_write(&mut self, ev: &EvdevInputEvent) {
+        if let Some(t) = self.trace.as_mut()
+            && !crate::trace::is_noise(ev)
+        {
+            t.push(ev.clone());
+        }
         if let Err(err) = self.out.write(ev)
             && !self.write_error_logged
         {
@@ -273,6 +280,12 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
             batch.push(m);
         }
         let mut tokens = Vec::with_capacity(batch.len());
+        // one relaxed load per batch when tracing is off
+        let traced = crate::trace::on(&fw.shared.name);
+        let mut notes: Vec<String> = vec![];
+        if traced {
+            fw.trace = Some(vec![]);
+        }
         for (msg, token) in batch {
             tokens.push(token);
             if closing.is_some() {
@@ -289,7 +302,9 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
                     fw.release_where(|o| o.link() == Some(&id));
                 }
                 WriterMsg::ReleaseAll => {
-                    fw.release_all();
+                    if fw.release_all() && traced {
+                        notes.push("release_all()".to_string());
+                    }
                 }
                 WriterMsg::Flush(ack) => {
                     fw.end_frame();
@@ -299,12 +314,30 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
             }
         }
         fw.end_frame();
+        if let Some(written) = fw.trace.take()
+            && !written.is_empty()
+        {
+            let header = format!("Writer '{}'", fw.shared.name);
+            crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
+        }
         drop(tokens);
     }
 
     fw.shared.closed.store(true, Ordering::SeqCst);
     fw.end_frame();
-    if fw.release_all() && !crate::testing::memory_backend() {
+    let traced = crate::trace::on(&fw.shared.name);
+    if traced {
+        fw.trace = Some(vec![]);
+    }
+    let released = fw.release_all();
+    if let Some(written) = fw.trace.take()
+        && !written.is_empty()
+    {
+        let header = format!("Writer '{}'", fw.shared.name);
+        let notes = ["closed: releasing held keys".to_string()];
+        crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
+    }
+    if released && !crate::testing::memory_backend() {
         tokio::time::sleep(CLOSE_SETTLE).await;
     }
     drop(fw); // destroys the uinput device
@@ -562,6 +595,7 @@ impl Writer {
             swallowed: false,
             holders: BTreeMap::new(),
             write_error_logged: false,
+            trace: None,
         };
         get_runtime().spawn(writer_task(fw, rx));
 
@@ -770,6 +804,7 @@ mod tests {
             swallowed: false,
             holders: BTreeMap::new(),
             write_error_logged: false,
+            trace: None,
         };
         (fw, rec)
     }

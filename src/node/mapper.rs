@@ -84,7 +84,12 @@ impl MapperCore {
                     value: Some(ev.value),
                     extra: vec![],
                 };
-                match callback::call(handler, info, shared.transformer.clone()).await {
+                let ret = callback::call(handler, info, shared.transformer.clone()).await;
+                self.engine.emitter.note(|| {
+                    let which = if matches!(ev.event_code, EventCode::EV_REL(_)) { "relative" } else { "absolute" };
+                    format!("{which} handler: {}", super::engine::return_note(&ret))
+                });
+                match ret {
                     CallbackReturn::Nothing => {}
                     CallbackReturn::PassThrough => self.engine.emitter.passthrough_other(ev),
                     CallbackReturn::Seq(seq) => self.engine.emitter.emit_seq(&seq),
@@ -97,6 +102,11 @@ impl MapperCore {
 
 impl NodeCore for MapperCore {
     type Table = MapperTable;
+    const KIND: &'static str = "Mapper";
+
+    fn emitter(&mut self) -> &mut Emitter {
+        &mut self.engine.emitter
+    }
 
     fn handle<'a>(&'a mut self, shared: &'a Arc<MapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
         Box::pin(async move {

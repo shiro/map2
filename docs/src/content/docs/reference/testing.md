@@ -436,6 +436,37 @@ t.settle()
 print(t.stats()["out"])   # {'received': ..., 'dropped': 0, 'queued': 0, 'panics': 0}
 ```
 
+### `capture_trace(*, nodes=None)`
+
+```py
+class capture_trace:
+    lines: list[str]
+    def __init__(self, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None
+    def __enter__(self) -> list[str]
+    def __exit__(self, exc_type, exc, tb) -> Literal[False]
+```
+
+Context manager: turns on [`map2.trace()`](/map2/reference/map2/#traceenabledtrue--nodesnone) (with
+`nodes`) and collects the trace lines into the list it returns. Lines are logged asynchronously; they
+are all in the list once `settle()` returns. On exit the previous trace state is restored. The lines
+also reach the `"map2.trace"` logger's ancestors, so pytest's `caplog` sees them too.
+
+```python
+import map2
+from map2 import testing as t
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(name="nav"), map2.Writer(name="out")
+map2.link([reader, mapper, writer])
+mapper.map("a", "b")
+
+with t.capture_trace() as lines:
+    t.push(reader, "+a")
+    t.settle()
+
+assert '[Mapper \'nav\'] +a => +b  (mapping "a": hold b)' in lines
+assert "[Writer 'out'] +b" in lines
+```
+
 ## Exceptions
 
 ### `CallbackError`

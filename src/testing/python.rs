@@ -187,6 +187,16 @@ fn push(py: Python, node: &Bound<PyAny>, events: &Bound<PyAny>) -> PyResult<()> 
     if let Some(src) = node_to_link_src(node) {
         let next = src.next();
         let _ = py;
+        // events pushed into a source node skip it: trace them as its output
+        if crate::trace::enabled()
+            && let Ok(name) = node.getattr("name").and_then(|n| n.extract::<String>())
+            && crate::trace::selected(&name)
+        {
+            let kind = node.get_type().name().map(|n| n.to_string()).unwrap_or_default();
+            let line =
+                crate::trace::line(&kind, &name, &crate::trace::render(&evs), None, &["testing.push()".to_string()]);
+            crate::trace::emit(line);
+        }
         let origin = crate::node::Origin::Node(*src.id());
         for ev in evs {
             next.send_all_from(InputEvent::Raw(ev), crate::node::state::SourceId::UPSTREAM, origin);
@@ -714,6 +724,7 @@ pub fn register(py: Python, parent: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_session_exit, &m)?)?;
     m.add_function(wrap_pyfunction!(active, &m)?)?;
     m.add_function(wrap_pyfunction!(_set_async_timeout, &m)?)?;
+    m.add_function(wrap_pyfunction!(crate::trace::_trace_state, &m)?)?;
 
     let code = CString::new(PY_LAYER).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
     py.run(&code, Some(&m.dict()), None)?;

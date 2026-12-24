@@ -48,6 +48,7 @@ __all__ = [
     "Events",
     "CallbackError",
     "SettleTimeout",
+    "capture_trace",
 ]
 
 
@@ -155,3 +156,53 @@ def session(*, clock="virtual", errors="collect", strict=True):
     strict: on exit, fail if any event was dropped or a node panicked.
     """
     return Session(clock=clock, errors=errors, strict=strict)
+
+
+import logging as _logging
+
+
+class _ListHandler(_logging.Handler):
+    def __init__(self, lines):
+        super().__init__(level=0)
+        self._lines = lines
+
+    def emit(self, record):
+        self._lines.append(record.getMessage())
+
+
+class capture_trace:
+    """Turn on ``map2.trace()`` and collect its lines into a list (use as a context manager).
+
+    ``nodes`` is passed to ``map2.trace()``. Lines are logged asynchronously: they are all in the list once
+    ``settle()`` returns. On exit the previous trace state is restored. The lines still propagate to the
+    ``"map2.trace"`` logger's ancestors (pytest's ``caplog`` sees them too).
+
+    ::
+
+        with t.session(), t.capture_trace() as lines:
+            ...
+            t.settle()
+        assert "[Mapper 'nav'] +a => +b  (mapping \\"a\\": hold b)" in lines
+    """
+
+    def __init__(self, *, nodes=None):
+        self._nodes = nodes
+        self.lines = []
+
+    def __enter__(self):
+        import map2
+
+        self._previous = _trace_state()
+        self._logger = _logging.getLogger("map2.trace")
+        self._handler = _ListHandler(self.lines)
+        self._logger.addHandler(self._handler)
+        map2.trace(True, nodes=self._nodes)
+        return self.lines
+
+    def __exit__(self, exc_type, exc, tb):
+        import map2
+
+        enabled, nodes = self._previous
+        map2.trace(enabled, nodes=nodes)
+        self._logger.removeHandler(self._handler)
+        return False

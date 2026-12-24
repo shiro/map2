@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, Literal, final, overload
 
-from . import DeviceInfo, Timeout
+from . import DeviceInfo, Node, Timeout
 
 __all__ = [
     "session",
@@ -50,6 +50,7 @@ __all__ = [
     "Events",
     "CallbackError",
     "SettleTimeout",
+    "capture_trace",
 ]
 
 class CallbackError(Exception):
@@ -311,3 +312,21 @@ def session(
         ValueError: invalid ``clock``/``errors``.
     """
 
+class capture_trace:
+    """Turn on :func:`map2.trace` and collect its lines into a list (use as a context manager).
+
+    ``with t.capture_trace() as lines: ...``: ``lines`` is a ``list[str]``, one entry per trace line. Lines are
+    logged asynchronously; they are all in the list once ``settle()`` returns. On exit the previous trace state
+    is restored. The lines still propagate to the ``"map2.trace"`` logger's ancestors (pytest's ``caplog`` sees
+    them too).
+
+    Args:
+        nodes: Passed to :func:`map2.trace`: only trace these nodes (nodes or node names).
+    """
+
+    lines: list[str]
+    def __init__(self, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None: ...
+    def __enter__(self) -> list[str]: ...
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> Literal[False]: ...

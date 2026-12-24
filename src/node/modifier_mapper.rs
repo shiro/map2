@@ -158,6 +158,11 @@ impl ModifierMapperCore {
 
 impl NodeCore for ModifierMapperCore {
     type Table = ModifierMapperTable;
+    const KIND: &'static str = "ModifierMapper";
+
+    fn emitter(&mut self) -> &mut Emitter {
+        &mut self.engine.emitter
+    }
 
     fn handle<'a>(&'a mut self, shared: &'a Arc<ModifierMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
         Box::pin(async move {

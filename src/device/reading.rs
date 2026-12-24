@@ -256,6 +256,10 @@ enum DevCtl {
 pub struct DeviceShared {
     pub info: DeviceInfo,
     pub source: SourceId,
+    /// Name of the Reader that opened the device (None for `map2.Device`), for trace lines.
+    pub owner: Option<String>,
+    /// `"My Keyboard (/dev/input/event3)"`, for trace lines.
+    pub label: String,
     pub connected: AtomicBool,
     pub grabbed: AtomicBool,
     /// Keys the device reports as held (all of them, forwarded or not).
@@ -278,11 +282,19 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl DeviceShared {
-    pub fn new(info: DeviceInfo, group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>) -> Arc<Self> {
-        let source = crate::device::sources::allocate(&info.physical_id);
+    /// `owner`: the name of the Reader that opened the device (shown in trace lines).
+    pub fn new(
+        info: DeviceInfo,
+        group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>,
+        owner: Option<String>,
+    ) -> Arc<Self> {
+        let label = format!("{} ({})", info.name.as_deref().unwrap_or("unnamed device"), info.path.display());
+        let source = crate::device::sources::allocate(&info.physical_id, label.clone());
         Arc::new(DeviceShared {
             info,
             source,
+            owner,
+            label,
             connected: AtomicBool::new(true),
             grabbed: AtomicBool::new(false),
             pressed: Mutex::new(BTreeSet::new()),
@@ -320,6 +332,69 @@ impl DeviceShared {
     fn emit_source_closing(&self) {
         let source = self.source;
         self.for_each_dst(|dst, _| dst.source_closing(source));
+    }
+
+    /// Whether this device's events are traced: the filter of `map2.trace(nodes=...)` matches the Reader's name or
+    /// the device name.
+    fn traced(&self) -> bool {
+        crate::trace::enabled()
+            && crate::trace::selected_any(self.owner.as_deref().into_iter().chain(self.info.name.as_deref()))
+    }
+
+    /// `[Reader 'kbd' <- My Keyboard (/dev/input/event3)] +a  (notes)`; `[Device 'My Keyboard' (/dev/...)]` for a
+    /// `map2.Device`.
+    fn trace(&self, events: &[EvdevInputEvent], notes: &[String]) {
+        let header = match &self.owner {
+            Some(reader) => format!("Reader '{reader}' <- {}", self.label),
+            None => format!(
+                "Device '{}' ({})",
+                self.info.name.as_deref().unwrap_or("unnamed device"),
+                self.info.path.display()
+            ),
+        };
+        let input = crate::trace::render(events);
+        let input = if input.is_empty() { "nothing forwarded".to_string() } else { input };
+        crate::trace::emit(crate::trace::line_with_header(&header, &input, None, notes));
+    }
+
+    /// Sends a batch downstream; while tracing, as one line with `note`.
+    fn emit_batch(&self, events: Vec<EvdevInputEvent>, note: &str) {
+        if !events.is_empty() && self.traced() {
+            self.trace(&events, &[note.to_string()]);
+        }
+        for ev in events {
+            self.emit(ev);
+        }
+    }
+
+    /// Forwards events read from (or injected into) the device, dropping key events the tracker rejects
+    /// (releases/repeats of keys pressed before map2 forwarded them).
+    fn forward(&self, tracker: &mut KeyTracker, events: Vec<EvdevInputEvent>, note: Option<&str>) {
+        if !self.traced() {
+            for ev in events {
+                if tracker.filter(&ev) {
+                    self.emit(ev);
+                }
+            }
+            return;
+        }
+        let (mut fwd, mut dropped) = (vec![], vec![]);
+        for ev in events {
+            if tracker.filter(&ev) { fwd.push(ev) } else { dropped.push(ev) }
+        }
+        let mut notes: Vec<String> = note.map(|n| vec![n.to_string()]).unwrap_or_default();
+        if !dropped.is_empty() {
+            notes.push(format!(
+                "dropped {}: the key was already held when map2 started forwarding",
+                crate::trace::render(&dropped)
+            ));
+        }
+        if !notes.is_empty() || !fwd.iter().all(crate::trace::is_noise) {
+            self.trace(&fwd, &notes);
+        }
+        for ev in fwd {
+            self.emit(ev);
+        }
     }
 
     fn emit_source_gone(&self) {
@@ -542,9 +617,7 @@ pub fn spawn_device_task(
                     }
                     Step::Ctl(Some(DevCtl::Ungrab { release, reply })) => {
                         if release {
-                            for ev in tracker.release_all() {
-                                shared.emit(ev);
-                            }
+                            shared.emit_batch(tracker.release_all(), "ungrab(release=True): releasing held keys");
                         }
                         let res = if grabbed { dev.ungrab() } else { Ok(()) };
                         if res.is_ok() {
@@ -554,13 +627,7 @@ pub fn spawn_device_task(
                         }
                         reply.send(&info, res);
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events))) => {
-                        for ev in events {
-                            if tracker.filter(&ev) {
-                                shared.emit(ev);
-                            }
-                        }
-                    }
+                    Step::Ctl(Some(DevCtl::Inject(events))) => shared.forward(&mut tracker, events, Some("Device.send()")),
                     Step::IdleDeadline => {
                         let held = dev.pressed_keys();
                         crate::logging::warn(format!(
@@ -579,11 +646,12 @@ pub fn spawn_device_task(
                         shared.track(&events);
                         if waiting_idle {
                             if forward_while_waiting {
-                                for ev in &events {
-                                    if tracker.filter(ev) {
-                                        shared.emit(ev.clone());
-                                    }
-                                }
+                                shared.forward(&mut tracker, events, Some("grab requested, waiting for held keys to be released"));
+                            } else if shared.traced() && !events.iter().all(crate::trace::is_noise) {
+                                shared.trace(
+                                    &events,
+                                    &["not forwarded: waiting for the keys held when the device was opened to be released before grabbing".to_string()],
+                                );
                             }
                             // not grabbed yet: the desktop gets these events too
                             if dev.pressed_keys().is_empty() {
@@ -596,11 +664,7 @@ pub fn spawn_device_task(
                             }
                             continue;
                         }
-                        for ev in events {
-                            if tracker.filter(&ev) {
-                                shared.emit(ev);
-                            }
-                        }
+                        shared.forward(&mut tracker, events, None);
                     }
                     Step::Read(Err(err)) if err.raw_os_error() == Some(libc::ENODEV) => break EndReason::Gone,
                     Step::Read(Err(err)) => break EndReason::Error(err),
@@ -611,9 +675,7 @@ pub fn spawn_device_task(
         shared.emit_source_closing();
         *lock(&shared.ctl) = None;
         // the kernel's own releases are unreadable after ENODEV: release what we forwarded
-        for ev in tracker.release_all() {
-            shared.emit(ev);
-        }
+        shared.emit_batch(tracker.release_all(), "device closed: releasing held keys");
         shared.emit_source_gone();
         if grabbed {
             let _ = dev.ungrab();
@@ -790,7 +852,7 @@ mod tests {
         });
         // linking the same node to the device too must not duplicate events
         shared_link(&group, &rec);
-        let shared = DeviceShared::new(info(), Some((uuid::Uuid::new_v4(), group.clone())));
+        let shared = DeviceShared::new(info(), Some((uuid::Uuid::new_v4(), group.clone())), None);
         shared.next.rcu(|m| {
             let mut m = (**m).clone();
             m.insert(*rec.id(), rec.clone());

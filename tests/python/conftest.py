@@ -48,6 +48,8 @@ def session(request):
     try:
         yield s
     finally:
+        # a test (or docs example) may have turned the trace on
+        map2.trace(False)
         if getattr(request.node, "_map2_call_failed", False):
             # the test already failed (or xfailed): don't pile a teardown error on top
             s.__exit__(AssertionError, None, None)

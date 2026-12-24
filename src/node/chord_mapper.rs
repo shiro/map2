@@ -157,6 +157,7 @@ impl ChordCore {
 
     async fn fire(&mut self, shared: &Arc<ChordMapperLink>, set: &[Key], chord: Chord) {
         self.cancel_timer();
+        self.emitter.note(|| format!("chord \"{}\" fired", chord.name));
         for k in set {
             self.consumed.insert(*k);
         }
@@ -195,10 +196,14 @@ impl ChordCore {
                 self.stack.retain(|k| *k != dropped);
                 self.fire(shared, &sub, chord).await;
             }
-            _ if superset || self.pending().len() == 1 => self.start_timer(shared),
+            _ if superset || self.pending().len() == 1 => {
+                self.emitter.note(|| "held back: waiting for a chord".to_string());
+                self.start_timer(shared)
+            }
             _ => {
                 // no chord can come out of this
                 self.cancel_timer();
+                self.emitter.note(|| "no chord matches: typed as taps".to_string());
                 self.flush_as_taps();
             }
         }
@@ -206,6 +211,7 @@ impl ChordCore {
 
     async fn on_timeout(&mut self, shared: &Arc<ChordMapperLink>) {
         self.timer_running = false;
+        self.emitter.note(|| "chord timeout".to_string());
         let set = sorted(&self.stack);
         let chord = lock(&shared.table).mappings.get(&set).cloned();
         if let Some(chord) = chord
@@ -304,6 +310,11 @@ impl ChordCore {
 
 impl NodeCore for ChordCore {
     type Table = ChordTable;
+    const KIND: &'static str = "ChordMapper";
+
+    fn emitter(&mut self) -> &mut Emitter {
+        &mut self.emitter
+    }
 
     fn handle<'a>(&'a mut self, shared: &'a Arc<ChordMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
         Box::pin(async move {

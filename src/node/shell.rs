@@ -350,6 +350,10 @@ pub fn register(m: &Bound<PyModule>) -> PyResult<()> {
 /// The runtime half of a node, owned by its task.
 pub trait NodeCore: Send + 'static {
     type Table: MappingTable;
+    /// Class name shown in trace lines (`"Mapper"`).
+    const KIND: &'static str;
+    /// The emitter all output goes through (tracing hooks into it).
+    fn emitter(&mut self) -> &mut super::state::Emitter;
     /// Handles one message (control replies are sent by the runner afterwards).
     fn handle<'a>(&'a mut self, shared: &'a Arc<NodeShared<Self::Table>>, msg: NodeMsg) -> BoxFuture<'a, ()>;
     fn snapshot(&self, seq: u64) -> NodeSnapshot;
@@ -382,6 +386,19 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                 NodeMsg::SourceClosing(src) => Some(*src),
                 _ => None,
             };
+            // one relaxed load per message when tracing is off
+            let traced = if crate::trace::enabled() && crate::trace::selected(&name) {
+                let traced = trace_input(&msg);
+                if traced.is_some() {
+                    core.emitter().trace = Some(Box::default());
+                    if matches!(msg, NodeMsg::Event(_, SourceId::SCRIPT)) {
+                        core.emitter().note(|| "sent with send()".to_string());
+                    }
+                }
+                traced
+            } else {
+                None
+            };
             let res = AssertUnwindSafe(core.handle(&shared, msg)).catch_unwind().await;
             if let Err(panic) = res {
                 stats.record_panic();
@@ -391,9 +408,18 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_default();
                 crate::logging::warn(format!("internal error in node '{name}' (event dropped): {what}"));
+                core.emitter().note(|| format!("internal error: {what}"));
                 core.recover();
             }
-            shared.flush(core.take_output());
+            let out = core.take_output();
+            if let Some((input, quiet)) = traced
+                && let Some(t) = core.emitter().trace.take()
+                && !(quiet && t.out.iter().all(crate::trace::is_noise) && t.notes.is_empty())
+            {
+                // before the output is sent, so this line usually precedes the downstream nodes' lines
+                crate::trace::emit(crate::trace::node_line(C::KIND, &name, &input, &t));
+            }
+            shared.flush(out);
             if let Some(src) = closing {
                 // ahead of the synthetic releases this node emits for the source: tell downstream
                 for n in shared.next_links() {
@@ -421,6 +447,41 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
             drop(token);
         }
     });
+}
+
+/// How a message is shown in a trace line, and whether the line is "quiet" (left out unless the node emitted
+/// something or noted anything). `None`: not traced (SYN/MSC events).
+fn trace_input(msg: &NodeMsg) -> Option<(String, bool)> {
+    let key = |k: &Key| k.canonical_name();
+    Some(match msg {
+        NodeMsg::Event(InputEvent::Raw(ev), _) => {
+            if crate::trace::is_noise(ev) {
+                return None;
+            }
+            (crate::testing::notation::render_one(ev), false)
+        }
+        NodeMsg::Control(c, _) => match c {
+            Control::Reset => ("reset()".to_string(), false),
+            Control::ReleaseAll => ("release_all()".to_string(), false),
+            Control::Press(k, m) => (format!("press(\"{}{}\")", m.to_prefix_string(), key(k)), false),
+            Control::Release(k) => (format!("release(\"{}\")", key(k)), false),
+            Control::Tap(k, m) => (format!("tap(\"{}{}\")", m.to_prefix_string(), key(k)), false),
+            Control::EmitSeq(_) => ("send_after()".to_string(), false),
+            Control::Sync => ("sync()".to_string(), true),
+            Control::Timer(_) => ("timer".to_string(), true),
+        },
+        NodeMsg::SourceGone(src) => (format!("{} disconnected", crate::device::sources::label(*src)), true),
+        NodeMsg::SourceClosing(src) => (format!("{} closing", crate::device::sources::label(*src)), true),
+        NodeMsg::Handover(k, from, to) => (
+            format!(
+                "{} handed over from {} to {}",
+                key(k),
+                crate::device::sources::label(*from),
+                crate::device::sources::label(*to)
+            ),
+            true,
+        ),
+    })
 }
 
 /// Starts a node timer: after `delay` (on the map2 clock), `Control::Timer(id)` is queued on the node.

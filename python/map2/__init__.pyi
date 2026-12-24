@@ -26,7 +26,7 @@ raise ``RuntimeError`` there. The same holds for any code running on a thread ma
 """
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, Literal, TypeAlias, TypedDict, TypeVar, final, overload
 
@@ -69,6 +69,7 @@ __all__ = [
     "session",
     "shutdown",
     "testing",
+    "trace",
     "unlink",
     "wait",
 ]
@@ -444,6 +445,34 @@ def on_error(handler: ErrorHandler | None) -> ErrorHandler | None:
 
     Raises:
         TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.
+    """
+
+def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None:
+    """Turn the debug trace on or off: while on, every node logs one line per event it handles.
+
+    Lines go to the ``logging`` logger ``"map2.trace"`` at DEBUG level, for example::
+
+        [Reader 'kbd' <- My Keyboard (/dev/input/event3)] +a
+        [Mapper 'nav'] +a => +b  (mapping "a": hold b)
+        [Writer 'out'] +b
+
+    Each line shows the node, the event it got (in the :mod:`map2.testing` notation), what it emitted
+    and how it decided (passthrough, the mapping that matched, what a callback returned, break-outs,
+    swallowed keys). SYN and MSC events are left out. Turning the trace on sets the logger's level to
+    DEBUG and, if no logging handler is configured (``logging.basicConfig()``, pytest), adds one that
+    prints the lines to stderr. The environment variable ``MAP2_TRACE`` turns it on at import
+    (``1``/``all``, or comma-separated node names).
+
+    When off, the cost is one atomic load per event. Lines are produced in the node tasks and logged
+    from a separate thread, in order per node; across nodes the order is best effort.
+
+    Args:
+        enabled: Turn the trace on (default) or off.
+        nodes: Only trace these nodes: nodes or node names (a Reader's device lines also match the
+            device name). ``None`` traces every node.
+
+    Raises:
+        TypeError: ``nodes`` contains something that is neither a str nor a node.
     """
 
 def reset_all(timeout: float = 1.0) -> None:

@@ -156,6 +156,12 @@ These changes can break 2.x scripts:
 - `python -m map2 devices` lists input devices as a table, and `python -m map2 monitor [FILTER]`
   prints key names and axis events of matching devices without grabbing them (the names `map()`
   accepts).
+- Debug trace: `map2.trace()` (or `MAP2_TRACE=1` in the environment) makes every node log one line
+  per event it handles on the `logging` logger `"map2.trace"`: the event, what the node sent on and
+  why (passthrough, which mapping matched, what a callback returned, break-outs, swallowed keys),
+  e.g. `[Mapper 'nav'] +a => +b  (mapping "a": hold b)`. `nodes=` limits it to some nodes. Without a
+  logging configuration the lines are printed to stderr. Off by default; then it costs one flag
+  check per event. `map2.testing.capture_trace()` collects the lines in tests.
 
 ### Fixed
 

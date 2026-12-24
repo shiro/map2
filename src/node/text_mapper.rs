@@ -219,6 +219,11 @@ impl TextCore {
 
 impl NodeCore for TextCore {
     type Table = TextTable;
+    const KIND: &'static str = "TextMapper";
+
+    fn emitter(&mut self) -> &mut Emitter {
+        &mut self.emitter
+    }
 
     fn handle<'a>(&'a mut self, shared: &'a Arc<TextMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
         Box::pin(async move {

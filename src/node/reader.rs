@@ -185,7 +185,8 @@ fn control_loop(
                         scan.opened += 1;
                     }
                     let conn = CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
-                    let shared = DeviceShared::new(info.clone(), Some((inner.id, inner.next.clone())));
+                    let shared =
+                        DeviceShared::new(info.clone(), Some((inner.id, inner.next.clone())), Some(inner.name.clone()));
                     let ended_tx = ctl_tx.clone();
                     let sys_path = info.sys_path.clone();
                     let on_end = Box::new(move |reason| {
@@ -557,6 +558,11 @@ impl Reader {
             .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();
 
+        if crate::trace::on(&self.inner.name) {
+            let evs: Vec<EvdevInputEvent> = actions.iter().map(|a| a.to_input_ev()).collect();
+            let input = crate::trace::render(&evs);
+            crate::trace::emit(crate::trace::line("Reader", &self.inner.name, &input, None, &["send()".to_string()]));
+        }
         for action in actions {
             self.inner.send_all(InputEvent::Raw(action.to_input_ev()));
         }

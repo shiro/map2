@@ -40,6 +40,7 @@ def on_shutdown(callback: F) -> F
 def session(*, timeout: float = 1.0) -> Session
 def on_error(handler: ErrorHandler | None) -> ErrorHandler | None
 def reset_all(timeout: float = 1.0) -> None
+def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None
 ```
 
 ## Functions
@@ -285,6 +286,48 @@ def panic():
     map2.reset_all()
 
 mapper.map("^!r", panic)
+map2.wait()
+```
+
+### `trace(enabled=True, *, nodes=None)`
+
+Turns the debug trace on or off. While it is on, every node logs one line per event it handles: the
+event it got (in the [`map2.testing` notation](/map2/guides/testing/#event-notation)), what it sent on
+and how it decided (passthrough, the mapping that matched, what a callback returned, break-outs,
+swallowed keys):
+
+```text
+[Reader 'kbd' <- My Keyboard (/dev/input/event3)] +a
+[Mapper 'nav'] +a => +b  (mapping "a": hold b)
+[Writer 'out'] +b
+```
+
+The lines go to the `logging` logger `"map2.trace"` at DEBUG level. Turning the trace on sets that
+logger's level to DEBUG and, if no logging handler is configured (`logging.basicConfig()`, pytest),
+adds one that prints the lines to stderr. The environment variable `MAP2_TRACE` turns it on when map2
+is imported: `1` (or `all`) for every node, or comma-separated node names. Lines of one node are in
+order; across nodes the order is best effort. Off, it costs one flag check per event. See
+[Tracing events](/map2/troubleshooting/#tracing-events) for how to read the lines, and
+[`capture_trace()`](/map2/reference/testing/#capture_trace-nodesnone) to collect them in tests.
+
+- `enabled`: turn the trace on (default) or off.
+- `nodes`: only trace these nodes, given as nodes or node names (a reader's lines also match the
+  device name). `None` traces every node.
+
+Raises:
+
+- `TypeError`: `nodes` contains something that is neither a `str` nor a node.
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"})
+mapper = map2.Mapper(name="nav")
+map2.link([reader, mapper, map2.Writer(clone_from=reader)])
+mapper.map("capslock", "{esc}")
+
+# only the mapper: what does it do with each key?
+map2.trace(nodes=[mapper])
 map2.wait()
 ```
 

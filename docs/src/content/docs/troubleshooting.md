@@ -4,7 +4,7 @@ description: Fixes for common problems with map2 scripts.
 ---
 
 Most problems come down to permissions, the wrong device, or a missing link. When in doubt, turn
-on debug logging first (see [Logging and debugging](#logging-and-debugging)).
+on the trace first to see what map2 does with each key (see [Tracing events](#tracing-events)).
 
 ## Permission denied
 
@@ -65,6 +65,92 @@ The script runs without errors but your mappings have no effect:
 - **Mapping doesn't match.** Matching is exact: `map("a", ...)` doesn't fire while shift is held,
   use `map("+a", ...)` for that. A callback that returns `None` drops the key.
 - **The script ended.** Without `map2.wait()` at the end, the script exits and map2 cleans up.
+
+[Tracing](#tracing-events) shows which of these it is: no `Reader` line means no device delivers
+events, a `Mapper` line with `no mapping: passthrough` means your mapping didn't match, no `Writer`
+line means the chain is broken after that node.
+
+## Tracing events
+
+`map2.trace()` makes every node log one line for each event it handles: the event it got, what it
+sent on, and why. Turn it on at the top of your script:
+
+```python
+import map2
+
+map2.trace()
+
+reader = map2.Reader(name="kbd", filter={"name": "My Keyboard"})
+mapper = map2.Mapper(name="nav")
+writer = map2.Writer(name="out", clone_from=reader)
+map2.link([reader, mapper, writer])
+
+mapper.map("^h", "{left}")
+map2.wait()
+```
+
+Pressing ctrl+h then prints:
+
+```text
+[Reader 'kbd' <- My Keyboard (/dev/input/event3)] +left_ctrl
+[Mapper 'nav'] +left_ctrl => +left_ctrl  (no mapping: passthrough)
+[Writer 'out'] +left_ctrl
+[Reader 'kbd' <- My Keyboard (/dev/input/event3)] +h
+[Mapper 'nav'] +h => -left_ctrl +left  (mapping "^h": hold {left})
+[Writer 'out'] -left_ctrl +left
+[Reader 'kbd' <- My Keyboard (/dev/input/event3)] -h
+[Mapper 'nav'] -h => -left +left_ctrl  (mapping "^h": hold {left})
+[Writer 'out'] -left +left_ctrl
+```
+
+Each line is `[node] input => output  (what the node did)`. Events use the
+[`map2.testing` notation](/map2/guides/testing/#event-notation): `+a` down, `-a` up, `=a` repeat,
+`rel:x:5` for other events, with map2's key names (`left_ctrl`, virtual names as `&nav` / `%launch`).
+`nothing` means the node sent nothing on. Readers and writers have no `=>` part: a reader line is
+what a device delivered, a writer line is what was written to the virtual device. Framing (`SYN`)
+and scan code (`MSC`) events are left out. The notes in parentheses tell you:
+
+- `no mapping: passthrough`: no mapping matched; the key went through unchanged.
+- `mapping "^h": hold {left}`, `mapping "x": sequence`, `mapping "z": nop`: the mapping that
+  matched (its trigger in key syntax) and what kind it is. Releases and repeats name the mapping
+  their press used.
+- `mapping "c": callback; callback returned True: passthrough`: a callback ran, and what it returned.
+- `break-out of mapping "^a" (its modifiers changed)`: a held mapping was released early, see
+  [Releasing a modifier while the key is held](/map2/guides/mapping-keys/#releasing-a-modifier-while-the-key-is-held).
+- `swallowed: ...`: the key was held across `reset()` or a break-out and is ignored until released.
+- `dropped -enter: ...` on a reader line: the release of a key that was held before map2 started
+  reading. `not forwarded: waiting ...`: the device isn't grabbed yet because keys were held.
+
+`map2.trace(nodes=[mapper, "out"])` traces only some nodes (nodes or names; a reader's lines also
+match the device name), `map2.trace(False)` turns it off again. Without changing the script, set
+the environment variable `MAP2_TRACE=1` (or `MAP2_TRACE=nav,out` for some nodes):
+`MAP2_TRACE=1 python my_script.py`.
+
+The lines go to Python's `logging` module, logger `"map2.trace"`, at DEBUG level. If you haven't
+configured logging, `map2.trace()` adds a handler that prints them to stderr; with
+`logging.basicConfig(...)` they come out in your format, next to your own messages (call it before
+`map2.trace()`). Lines of one node are always in order; lines of different nodes can interleave
+differently from the actual flow, and lines are written a moment after the event. While the trace is
+off, the only cost is one flag check per event.
+
+In tests, collect the lines with `map2.testing.capture_trace()` (or pytest's `caplog`). Like the
+[testing guide](/map2/guides/testing/), this example is a test body that runs inside a testing
+session:
+
+```python
+import map2
+from map2 import testing as t
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(name="nav"), map2.Writer()
+map2.link([reader, mapper, writer])
+mapper.map("a", "b")
+
+with t.capture_trace(nodes=["nav"]) as lines:
+    t.push(reader, "+a")
+    t.settle()
+
+assert lines == ['[Mapper \'nav\'] +a => +b  (mapping "a": hold b)']
+```
 
 ## Keys are typed twice
 
@@ -182,6 +268,7 @@ To handle them yourself, install a handler with `map2.on_error(handler)`. See
 
 Other useful checks:
 
+- `map2.trace()`: what every node does with each event, see [Tracing events](#tracing-events).
 - `reader.devices`, `reader.pressed_keys`, `mapper.state()`: what map2 sees right now.
 - `print()` inside a callback: is it called at all, and with which `key` and `state`?
 - `map2.testing` runs your mappings against fake devices, see [Testing](/map2/guides/testing/).
