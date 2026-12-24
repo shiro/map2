@@ -45,10 +45,17 @@ As with any key sequence, `"esc"` would type the letters e, s and c. Use `"{esc}
 
 ## Timing
 
-The chord window is fixed at **50 ms**. It can't be configured.
+The chord window is **50 ms** by default. Change it with `timeout_ms` (1 to 1000):
 
-- When you press a key that is part of some chord, map2 holds it back and waits up to 50 ms for the
-  rest of the chord.
+```python
+import map2
+
+chords = map2.ChordMapper(timeout_ms=80)  # more time to press the keys together
+chords.map(["j", "k"], "{esc}")
+```
+
+- When you press a key that is part of some chord, map2 holds it back and waits up to the window
+  (50 ms by default) for the rest of the chord.
 - As soon as all keys of a chord are down, the chord fires. If a bigger chord contains these keys
   (say you mapped both `["a", "s"]` and `["a", "s", "d"]`), map2 waits for the rest of the window to
   see whether you press d too.
@@ -56,9 +63,10 @@ The chord window is fixed at **50 ms**. It can't be configured.
   as you hold it. If you release it before the window ends, it is typed as a normal tap.
 - Keys that aren't part of any chord pass through without a delay.
 
-This means that keys used in chords reach applications up to 50 ms late. That is rarely noticeable,
-but it's a reason not to put frequent letters in chords if you type fast and roll keys: rolling j
-into k within 50 ms fires the chord.
+This means that keys used in chords reach applications up to one window late. With 50 ms that is
+rarely noticeable, but it's a reason not to put frequent letters in chords if you type fast and roll
+keys: rolling j into k within the window fires the chord. A shorter `timeout_ms` helps with that; a
+longer one makes chords easier to hit but delays those keys more.
 
 After a chord fires, its keys are "used up": their auto-repeat and release are swallowed. You must
 release a key and press it again to start a new chord.

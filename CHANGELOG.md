@@ -146,6 +146,7 @@ These changes can break 2.x scripts:
   require through. It breaks out like an exact mapping when a modifier its source requires (real or
   virtual) is released.
 - `map2.__version__`, the installed version (handy in bug reports).
+- `ChordMapper(timeout_ms=50)`: the time window for the keys of a chord (it was fixed at 50 ms).
 
 ### Fixed
 

@@ -1262,7 +1262,7 @@ class ModifierMapper(_MapperBase):
 
 @final
 class ChordMapper(_MapperBase):
-    """Maps chords (keys pressed together within 50 ms) to sequences or callbacks.
+    """Maps chords (keys pressed together within ``timeout_ms``, default 50 ms) to sequences or callbacks.
 
     Keys that don't form a chord pass through. Chord callbacks are called once when the chord
     fires, as ``callback(chord, state)``, e.g. ``("j+k", "down")``.
@@ -1276,6 +1276,7 @@ class ChordMapper(_MapperBase):
         layout: str | None = None,
         variant: str | None = None,
         options: str | None = None,
+        timeout_ms: int = 50,
     ) -> ChordMapper:
         """Create a ChordMapper.
 
@@ -1285,9 +1286,13 @@ class ChordMapper(_MapperBase):
             layout: XKB layout.
             variant: XKB variant.
             options: XKB options.
+            timeout_ms: How close together (in milliseconds) the keys of a chord must be pressed.
+                A key that could start a chord is held back this long before it is typed, so keep
+                it short. 1 to 1000.
 
         Raises:
-            ValueError: Invalid keyboard layout.
+            ValueError: Invalid keyboard layout or ``timeout_ms``.
+            OverflowError: Negative ``timeout_ms``.
         """
     def map(self, keys: Sequence[str], to: str | KeyCallback, /) -> None:
         """Map a chord (2 or more plain keys, e.g. ``["j", "k"]``) to a key sequence string or a callable.

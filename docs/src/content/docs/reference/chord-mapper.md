@@ -5,7 +5,7 @@ sidebar:
   order: 7
 ---
 
-A `ChordMapper` maps chords (keys pressed together within 50 ms) to key sequences or callbacks. Keys that
+A `ChordMapper` maps chords (keys pressed together within 50 ms by default) to key sequences or callbacks. Keys that
 don't form a chord pass through. Chord callbacks are called once when the chord fires, as
 `callback(chord, state)`, e.g. `("j+k", "down")`. See [Chords](/map2/guides/chords/).
 
@@ -39,12 +39,14 @@ map2.ChordMapper(
     layout: str | None = None,
     variant: str | None = None,
     options: str | None = None,
+    timeout_ms: int = 50,
 ) -> ChordMapper
 ```
 
 Raises:
 
-- `ValueError`: invalid keyboard layout.
+- `ValueError`: invalid keyboard layout or `timeout_ms`.
+- `OverflowError`: negative `timeout_ms`.
 
 ## Options
 
@@ -61,6 +63,22 @@ Node name used in error messages and `ctx["node"]`.
 - Default: `None`
 
 XKB keyboard layout, as for [Mapper](/map2/reference/mapper/#model-layout-variant-options).
+
+### `timeout_ms`
+
+- Type: `int`, 1 to 1000
+- Default: `50`
+
+How close together (in milliseconds) the keys of a chord must be pressed. A key that could start a
+chord is held back this long before it is typed, so keep it short; see
+[Timing](/map2/guides/chords/#timing).
+
+```python
+import map2
+
+chords = map2.ChordMapper(timeout_ms=30)  # for fast typists who roll keys
+chords.map(["j", "k"], "{esc}")
+```
 
 ## Properties
 

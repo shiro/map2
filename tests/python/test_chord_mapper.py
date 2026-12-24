@@ -194,3 +194,22 @@ def test_reset_drops_pending_chord_key(io):
     assert c.state().pending == ()
     assert x(advance=100) == ""
     assert x("-j") == ""
+
+
+@pytest.mark.parametrize("timeout", [20, 200])
+def test_custom_timeout_ms(io, timeout):
+    x = io(map2.ChordMapper(timeout_ms=timeout))
+    x.nodes[0].map(["a", "b"], "c")
+    # within the window: chord
+    assert x("+a", advance=timeout - 1) == ""
+    assert x("+b") == "c"
+    assert x("-a -b", run_timers=True) == ""
+    # past the window: the first key is typed on its own
+    assert x("+a", advance=timeout) == "+a"
+    assert x("+b -a -b") == "+b -a -b"
+
+
+@pytest.mark.parametrize("bad, exc", [(0, ValueError), (1001, ValueError), (-5, OverflowError), ("50", TypeError)])
+def test_invalid_timeout_ms(bad, exc):
+    with pytest.raises(exc):
+        map2.ChordMapper(timeout_ms=bad)
