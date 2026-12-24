@@ -88,3 +88,36 @@ def test_main_version(capsys):
 def test_main_bad_filter_kind_is_an_error(capsys):
     assert cli.main(["monitor", "kind=toaster"]) == 1
     assert "error" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "key, mods, expected",
+    [
+        ("c", frozenset({"left_ctrl"}), "^c"),
+        ("!", frozenset({"left_shift"}), "\\!"),  # the character already includes shift
+        ("A", frozenset({"right_shift"}), "A"),
+        ("f1", frozenset({"left_shift", "left_alt"}), "!+{f1}"),
+        ("f1", frozenset(), "f1"),
+        ("left_ctrl", frozenset({"left_ctrl"}), "left_ctrl"),
+        ("{", frozenset(), "\\{"),
+    ],
+)
+def test_as_source(key, mods, expected):
+    assert cli.as_source(key, mods) == expected
+
+
+def test_monitor_prints_mapping_sources_with_modifiers(kbd):
+    lines = []
+    cli.monitor("/dev/input/by-id/my-keyboard", out=lines.append)
+    t.settle()
+    kbd.write("+leftctrl c -leftctrl +leftshift 1 f1 -leftshift")
+    t.settle()
+    assert lines[1:] == [
+        "down left_ctrl", "down ^c", "up   ^c", "up   left_ctrl",
+        "down left_shift", "down \\!", "up   \\!", "down +{f1}", "up   +{f1}", "up   left_shift",
+    ]  # fmt: skip
+
+
+def test_main_bad_regex_is_an_error(capsys):
+    assert cli.main(["monitor", "["]) == 1
+    assert "error" in capsys.readouterr().err

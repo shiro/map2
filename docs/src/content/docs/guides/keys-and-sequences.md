@@ -39,7 +39,8 @@ type raise [`map2.ParseError`](#errors). Inside a sequence, `"\n"` types Enter a
 ## Finding key names
 
 `python -m map2 monitor` prints every key you press as map2 names it, without grabbing the keyboard
-(so typing keeps working). The name it prints is what `map()` accepts as a source:
+(so typing keeps working). Each key is printed as a `map()` source, with the modifiers you held
+(`^c` for ctrl+c, `+{f1}` for shift+f1, `\!` for the `!` character), so you can copy it:
 
 ```bash
 python -m map2 monitor                 # all keyboards
@@ -52,6 +53,10 @@ down left_shift
 down A
 up   A
 up   left_shift
+down left_ctrl
+down ^c
+up   ^c
+up   left_ctrl
 down f13
 up   f13
 ```

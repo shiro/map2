@@ -2,9 +2,9 @@
 
 - ``devices``: list input devices (path, name, kind, vendor:product), to find what to put in
   ``Reader(filter=...)``.
-- ``monitor [FILTER]``: print the key names and axis events of matching devices as map2 sees them,
-  without grabbing (the desktop keeps receiving the events). The names are what ``Mapper.map()``
-  accepts as a source.
+- ``monitor [FILTER]``: print the keys and axis events of matching devices as map2 sees them,
+  without grabbing (the desktop keeps receiving the events). Each key is printed as a
+  ``Mapper.map()`` source, including the modifiers held with it (``^c``, ``+{f1}``).
 """
 
 from __future__ import annotations
@@ -58,6 +58,25 @@ def parse_filter(spec: str | None) -> Any:
     return matcher
 
 
+_SIGILS = {"ctrl": "^", "alt": "!", "shift": "+", "meta": "#"}
+_MODIFIER_KEYS = {f"{side}_{kind}" for side in ("left", "right") for kind in _SIGILS}
+
+
+def as_source(key: str, modifiers: frozenset[str]) -> str:
+    """The key as a ``Mapper.map()`` source, with the held modifiers as prefixes: ``"^c"``, ``"\\!"``,
+    ``"+{f1}"``. A typed character already includes shift (``"A"`` is shift+a), so shift is only added to
+    named keys."""
+    if key in _MODIFIER_KEYS:
+        return key
+    kinds = [kind for kind in _SIGILS if any(m.endswith("_" + kind) for m in modifiers)]
+    if len(key) == 1:
+        kinds = [k for k in kinds if k != "shift"]
+        body = "\\" + key if key in "^!+#{}\\" else key
+    else:
+        body = "{" + key + "}" if kinds else key
+    return "".join(_SIGILS[k] for k in kinds) + body
+
+
 def monitor(filter: Any, out: Callable[[str], object] = print) -> tuple[map2.Reader, map2.Mapper]:
     """Start printing the events of the devices matching ``filter`` (read-only, no grab).
 
@@ -69,7 +88,7 @@ def monitor(filter: Any, out: Callable[[str], object] = print) -> tuple[map2.Rea
 
     def on_key(key: str, state: str) -> None:
         if state != "repeat":
-            out(f"{state:<4} {key}")
+            out(f"{state:<4} {as_source(key, mapper.modifiers)}")
 
     def on_axis(axis: str, value: int) -> None:
         out(f"     {axis} {value}")
@@ -107,7 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         reader, _ = monitor(parse_filter(args.filter))
-    except (map2.Error, ValueError, TypeError) as err:
+    except (map2.Error, ValueError, TypeError, re.error) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     if not reader.devices:
