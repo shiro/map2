@@ -28,8 +28,8 @@ so `except PermissionError:` catches it.
 ## The device isn't found
 
 A `Reader` whose filter matches nothing is not an error: it opens no devices and waits for a
-matching device to be plugged in. So the script runs, but nothing is remapped. You notice it at the
-next step:
+matching device to be plugged in. So the script runs, but nothing is remapped. map2 logs a warning
+("no input device matches the filter yet"), and you notice it at the next step:
 
 ```text
 map2.DeviceNotFound: clone_from: the Reader has no open device to clone

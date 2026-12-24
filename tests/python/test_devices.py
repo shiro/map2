@@ -454,3 +454,24 @@ def test_events_wait_for_on_connect_and_grab_applies_first():
     t.settle(timeout=1)
     assert k.grabbed
     assert t.drain(w) == "+a -a"
+
+
+def test_reader_warns_when_no_device_matches_yet(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="map2"):
+        r = map2.Reader(filter="/dev/input/by-id/not-plugged-in")
+    assert r.devices == []
+    assert any("no input device matches the filter yet" in rec.getMessage() for rec in caplog.records)
+    # it is still a working reader: the device can be plugged in later
+    t.add_device("Late Keyboard", path="/dev/input/by-id/not-plugged-in")
+    t.settle()
+    assert [d.name for d in r.devices] == ["Late Keyboard"]
+
+
+def test_reader_does_not_warn_when_a_device_matches(kbd, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="map2"):
+        map2.Reader(filter=kbd.path)
+    assert not any("matches the filter" in rec.getMessage() for rec in caplog.records)

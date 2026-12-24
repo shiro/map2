@@ -178,6 +178,7 @@ map2.wait()
 ```
 
 A Reader whose filter matches nothing right now is fine: it opens the device when it shows up.
+It logs a warning on the `"map2"` logger, since a typo in the filter looks the same.
 
 Modifiers are shared by default: shift held on one keyboard counts for keys from another, like on
 the desktop. A mapper's `modifier_scope=` changes that, see

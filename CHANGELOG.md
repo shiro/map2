@@ -151,6 +151,8 @@ These changes can break 2.x scripts:
   destination is most likely a mistake: a bare key name (`"esc"` types e-s-c, use `"{esc}"`), a bare
   virtual name (`"%launch"`, use `"{%launch}"`) or a modifier combination (`"^c"` types ^ and c, use
   `map_key()`). TextMapper doesn't warn.
+- A Reader whose filter matches no device when it is created logs a warning (it still waits for the
+  device to be plugged in), so a wrong path or name no longer looks like a script that does nothing.
 
 ### Fixed
 

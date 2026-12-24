@@ -437,6 +437,15 @@ impl Reader {
                 }
                 return Err(err);
             }
+            if scan.opened == 0 && scan.errors.is_empty() {
+                // the most common setup mistake (wrong path or name) would otherwise look like a script that
+                // does nothing; still valid for devices that are plugged in later
+                crate::logging::warn(format!(
+                    "Reader '{}': no input device matches the filter yet; waiting for one to be plugged in (see \
+                     map2.list_devices() for the devices and their names)",
+                    inner.name
+                ));
+            }
             for err in scan.errors {
                 crate::logging::warn(format!("Reader '{}': {err}", inner.name));
             }
