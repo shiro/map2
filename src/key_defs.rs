@@ -1,5 +1,5 @@
-use evdev_rs::enums::{EventCode, EV_SYN};
 use evdev_rs::TimeVal;
+use evdev_rs::enums::{EV_SYN, EventCode};
 
 use crate::*;
 
@@ -8,7 +8,7 @@ pub const INPUT_EV_DUMMY_TIME: TimeVal = TimeVal { tv_sec: 0, tv_usec: 0 };
 pub static SYN_REPORT: EvdevInputEvent =
     EvdevInputEvent { event_code: EventCode::EV_SYN(EV_SYN::SYN_REPORT), value: 0, time: INPUT_EV_DUMMY_TIME };
 
-pub static ALL_KEYS: &'static [evdev_rs::enums::EV_KEY] = &[
+pub static ALL_KEYS: &[evdev_rs::enums::EV_KEY] = &[
     KEY_RESERVED,
     KEY_ESC,
     KEY_1,
@@ -444,7 +444,7 @@ pub static ALL_KEYS: &'static [evdev_rs::enums::EV_KEY] = &[
     // KEY_MAX,
 ];
 
-pub static ALL_BUTTONS: &'static [evdev_rs::enums::EV_KEY] = &[
+pub static ALL_BUTTONS: &[evdev_rs::enums::EV_KEY] = &[
     BTN_0,
     BTN_1,
     BTN_2,
@@ -555,12 +555,12 @@ pub static ALL_BUTTONS: &'static [evdev_rs::enums::EV_KEY] = &[
     BTN_TRIGGER_HAPPY40,
 ];
 
-pub static ALL_REL: &'static [evdev_rs::enums::EV_REL] = &[
+pub static ALL_REL: &[evdev_rs::enums::EV_REL] = &[
     REL_X, REL_Y, REL_Z, REL_RX, REL_RY, REL_RZ, REL_HWHEEL, REL_DIAL, REL_WHEEL, REL_MISC,
     // REL_MAX,
 ];
 
-pub static ALL_ABS: &'static [evdev_rs::enums::EV_ABS] = &[
+pub static ALL_ABS: &[evdev_rs::enums::EV_ABS] = &[
     ABS_X,
     ABS_Y,
     ABS_Z,
@@ -605,36 +605,270 @@ pub static ALL_ABS: &'static [evdev_rs::enums::EV_ABS] = &[
     // ABS_MAX,
 ];
 
-lazy_static! {
-    pub(crate) static ref KEY_ALIAS_TABLE: HashMap<&'static str, (Key, KeyModifierFlags)> = {
-        use evdev_rs::enums::EV_KEY::*;
+/// Extra human-friendly key names (beyond the evdev names, which always work with or without the `key_` prefix).
+/// Names are matched case-insensitively, and `_`/`-` are ignored (`Page-Down` == `page_down` == `pagedown`).
+/// Modifier names come from [`crate::modifier::HARDWARE_MODIFIERS`] and [`crate::modifier::MODIFIER_KINDS`]
+/// (side-less names such as `ctrl` resolve to the left key).
+pub static KEY_ALIASES: &[(&str, evdev_rs::enums::EV_KEY)] = &[
+    ("escape", KEY_ESC),
+    ("return", KEY_ENTER),
+    ("del", KEY_DELETE),
+    ("ins", KEY_INSERT),
+    ("pgup", KEY_PAGEUP),
+    ("page_up", KEY_PAGEUP),
+    ("pgdn", KEY_PAGEDOWN),
+    ("page_down", KEY_PAGEDOWN),
+    ("bksp", KEY_BACKSPACE),
+    ("caps", KEY_CAPSLOCK),
+    ("print_screen", KEY_SYSRQ),
+    ("prtsc", KEY_SYSRQ),
+    ("kp_0", KEY_KP0),
+    ("kp_1", KEY_KP1),
+    ("kp_2", KEY_KP2),
+    ("kp_3", KEY_KP3),
+    ("kp_4", KEY_KP4),
+    ("kp_5", KEY_KP5),
+    ("kp_6", KEY_KP6),
+    ("kp_7", KEY_KP7),
+    ("kp_8", KEY_KP8),
+    ("kp_9", KEY_KP9),
+    ("keypad_0", KEY_KP0),
+    ("keypad_1", KEY_KP1),
+    ("keypad_2", KEY_KP2),
+    ("keypad_3", KEY_KP3),
+    ("keypad_4", KEY_KP4),
+    ("keypad_5", KEY_KP5),
+    ("keypad_6", KEY_KP6),
+    ("keypad_7", KEY_KP7),
+    ("keypad_8", KEY_KP8),
+    ("keypad_9", KEY_KP9),
+    ("left_brace", KEY_LEFTBRACE),
+    ("right_brace", KEY_RIGHTBRACE),
+];
 
-        let mut m = HashMap::new();
-        m.insert("ALT", (KEY_LEFTALT.into(), KeyModifierFlags::new()));
-        m.insert("CTRL", (KEY_LEFTCTRL.into(), KeyModifierFlags::new()));
-        m.insert("ESCAPE", (KEY_ESC.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_0", (KEY_KP0.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_1", (KEY_KP1.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_2", (KEY_KP2.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_3", (KEY_KP3.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_4", (KEY_KP4.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_5", (KEY_KP5.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_6", (KEY_KP6.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_7", (KEY_KP7.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_8", (KEY_KP8.into(), KeyModifierFlags::new()));
-        m.insert("KEYPAD_9", (KEY_KP9.into(), KeyModifierFlags::new()));
-        m.insert("LEFT_ALT", (KEY_LEFTALT.into(), KeyModifierFlags::new()));
-        m.insert("LEFT_CTRL", (KEY_RIGHTCTRL.into(), KeyModifierFlags::new()));
-        m.insert("LEFT_SHIFT", (KEY_LEFTSHIFT.into(), KeyModifierFlags::new()));
-        m.insert("META", (KEY_LEFTMETA.into(), KeyModifierFlags::new()));
-        m.insert("PAGE_DOWN", (KEY_PAGEDOWN.into(), KeyModifierFlags::new()));
-        m.insert("PAGE_UP", (KEY_PAGEUP.into(), KeyModifierFlags::new()));
-        m.insert("RIGHT_ALT", (KEY_RIGHTALT.into(), KeyModifierFlags::new()));
-        m.insert("RIGHT_BRACE", (KEY_RIGHTBRACE.into(), KeyModifierFlags::new()));
-        m.insert("LEFT_BRACE", (KEY_LEFTBRACE.into(), KeyModifierFlags::new()));
-        m.insert("RIGHT_CTRL", (KEY_RIGHTCTRL.into(), KeyModifierFlags::new()));
-        m.insert("RIGHT_SHIFT", (KEY_RIGHTSHIFT.into(), KeyModifierFlags::new()));
-        m.insert("SHIFT", (KEY_LEFTSHIFT.into(), KeyModifierFlags::new()));
-        m
+/// Every EV_KEY code known to evdev with its evdev name (`"KEY_A"`, `"BTN_LEFT"`).
+pub fn all_ev_keys() -> impl Iterator<Item = (evdev_rs::enums::EV_KEY, String)> {
+    (0..0x300u32)
+        .filter_map(evdev_rs::enums::int_to_ev_key)
+        .filter(|k| !format!("{k:?}").ends_with("_MAX"))
+        .map(|k| (k, format!("{k:?}")))
+}
+
+/// All alias names (not evdev names) with their key, in a stable order: modifiers first, then [`KEY_ALIASES`].
+pub fn key_alias_list() -> Vec<(&'static str, Key)> {
+    use crate::modifier::{HARDWARE_MODIFIERS, MODIFIER_KINDS};
+    let mut out = vec![];
+    for hw in HARDWARE_MODIFIERS.iter() {
+        for name in hw.names {
+            out.push((*name, Key::from(hw.key)));
+        }
+    }
+    for kind in MODIFIER_KINDS.iter() {
+        for name in kind.names {
+            out.push((*name, kind.kind.left().key()));
+        }
+    }
+    for (name, key) in KEY_ALIASES {
+        out.push((*name, Key::from(*key)));
+    }
+    out
+}
+
+/// Normalized name -> key. Contains the evdev names (with and without the `key_` prefix) and all aliases.
+pub(crate) static KEY_NAME_TABLE: std::sync::LazyLock<HashMap<String, Key>> = std::sync::LazyLock::new(|| {
+    use crate::modifier::normalize_name;
+    let mut m = HashMap::new();
+    for (key, name) in all_ev_keys() {
+        let key = Key::from(key);
+        let norm = normalize_name(&name);
+        if let Some(short) = norm.strip_prefix("key") {
+            m.entry(short.to_string()).or_insert(key);
+        }
+        m.entry(norm).or_insert(key);
+    }
+    for (name, key) in key_alias_list() {
+        m.insert(normalize_name(name), key);
+    }
+    m
+});
+
+/// Resolves a key name (evdev name or alias). Case-insensitive; `_` and `-` are ignored. Does not consult the
+/// keyboard layout (single characters are resolved through xkb by the parser before this is tried).
+pub fn key_from_name(name: &str) -> Option<Key> {
+    KEY_NAME_TABLE.get(&crate::modifier::normalize_name(name)).copied()
+}
+
+/// Up to `n` known key names close to `name` (edit distance), for error messages.
+pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
+    use crate::modifier::normalize_name;
+    let norm = normalize_name(name);
+    if norm.is_empty() {
+        return vec![];
+    }
+    let mut candidates: Vec<(usize, String)> = vec![];
+    let mut push = |display: String| {
+        let d = levenshtein(&norm, &normalize_name(&display));
+        let max = (norm.chars().count() / 3).max(1) + 1;
+        if d <= max && !candidates.iter().any(|(_, c)| c == &display) {
+            candidates.push((d, display));
+        }
     };
+    for (alias, _) in key_alias_list() {
+        push(alias.to_string());
+    }
+    for (_, name) in all_ev_keys() {
+        let lower = name.to_lowercase();
+        push(lower.strip_prefix("key_").map(|s| s.to_string()).unwrap_or(lower));
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
+    candidates.into_iter().take(n).map(|(_, s)| s).collect()
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// JSON dump of the key table for the docs (`ValidKeysTable`): a list of
+/// `{"evdev": "KEY_A", "code": 30, "name": "a", "aliases": [...]}`, `name` being [`Key::canonical_name`].
+pub fn key_table_json() -> String {
+    let aliases = key_alias_list();
+    let entries: Vec<serde_json::Value> = all_ev_keys()
+        .map(|(key, evdev)| {
+            let k = Key::from(key);
+            let canonical = k.canonical_name();
+            let mut names: Vec<String> = aliases
+                .iter()
+                .filter(|(_, ak)| *ak == k)
+                .map(|(n, _)| n.to_string())
+                .filter(|n| *n != canonical)
+                .collect();
+            names.dedup();
+            serde_json::json!({ "evdev": evdev, "code": key as u32, "name": canonical, "aliases": names })
+        })
+        .collect();
+    serde_json::to_string_pretty(&entries).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modifier::normalize_name;
+
+    #[test]
+    fn evdev_names_do_not_collide_after_normalization() {
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for (_, name) in all_ev_keys() {
+            let norm = normalize_name(&name);
+            if let Some(prev) = seen.insert(norm.clone(), name.clone()) {
+                panic!("{prev} and {name} both normalize to {norm}");
+            }
+        }
+        // short forms (without key_) must not collide with other keys either
+        for (key, name) in all_ev_keys() {
+            if let Some(short) = normalize_name(&name).strip_prefix("key") {
+                if let Some(other) = seen.get(short) {
+                    panic!("short name of {name} collides with {other}");
+                }
+                assert_eq!(key_from_name(short), Some(Key::from(key)), "{name}");
+            }
+            assert_eq!(key_from_name(&name), Some(Key::from(key)), "{name}");
+        }
+    }
+
+    #[test]
+    fn aliases_resolve_to_their_key() {
+        for (alias, key) in key_alias_list() {
+            assert_eq!(key_from_name(alias), Some(key), "{alias}");
+            // an alias must not shadow a different evdev key
+            let norm = normalize_name(alias);
+            for (ev, name) in all_ev_keys() {
+                let n = normalize_name(&name);
+                if n == norm || n.strip_prefix("key") == Some(norm.as_str()) {
+                    assert_eq!(Key::from(ev), key, "alias {alias} shadows {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn specific_aliases() {
+        use evdev_rs::enums::EV_KEY::*;
+        let cases: &[(&str, evdev_rs::enums::EV_KEY)] = &[
+            ("LEFT_CTRL", KEY_LEFTCTRL),
+            ("left_ctrl", KEY_LEFTCTRL),
+            ("left-ctrl", KEY_LEFTCTRL),
+            ("lctrl", KEY_LEFTCTRL),
+            ("right_ctrl", KEY_RIGHTCTRL),
+            ("left_shift", KEY_LEFTSHIFT),
+            ("right_shift", KEY_RIGHTSHIFT),
+            ("left_alt", KEY_LEFTALT),
+            ("right_alt", KEY_RIGHTALT),
+            ("altgr", KEY_RIGHTALT),
+            ("left_meta", KEY_LEFTMETA),
+            ("right_meta", KEY_RIGHTMETA),
+            ("super", KEY_LEFTMETA),
+            ("win", KEY_LEFTMETA),
+            ("meta", KEY_LEFTMETA),
+            ("ctrl", KEY_LEFTCTRL),
+            ("control", KEY_LEFTCTRL),
+            ("shift", KEY_LEFTSHIFT),
+            ("alt", KEY_LEFTALT),
+            ("return", KEY_ENTER),
+            ("enter", KEY_ENTER),
+            ("del", KEY_DELETE),
+            ("delete", KEY_DELETE),
+            ("ins", KEY_INSERT),
+            ("pgup", KEY_PAGEUP),
+            ("PgDn", KEY_PAGEDOWN),
+            ("page_down", KEY_PAGEDOWN),
+            ("kp_1", KEY_KP1),
+            ("kp1", KEY_KP1),
+            ("KEYPAD_9", KEY_KP9),
+            ("esc", KEY_ESC),
+            ("escape", KEY_ESC),
+            ("btn_left", BTN_LEFT),
+            ("BTN_FORWARD", BTN_FORWARD),
+            ("key_a", KEY_A),
+            ("f13", KEY_F13),
+        ];
+        for (name, key) in cases {
+            assert_eq!(key_from_name(name), Some(Key::from(*key)), "{name}");
+        }
+        assert_eq!(key_from_name("notakey"), None);
+    }
+
+    #[test]
+    fn canonical_names_round_trip() {
+        for (key, _) in all_ev_keys() {
+            let k = Key::from(key);
+            assert_eq!(key_from_name(&k.canonical_name()), Some(k), "{}", k.canonical_name());
+        }
+    }
+
+    #[test]
+    fn suggestions() {
+        let s = suggest_key_names("pagedwn", 3);
+        assert!(s.iter().any(|x| normalize_name(x) == "pagedown"), "{s:?}");
+        let s = suggest_key_names("lft_ctrl", 3);
+        assert!(s.iter().any(|x| x == "left_ctrl"), "{s:?}");
+    }
+
+    /// Writes the docs key table: `MAP2_KEY_TABLE_JSON=/path/keys.json cargo test key_table_json_dump -- --ignored`
+    #[test]
+    #[ignore]
+    fn key_table_json_dump() {
+        let path = std::env::var("MAP2_KEY_TABLE_JSON").expect("set MAP2_KEY_TABLE_JSON");
+        std::fs::write(path, key_table_json()).unwrap();
+    }
 }

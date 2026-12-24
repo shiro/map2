@@ -27,13 +27,27 @@ impl TransformerParams {
 }
 
 impl Default for TransformerParams {
+    /// `pc105`/`us`, overridden by the standard `XKB_DEFAULT_MODEL`, `XKB_DEFAULT_LAYOUT`, `XKB_DEFAULT_VARIANT` and
+    /// `XKB_DEFAULT_OPTIONS` environment variables when they are set and non-empty.
     fn default() -> Self {
-        Self { model: "pc105".to_string(), layout: "us".to_string(), variant: None, options: None }
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        Self {
+            model: env("XKB_DEFAULT_MODEL").unwrap_or_else(|| "pc105".to_string()),
+            layout: env("XKB_DEFAULT_LAYOUT").unwrap_or_else(|| "us".to_string()),
+            variant: env("XKB_DEFAULT_VARIANT"),
+            options: env("XKB_DEFAULT_OPTIONS"),
+        }
     }
 }
 
 pub struct XKBTransformerRegistry {
     registry: Mutex<HashMap<TransformerParams, Weak<XKBTransformer>>>,
+}
+
+impl Default for XKBTransformerRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl XKBTransformerRegistry {
@@ -43,7 +57,7 @@ impl XKBTransformerRegistry {
 
     pub fn get(&self, params: &TransformerParams) -> Result<Arc<XKBTransformer>> {
         let mut registry = self.registry.lock().unwrap();
-        let res = registry.get(&params);
+        let res = registry.get(params);
 
         match res {
             Some(f) => match f.upgrade() {
@@ -73,6 +87,5 @@ impl XKBTransformerRegistry {
     }
 }
 
-lazy_static! {
-    pub static ref XKB_TRANSFORMER_REGISTRY: XKBTransformerRegistry = XKBTransformerRegistry::new();
-}
+pub static XKB_TRANSFORMER_REGISTRY: std::sync::LazyLock<XKBTransformerRegistry> =
+    std::sync::LazyLock::new(XKBTransformerRegistry::new);

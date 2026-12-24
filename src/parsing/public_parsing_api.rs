@@ -1,56 +1,34 @@
-use crate::xkb::XKBTransformer;
+use anyhow::{Result, anyhow};
 use evdev_rs::enums::EV_ABS;
-use itertools::Itertools;
-use nom::combinator::all_consuming;
 
-use super::*;
+use super::error::KeyParseError;
+use super::key_action::ParsedKeyAction;
+use super::parser::{parse_abs_axis, parse_sequence, parse_single};
+use crate::key_primitives::Key;
+use crate::xkb::XKBTransformer;
 
-fn format_err(err: NomErr<CustomError<&str>>, input: &str, pos: usize) -> Error {
-    match err {
-        NomErr::Error(err) => {
-            if err.expected.len() > 0 {
-                anyhow!("{}\n{: >pos$}^ expected one of: {}", input, "", err.expected.iter().unique().join(", "))
-            } else {
-                anyhow!("{}\n{: >pos$}^ failed here", input, "",)
-            }
-        }
-        _ => anyhow!("failed to parse key mapping value"),
-    }
-}
-
+/// Parses exactly one key action with an optional modifier prefix (mapping sources, `map_key`).
+/// Errors are [`super::ParseFailure`]s (downcastable from the returned `anyhow::Error`).
 pub fn parse_key_action_with_mods(raw: &str, transformer: Option<&XKBTransformer>) -> Result<ParsedKeyAction> {
-    let (rest, from) = single_key_action_utf_with_flags_utf(transformer)(raw).map_err(|err| format_err(err, raw, 0))?;
-
-    if !rest.is_empty() {
-        return Err(anyhow!("expected exactly 1 key action from input '{}'", raw));
-    }
-
-    Ok(from)
+    Ok(parse_single(raw, transformer)?.0)
 }
 
+/// Parses a key sequence (`send()`, mapping destinations).
 pub fn parse_key_sequence(raw: &str, transformer: Option<&XKBTransformer>) -> Result<Vec<ParsedKeyAction>> {
-    let (rest, (res, last_err)) = key_sequence_utf(transformer)(raw).map_err(|err| format_err(err, raw, 0))?;
-
-    if !rest.is_empty() {
-        return Err(format_err(NomErr::Error(last_err), raw, raw.len() - rest.len()));
-    }
-
-    Ok(res)
+    Ok(parse_sequence(raw, transformer)?)
 }
 
+/// Parses a single plain key (`"a"`, `"tab"`, `"{tab}"`). Modifier flags and states are rejected; the whole input
+/// must be consumed. Modifiers implied by the layout (`"A"` is shift+a) are dropped.
 pub fn parse_key(raw: &str, transformer: Option<&XKBTransformer>) -> Result<Key> {
-    let (rest, ((key, flags))) = key_utf(transformer)(raw).map_err(|err| format_err(err, raw, 0))?;
-
-    // if !rest.is_empty() {
-    //     return Err(
-    //         format_err(NomErr::Error(last_err), raw, raw.len() - rest.len())
-    //     );
-    // }
-    // TODO errr handling
-
-    Ok(key)
+    let (action, has_prefix) = parse_single(raw, transformer)?;
+    match action {
+        ParsedKeyAction::KeyClickAction(action) if !has_prefix => Ok(action.key),
+        _ => Err(super::ParseFailure { input: raw.to_string(), pos: 0, error: KeyParseError::NotAPlainKey }.into()),
+    }
 }
 
+/// Parses an absolute axis name such as `"X"` or `"MT_POSITION_X"` (case-insensitive, `ABS_` prefix optional).
 pub fn parse_abs_tag(input: &str) -> Result<EV_ABS> {
-    all_consuming(abs_tag)(input).map(|(_, x)| x).map_err(|_| anyhow!("invalid input"))
+    parse_abs_axis(input).ok_or_else(|| anyhow!("invalid absolute axis '{input}'"))
 }
