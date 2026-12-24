@@ -13,13 +13,17 @@ Want to remap your input devices like keyboards, mice, controllers and more?
 There's nothing you can't remap with **map2**!
 
 - 🖱️ **Remap keys, mouse events, controllers, pedals, and more!**
-- 🔧  **Highly configurable**, using Python
+- 🔧  **Highly configurable**, using Python: combos, custom modifiers and layers (with virtual keys and
+  modifiers shared between mappers), dual-role keys, chords, hotstrings, per-application mappings
+- 🔒 **No stuck keys**: releases always follow presses, also when mappings change, devices are unplugged
+  or the script exits; devices are picked up again when plugged back in
+- 🧪 **Testable**: `map2.testing` runs your mappings against fake devices, no real input needed
 - 🚀 **Blazingly fast**, written in Rust
 - 📦 **Tiny install size** (around 5Mb), almost no dependencies
 - ❤️ **Open source**, made with love
 
-Visit our [official documentation](https://shiro.github.io/map2/en/basics/introduction)
-for the full feature list and API.
+Visit the [official documentation](https://shiro.github.io/map2/) for guides, examples and the full API.
+Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgrading/from-2x/).
 
 ---
 
@@ -38,24 +42,25 @@ The easiest way is to use `pip`:
 pip install map2   # Python 3.10 or newer
 ```
 
-For more, check out the [Install documentation](https://shiro.github.io/map2/en/basics/install/).
-
-After installing, please read the
-[Getting started documentation](https://shiro.github.io/map2/en/basics/getting-started).
+For permissions and other ways to install, see [Installation](https://shiro.github.io/map2/getting-started/installation/),
+then write [your first script](https://shiro.github.io/map2/getting-started/first-script/).
 
 ## Example
 
 ```python
 import map2
 
-# readers intercept all keyboard inputs and forward them
+# readers grab input devices and forward their events
 reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
-# mappers change inputs, you can also chain multiple mappers!
+# mappers change events, you can also chain multiple mappers!
 mapper = map2.Mapper()
-# writers create new virtual devices we can write into
-writer = map2.Writer(clone_from = "/dev/input/by-id/my-keyboard")
+# writers create a virtual device that the desktop reads from
+writer = map2.Writer(clone_from=reader)
 # finally, link nodes to control the event flow
 map2.link([reader, mapper, writer])
+
+# capslock acts as escape
+mapper.map("capslock", "{esc}")
 
 # map the "a" key to "B"
 mapper.map("a", "B")
@@ -77,6 +82,9 @@ def custom_function(key, state):
   return "{ctrl down}a{ctrl up}"
 
 mapper.map("d", custom_function)
+
+# run until Ctrl+C; held keys are released and devices ungrabbed on exit
+map2.wait()
 ```
 
 ## Build from source
@@ -94,6 +102,9 @@ maturin develop
 
 While the virtual environment is activated, all scripts ran from this terminal
 will use the newly built version of map2.
+
+`./test.sh` runs the Rust tests and the pytest suite (including every example in the docs) against
+in-memory devices; no real input devices are touched. On NixOS, run it inside `nix-shell`.
 
 
 ## Contributing
