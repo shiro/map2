@@ -577,8 +577,9 @@ class Device:
             DeviceError: Opening or grabbing failed (subclass by errno).
             BackendUnavailable: Input devices can't be listed.
         """
-    def pressed_keys(self) -> list[str]:
-        """Keys currently held on the device (forwarded or not), e.g. ["left_ctrl", "a"]."""
+    @property
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys currently held on the device (forwarded or not), canonical names, e.g. ``frozenset({"left_ctrl", "a"})``."""
     def is_pressed(self, key: str) -> bool:
         """Whether ``key`` is held on the device.
 
@@ -635,8 +636,9 @@ class Device:
         """
     def unlink_to_all(self) -> None:
         """Remove all outgoing links."""
+    @property
     def next(self) -> list[DestinationNode]:
-        """The nodes this device is linked to."""
+        """The nodes this device is linked to (a new list; change links with :meth:`link_to`/:meth:`unlink_to`)."""
 
 @final
 class Reader:
@@ -693,6 +695,15 @@ class Reader:
     @property
     def closed(self) -> bool:
         """Whether ``close()`` was called (or map2 shut down)."""
+    @property
+    def name(self) -> str:
+        """The node name (``node_name=``, or an automatic one)."""
+    @property
+    def next(self) -> list[DestinationNode]:
+        """The nodes this reader is linked to (a new list; change links with :meth:`link_to`/:meth:`unlink_to`)."""
+    @property
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys currently held on any of the reader's devices (canonical names)."""
     def on_connect(self, handler: Callable[[Device], object] | None) -> None:
         """Sets the callback for devices that connect.
 
@@ -734,10 +745,6 @@ class Reader:
         """
     def unlink_all(self) -> None:
         """Remove all links (same as :meth:`unlink_to_all`)."""
-    def name(self) -> str:
-        """The node name (``node_name=``, or an automatic one)."""
-    def next(self) -> list[DestinationNode]:
-        """The nodes this reader is linked to."""
     def send(self, val: str) -> None:
         """Emit a key sequence on this reader's output, as if a device sent it.
 
@@ -745,8 +752,6 @@ class Reader:
             ParseError: Invalid key sequence.
             NodeClosed: The reader was closed.
         """
-    def pressed_keys(self) -> list[str]:
-        """Keys currently held on any of the reader's devices."""
     def is_pressed(self, key: str) -> bool:
         """Whether ``key`` is held on any of the reader's devices.
 
@@ -809,6 +814,12 @@ class Watcher:
     @property
     def devices(self) -> list[DeviceInfo]:
         """The matching devices currently present (``DeviceInfo`` objects)."""
+    @property
+    def name(self) -> str:
+        """The watcher's name (``node_name=``, or an automatic one)."""
+    @property
+    def closed(self) -> bool:
+        """Whether ``close()`` was called (or map2 shut down)."""
     def on_connect(self, handler: Callable[[DeviceInfo], object] | None) -> None:
         """Sets the callback for devices that connect (and calls it right away for devices already present).
 
@@ -823,8 +834,6 @@ class Watcher:
         Raises:
             TypeError: ``handler`` is neither callable nor None.
         """
-    def name(self) -> str:
-        """The watcher's name (``node_name=``, or an automatic one)."""
     def close(self) -> None:
         """Stops watching. Idempotent."""
 
@@ -890,6 +899,15 @@ class _MapperBase:
     @property
     def output_keys(self) -> frozenset[str]:
         """Keys this node currently holds down on its output (canonical names)."""
+    @property
+    def name(self) -> str:
+        """The node name (``name=``, or an automatic one)."""
+    @property
+    def next(self) -> list[DestinationNode]:
+        """The nodes this node is linked to (a new list; change links with :meth:`link_to`/:meth:`unlink_to`)."""
+    @property
+    def prev(self) -> list[SourceNode]:
+        """The nodes linked to this node (a new list; change links with :meth:`link_from`/:meth:`unlink_from`)."""
     def link_to(self, target: DestinationNode) -> None:
         """Link this node's output to ``target``.
 
@@ -936,12 +954,6 @@ class _MapperBase:
             TypeError: ``target`` is not a mapper.
             ValueError: The insertion would create a cycle.
         """
-    def name(self) -> str:
-        """The node name (``name=``, or an automatic one)."""
-    def next(self) -> list[DestinationNode]:
-        """The nodes this node is linked to."""
-    def prev(self) -> list[SourceNode]:
-        """The nodes linked to this node."""
     def send(self, val: str) -> None:
         """Feed a key sequence into this node's input, as if it came from upstream (it goes through the mappings).
 
@@ -1356,11 +1368,17 @@ class Writer:
             RuntimeError: The virtual device can't be created, or invalid keyboard layout.
         """
     @property
-    def pressed_keys(self) -> list[str]:
-        """Keys currently held on the output device, e.g. ``["left_ctrl", "a"]``."""
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys currently held on the output device (canonical names), e.g. ``frozenset({"left_ctrl", "a"})``."""
     @property
     def closed(self) -> bool:
         """Whether the writer was closed."""
+    @property
+    def name(self) -> str:
+        """The node name (``name=``, or an automatic one)."""
+    @property
+    def prev(self) -> list[SourceNode]:
+        """The nodes linked to this writer (a new list; change links with :meth:`link_from`/:meth:`unlink_from`)."""
     def link_from(self, target: SourceNode) -> None:
         """Link ``target``'s output to this writer.
 
@@ -1378,10 +1396,6 @@ class Writer:
         """Remove all incoming links."""
     def unlink_all(self) -> None:
         """Remove all links (same as :meth:`unlink_from_all`)."""
-    def name(self) -> str:
-        """The node name."""
-    def prev(self) -> list[SourceNode]:
-        """The nodes linked to this writer."""
     def send(self, val: str) -> None:
         """Write a key sequence to the virtual device.
 

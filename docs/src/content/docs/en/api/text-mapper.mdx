@@ -69,6 +69,7 @@ only while no ctrl/alt/meta is held, and Delete or navigation keys reset it.
 
 ### State and control
 
-`state()` (includes the typed-text buffer), `modifiers`, `pressed_keys`, `output_keys`, `is_held()`, `press()`,
-`release()`, `tap()`, `reset()`, `release_all()`, `sync()`, `clear_mappings()`, `snapshot()`,
-`send()` and `send_after()` work as for [Mapper](/map2/en/api/mapper#state-and-control).
+The properties `modifiers`, `pressed_keys`, `output_keys`, `name`, `next`, `prev` and the methods
+`state()` (includes the typed-text buffer, `state().buffer`), `is_held()`, `press()`, `release()`,
+`tap()`, `reset()`, `release_all()`, `sync()`, `clear_mappings()`, `snapshot()`, `send()` and
+`send_after()` work as for [Mapper](/map2/en/api/mapper#state-and-control).

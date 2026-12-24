@@ -406,11 +406,6 @@ fn active() -> bool {
 
 // ---- fake input devices ----------------------------------------------------------------------------------
 
-fn key_name(code: u16) -> String {
-    let ev = EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &evdev_rs::util::int_to_event_code(1, code as u32), 1);
-    notation::render_one(&ev).trim_start_matches('+').to_string()
-}
-
 /// A fake input device plugged into the session's in-memory device hub (see ``add_device()``).
 #[pyclass(module = "map2.testing", frozen)]
 pub struct FakeDevice {
@@ -439,10 +434,10 @@ impl FakeDevice {
     fn info(&self, py: Python) -> PyResult<PyObject> {
         crate::device::py::DeviceInfoPy::new_py(py, self.dev.info.clone())
     }
-    /// Keys the device reports as held (evdev names without ``KEY_``, lowercase).
+    /// Keys the device reports as held (canonical names).
     #[getter]
-    fn pressed_keys(&self) -> Vec<String> {
-        self.dev.pressed().into_iter().map(key_name).collect()
+    fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
+        crate::device::py::key_name_set(py, self.dev.pressed())
     }
     /// Whether some reader holds an exclusive grab.
     #[getter]

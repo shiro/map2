@@ -54,7 +54,7 @@ fn wrong_node(target: &PyBound<PyAny>, what: &str) -> PyErr {
 fn link_name(obj: &PyObject) -> String {
     Python::with_gil(|py| {
         obj.bind(py)
-            .call_method0("name")
+            .getattr("name")
             .and_then(|n| n.extract::<String>())
             .unwrap_or_else(|_| crate::conversions::get_py_type(obj.bind(py)))
     })

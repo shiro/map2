@@ -39,6 +39,12 @@ pub fn key_name(code: u16) -> String {
     }
 }
 
+/// A `frozenset[str]` of canonical key names for evdev key codes.
+pub fn key_name_set(py: Python, codes: impl IntoIterator<Item = u16>) -> PyResult<PyObject> {
+    let names: Vec<String> = codes.into_iter().map(key_name).collect();
+    Ok(pyo3::types::PyFrozenSet::new(py, &names)?.into_any().unbind())
+}
+
 /// Parses a key name for `is_pressed()`.
 pub fn parse_key_code(name: &str) -> PyResult<u16> {
     let key = crate::key_defs::key_from_name(name).ok_or_else(|| {
@@ -517,9 +523,10 @@ impl DevicePy {
         self.shared().source.0
     }
 
-    /// Keys currently held on the device (forwarded or not), e.g. ["left_ctrl", "a"].
-    fn pressed_keys(&self) -> Vec<String> {
-        self.shared().pressed_keys().into_iter().map(key_name).collect()
+    /// Keys currently held on the device (forwarded or not, canonical names), e.g. frozenset({"left_ctrl", "a"}).
+    #[getter]
+    fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
+        key_name_set(py, self.shared().pressed_keys())
     }
 
     /// Whether `key` is held on the device.
@@ -608,6 +615,7 @@ impl DevicePy {
     }
 
     /// The nodes this device is linked to.
+    #[getter]
     fn next(&self, py: Python) -> Vec<PyObject> {
         self.link.next().into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
     }

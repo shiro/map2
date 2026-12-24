@@ -187,6 +187,30 @@ bool
 
 Whether `close()` was called.
 
+### name
+
+```
+str
+```
+
+The node name (`node_name=`, or an automatic one).
+
+### pressed_keys
+
+```
+frozenset[str]
+```
+
+Keys held on any of the devices, e.g. `frozenset({"left_ctrl", "a"})`.
+
+### next
+
+```
+list[Node]
+```
+
+The nodes this reader is linked to (a new list each time).
+
 
 ## Methods
 
@@ -207,10 +231,6 @@ Return `False` to reject the device: it is closed and ungrabbed. `None` removes 
 Calls `callback(device)` after a device was unplugged (or the reader closed). The releases for its
 held keys have already been sent, and `device.connected` is `False`. `None` removes the callback.
 
-### pressed_keys()
-
-Keys held on any of the devices, e.g. `["left_ctrl", "a"]`.
-
 ### is_pressed(key)
 
 Whether `key` is held on any of the devices.
@@ -229,6 +249,6 @@ forwarded as held are released first. Events keep flowing to the linked nodes.
 Stops reading: releases keys held on the devices, ungrabs and closes them and stops watching for new
 devices. Safe to call more than once.
 
-### link_to(node), unlink_to(node), unlink_to_all(), insert_after(node), next()
+### link_to(node), unlink_to(node), unlink_to_all(), insert_after(node)
 
 See [Routing](/map2/en/basics/routing). Links apply to all current and future devices.

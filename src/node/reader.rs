@@ -20,7 +20,7 @@ use super::*;
 use crate::conversions::{check_kwargs, extract_with_error};
 use crate::device::backend::{self, HotplugEvent, InputBackend};
 use crate::device::matcher::{self, DeviceFilter};
-use crate::device::py::{DevicePy, key_name};
+use crate::device::py::DevicePy;
 use crate::device::reading::{self, DeviceShared, DeviceTask, EndReason, GrabMode};
 use crate::event::InputEvent;
 use crate::python::*;
@@ -482,11 +482,13 @@ impl Reader {
     }
 
     /// The node name (`node_name=`).
+    #[getter]
     pub fn name(&self) -> String {
         self.inner.name.clone()
     }
 
     /// The nodes this reader is linked to.
+    #[getter]
     pub fn next(&self, py: Python) -> Vec<PyObject> {
         self.link.next().into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
     }
@@ -513,13 +515,14 @@ impl Reader {
         self.inner.device_objects(py)
     }
 
-    /// Keys currently held on any of the reader's devices.
-    pub fn pressed_keys(&self) -> Vec<String> {
+    /// Keys currently held on any of the reader's devices (canonical names).
+    #[getter]
+    pub fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
         let mut keys: std::collections::BTreeSet<u16> = Default::default();
         for d in self.inner.device_shared() {
             keys.extend(d.pressed_keys());
         }
-        keys.into_iter().map(key_name).collect()
+        crate::device::py::key_name_set(py, keys)
     }
 
     /// Whether `key` is held on any of the reader's devices.

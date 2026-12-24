@@ -124,10 +124,10 @@ does the end of the script.
 ### pressed_keys
 
 ```
-list[str]
+frozenset[str]
 ```
 
-Keys currently held on the virtual device, e.g. `["leftctrl", "a"]`.
+Keys currently held on the virtual device, e.g. `frozenset({"left_ctrl", "a"})`.
 
 ### closed
 
@@ -136,6 +136,22 @@ bool
 ```
 
 Whether the writer was closed.
+
+### name
+
+```
+str
+```
+
+The node name (`name=`, or an automatic one).
+
+### prev
+
+```
+list[Node]
+```
+
+The nodes linked to this writer (a new list each time).
 
 
 ## Methods
@@ -158,6 +174,6 @@ Waits until every queued event is written. Returns `False` on timeout.
 Writes what is queued, releases every held key and removes the virtual device. Safe to call more
 than once. Using the writer afterwards raises [`map2.NodeClosed`](/map2/en/api/errors).
 
-### link_from(node), unlink_from(node), unlink_from_all(), prev()
+### link_from(node), unlink_from(node), unlink_from_all()
 
 See [Routing](/map2/en/basics/routing).

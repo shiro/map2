@@ -183,7 +183,13 @@ keys, ...).
 
 ### modifiers, pressed_keys, output_keys
 
-Frozensets of key names: modifiers held, keys held on the input, keys the node holds on its output.
+Properties; frozensets of canonical key names: modifiers held, keys held on the input, keys the node
+holds on its output.
+
+### name, next, prev
+
+Properties: the node name (`name=`, or an automatic one), the nodes this node is linked to and the
+nodes linked to it (new lists each time).
 
 ### is_held(key, \*, side="input")
 
@@ -208,6 +214,6 @@ Waits until everything queued before the call is processed.
 
 `map2.reset_all(timeout=1.0)` resets every node.
 
-### link_to(node), unlink_to(node), link_from(node), unlink_from(node), insert_before(node), insert_after(node), unlink_all(), next(), prev()
+### link_to(node), unlink_to(node), link_from(node), unlink_from(node), insert_before(node), insert_after(node), unlink_all()
 
 See [Routing](/map2/en/basics/routing).

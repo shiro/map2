@@ -187,8 +187,15 @@ impl Watcher {
     }
 
     /// The node name (`node_name=`).
+    #[getter]
     pub fn name(&self) -> String {
         self.inner.name.clone()
+    }
+
+    /// Whether `close()` was called (or map2 shut down).
+    #[getter]
+    pub fn closed(&self) -> bool {
+        self.inner.closed.load(Ordering::SeqCst)
     }
 
     /// The matching devices currently present (`DeviceInfo` objects).

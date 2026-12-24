@@ -75,6 +75,44 @@ need workarounds for stuck modifiers after unplugging.
   Reader.
 
 
+## Properties and methods
+
+In 3.0 every cheap, read-only piece of state is a **property**, on every class, and every set of keys
+is a `frozenset[str]` of canonical key names (`"left_ctrl"`, `"a"`). Methods are only used when they
+take arguments or do work.
+
+| Property | Classes |
+| --- | --- |
+| `name` | Reader, Watcher, Writer, Mapper, ModifierMapper, ChordMapper, TextMapper, Device, DeviceInfo |
+| `next` (nodes linked from this one) | Reader, Device, mappers |
+| `prev` (nodes linked to this one) | mappers, Writer |
+| `pressed_keys` (`frozenset[str]`) | Reader, Device, Writer, mappers, `NodeState` |
+| `modifiers`, `output_keys` (`frozenset[str]`) | mappers, `NodeState` |
+| `devices` | Reader, Watcher |
+| `closed` | Reader, Writer, Watcher |
+| `connected`, `grabbed`, `info`, `source_id` | Device |
+
+Methods: `is_pressed(key)`, `abs_value(axis)`, `is_held(key, side=)`, `state()` (a consistent
+`NodeState` snapshot), `reset()`, `release_all()`, `sync()`, `grab()`, `ungrab()`, `close()`, `send()`.
+
+```python
+if reader.is_pressed("left_ctrl") and "a" in writer.pressed_keys:
+    print(mapper.name, mapper.next, mapper.modifiers)
+```
+
+If you used a 3.0 pre-release build, these changed without compatibility aliases (drop the
+parentheses):
+
+| Pre-release | 3.0 |
+| --- | --- |
+| `node.name()` (Reader, Watcher, Writer, mappers) | `node.name` |
+| `node.next()` (Reader, Device, mappers) | `node.next` |
+| `node.prev()` (mappers, Writer) | `node.prev` |
+| `reader.pressed_keys()`, `device.pressed_keys()` (`list[str]`) | `reader.pressed_keys`, `device.pressed_keys` (`frozenset[str]`) |
+| `writer.pressed_keys` (`list[str]`) | `writer.pressed_keys` (`frozenset[str]`) |
+| `map2.testing.FakeDevice.pressed_keys` (`list[str]`, names like `"leftctrl"`) | `frozenset[str]` of canonical names (`"left_ctrl"`) |
+
+
 ## Callbacks and mappings
 
 - A Python function mapped to a key is called on **every** key state (down, repeat, up) and receives

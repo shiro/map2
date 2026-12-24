@@ -443,16 +443,19 @@ macro_rules! node_pymethods {
             }
 
             /// The node's name (`name=` constructor argument, or a generated one like "mapper 3").
+            #[getter]
             pub fn name(&self) -> String {
                 self.link.name.clone()
             }
 
             /// The nodes this node sends its output to.
+            #[getter]
             pub fn next(&self, py: Python) -> Vec<PyObject> {
                 self.link.next_links().into_iter().map(|v| v.py_object().clone_ref(py)).collect()
             }
 
             /// The nodes that send their output to this node.
+            #[getter]
             pub fn prev(&self, py: Python) -> Vec<PyObject> {
                 (self.link.clone() as Arc<dyn LinkDst>).prev().into_iter().map(|v| v.py_object().clone_ref(py)).collect()
             }

@@ -14,12 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Grab modes: `Reader(grab="when_idle")` (new default: waits until no key on the device is held,
   so keys held while starting a script no longer get stuck), `grab="immediate"` and `grab=False`
   (read-only: events are not consumed and other programs keep receiving them).
-- `map2.Device` (one open device: `pressed_keys()`, `is_pressed()`, `abs_value()`, `grab()`,
+- `map2.Device` (one open device: `pressed_keys`, `is_pressed()`, `abs_value()`, `grab()`,
   `ungrab()`, `close()`, `send()`, per-device links), `map2.DeviceInfo` and `map2.list_devices()`.
   `Device.open(filter)` opens exactly one device.
 - `Reader` is a live group of Devices: `reader.devices` are Device objects, `on_connect(device)` runs
   before the device's first event (return `False` to reject it), plus `grab()`, `ungrab()`,
-  `pressed_keys()`, `is_pressed()`. Events go to the device's own links and the Reader's links.
+  `pressed_keys`, `is_pressed()`. Events go to the device's own links and the Reader's links.
 - `Reader(filter=...)` accepts a path, a `re.Pattern` (device name), a dict (keys `path`, `name`,
   `phys`, `uniq`, `vendor`, `product`, `bustype`, `kind`, `properties`), a callable
   `(DeviceInfo) -> bool` or a list of these; shortcuts `name=`, `kind=`, `vendor=`, `product=`,
@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Writer(clone_from=...)` accepts a Device or a Reader.
 - `Reader.close()`, `Writer.close()`, `Watcher.close()`, `Window.close()`.
 - `Writer.release_all()`, `Writer.flush()`, `Writer.pressed_keys`, `closed` properties.
+- Read-only node state is exposed as properties on every class: `name` (Reader, Watcher, Writer,
+  mappers), `next` (Reader, Device, mappers), `prev` (mappers, Writer), `pressed_keys` (Reader,
+  Device, Writer, mappers), `modifiers`/`output_keys` (mappers), `closed` (Reader, Writer, Watcher).
+  Key sets are always `frozenset[str]` of canonical key names (`"left_ctrl"`). Methods are kept for
+  calls that take arguments or do work (`is_pressed(key)`, `is_held(key)`, `state()`, `reset()`,
+  ...).
 - Exception hierarchy: `map2.Error`, `ParseError`, `DeviceError` (`DeviceNotFound`,
   `DevicePermissionError`, `DeviceBusy`, `DeviceDisconnected`), `BackendUnavailable`, `NodeClosed`;
   each also subclasses the matching builtin (`ValueError`, `OSError`, `PermissionError`,
@@ -67,6 +73,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diagnostics go through Python's `logging` module (logger `"map2"`).
 - `Window.on("foo", ...)` raises `ValueError`; `Window.off()` actually unsubscribes; deprecated
   window methods emit `DeprecationWarning`.
+- Accessors that were methods in 3.0 pre-release builds are properties now (no compatibility
+  aliases): `name()` → `name`, `next()` → `next`, `prev()` → `prev` (Reader, Watcher, Writer,
+  Device, mappers), `Reader.pressed_keys()`/`Device.pressed_keys()` → `pressed_keys`.
+  `Writer.pressed_keys` and `map2.testing.FakeDevice.pressed_keys` return a `frozenset[str]` of
+  canonical names instead of a `list[str]` (FakeDevice used evdev-style names such as
+  `"leftctrl"`).
 - Python 3.10 or newer is required.
 - Rust edition 2024, pyo3 0.25.
 

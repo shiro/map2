@@ -359,10 +359,6 @@ fn clone_source_path(value: &Bound<PyAny>) -> PyResult<String> {
 const WRITER_KWARGS: &[&str] =
     &["name", "device_name", "capabilities", "clone_from", "model", "layout", "variant", "options"];
 
-fn key_name(code: u16) -> String {
-    crate::device::py::key_name(code)
-}
-
 /// Writes events into a virtual output device
 #[pyclass(module = "map2", weakref)]
 pub struct Writer {
@@ -502,11 +498,13 @@ impl Writer {
     }
 
     /// The node name.
+    #[getter]
     pub fn name(&self) -> String {
         self.shared.name.clone()
     }
 
     /// The nodes linked to this writer.
+    #[getter]
     pub fn prev(&self, py: Python) -> Vec<PyObject> {
         lock(&self.shared.prev)
             .values()
@@ -528,10 +526,11 @@ impl Writer {
         Ok(())
     }
 
-    /// Keys currently held on the output device, e.g. `["left_ctrl", "a"]`.
+    /// Keys currently held on the output device (canonical names), e.g. `frozenset({"left_ctrl", "a"})`.
     #[getter]
-    pub fn pressed_keys(&self) -> Vec<String> {
-        lock(&self.shared.pressed).iter().map(|c| key_name(*c)).collect()
+    pub fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
+        let keys: Vec<u16> = lock(&self.shared.pressed).iter().copied().collect();
+        crate::device::py::key_name_set(py, keys)
     }
 
     /// Whether the writer was closed.
@@ -703,7 +702,7 @@ mod tests {
 
     #[test]
     fn key_names() {
-        assert_eq!(key_name(EV_KEY::KEY_LEFTCTRL as u16), "left_ctrl");
-        assert_eq!(key_name(EV_KEY::BTN_LEFT as u16), "btn_left");
+        assert_eq!(crate::device::py::key_name(EV_KEY::KEY_LEFTCTRL as u16), "left_ctrl");
+        assert_eq!(crate::device::py::key_name(EV_KEY::BTN_LEFT as u16), "btn_left");
     }
 }

@@ -16,7 +16,7 @@ for info in map2.list_devices(kind="keyboard"):
 pad = map2.Device.open(name=re.compile("Xbox"))
 map2.link([pad, map2.Mapper(), map2.Writer(clone_from=pad)])
 
-print(pad.pressed_keys(), pad.abs_value("X"))
+print(pad.pressed_keys, pad.abs_value("X"))
 map2.wait()
 ```
 
@@ -58,16 +58,14 @@ All `DeviceInfo` attributes (`dev.name`, `dev.path`, ...), plus:
 - **connected**: `False` once the device was unplugged or closed (final)
 - **grabbed**: whether map2 currently grabs it
 - **source_id**: the id of this connection, as seen by mappers
+- **pressed_keys**: keys currently held on the device, a `frozenset[str]`, e.g. `frozenset({"left_ctrl", "a"})`
+- **next**: the nodes this device is linked to (a new list each time)
 
 ### Device.open(filter=None, \*, grab="when_idle", name=, kind=, vendor=, product=, path=)
 
 Opens exactly one device. `filter` and the shortcut arguments work like
 [Reader](/map2/en/api/reader#filter). Raises [`map2.DeviceNotFound`](/map2/en/api/errors) if nothing
 matches and `ValueError` (listing the candidates) if several devices match.
-
-### pressed_keys()
-
-Keys currently held on the device, e.g. `["left_ctrl", "a"]`.
 
 ### is_pressed(key)
 
@@ -94,7 +92,7 @@ Calls `callback(device)` once the device is gone (after its keys were released).
 
 Injects a [key sequence](/map2/en/basics/keys-and-key-sequences) as if the device sent it.
 
-### link_to(node), unlink_to(node), unlink_to_all(), next()
+### link_to(node), unlink_to(node), unlink_to_all()
 
 Per-device links, see [Routing](/map2/en/basics/routing).
 

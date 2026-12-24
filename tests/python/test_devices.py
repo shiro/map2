@@ -205,11 +205,37 @@ def test_reader_pressed_keys_and_is_pressed(kbd):
     r, w = read_chain(filter=kbd.path)
     kbd.write("+leftctrl +a")
     t.settle()
-    assert set(r.pressed_keys()) >= {"a"}
+    assert r.pressed_keys == {"left_ctrl", "a"}
     assert r.is_pressed("a")
     assert not r.is_pressed("b")
     kbd.write("-a -leftctrl")
     t.settle()
+
+
+def test_read_only_state_is_properties_with_frozensets(kbd):
+    """3.0: cheap read-only state is a property everywhere; key sets are frozensets of canonical names."""
+    r = map2.Reader(filter=kbd.path, node_name="r")
+    m = map2.Mapper(name="m")
+    w = map2.Writer(name="w")
+    map2.link([r, m, w])
+    t.settle()
+    kbd.write("+leftctrl +a")
+    t.settle()
+    (dev,) = r.devices
+    for keys in (r.pressed_keys, dev.pressed_keys, kbd.pressed_keys, m.pressed_keys, w.pressed_keys):
+        assert isinstance(keys, frozenset)
+        assert keys == {"left_ctrl", "a"}
+    assert m.output_keys == {"left_ctrl", "a"} and m.modifiers == {"left_ctrl"}
+    assert (r.name, m.name, w.name) == ("r", "m", "w")
+    assert r.next == [m] and m.prev == [r] and m.next == [w] and w.prev == [m]
+    assert dev.next == []
+    wt = map2.Watcher(node_name="wt")
+    assert wt.name == "wt" and not wt.closed
+    wt.close()
+    assert wt.closed
+    kbd.write("-a -leftctrl")
+    t.settle()
+    assert r.pressed_keys == w.pressed_keys == frozenset()
 
 
 def test_reader_close_releases_and_ungrabs(kbd):
@@ -254,7 +280,7 @@ def test_device_links_and_events(kbd):
     kbd.write("a")
     t.settle()
     assert t.drain(w) == "b"
-    assert dev.pressed_keys() == []
+    assert dev.pressed_keys == frozenset()
     dev.close()
     t.settle()
     assert not dev.connected

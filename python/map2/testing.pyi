@@ -199,8 +199,8 @@ class FakeDevice:
     def info(self) -> DeviceInfo:
         """The map2.DeviceInfo readers see for this device."""
     @property
-    def pressed_keys(self) -> list[str]:
-        """Keys the device reports as held (evdev names without ``KEY_``, lowercase)."""
+    def pressed_keys(self) -> frozenset[str]:
+        """Keys the device reports as held (canonical names, e.g. ``frozenset({"left_ctrl", "a"})``)."""
     @property
     def grabbed(self) -> bool:
         """Whether some reader holds an exclusive grab."""
