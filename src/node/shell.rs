@@ -731,7 +731,7 @@ macro_rules! node_pymethods {
             /// Keys held on this node's input (canonical names).
             #[getter]
             pub fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
-                $crate::node::shell::key_names(py, &self.link.snapshot().pressed)
+                $crate::node::shell::key_names(py, &self.link.snapshot().pressed_keys())
             }
 
             /// Keys this node currently holds down on its output (canonical names).

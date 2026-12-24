@@ -203,18 +203,12 @@ impl InputTracker {
         keys
     }
 
-    pub fn by_source(&self) -> Vec<(SourceId, Vec<Key>)> {
-        let mut v: Vec<(SourceId, Vec<Key>)> = self
-            .by_source
-            .iter()
-            .filter(|(_, s)| !s.is_empty())
-            .map(|(src, s)| {
-                let mut keys: Vec<Key> = s.iter().copied().collect();
-                keys.sort();
-                (*src, keys)
-            })
-            .collect();
-        v.sort_by_key(|(s, _)| *s);
+    /// Every held (source, key), unordered: one allocation, for [`NodeSnapshot::pressed`].
+    pub fn pairs(&self) -> Vec<(SourceId, Key)> {
+        let mut v = Vec::with_capacity(self.count.len());
+        for (src, keys) in &self.by_source {
+            v.extend(keys.iter().map(|k| (*src, *k)));
+        }
         v
     }
 }
@@ -430,6 +424,18 @@ impl Emitter {
         keys
     }
 
+    /// Every (activation id, key) hold, unordered: one allocation, for [`NodeSnapshot::outputs`].
+    pub fn activation_holds(&self) -> Vec<(u64, Key)> {
+        let mut v = Vec::new();
+        for (k, hs) in &self.holders {
+            v.extend(hs.iter().filter_map(|h| match h {
+                (HolderId::Activation(id), _) => Some((*id, *k)),
+                _ => None,
+            }));
+        }
+        v
+    }
+
     pub fn physical_mods(&self) -> ModifierSet {
         self.down.iter().filter_map(|(k, _)| Modifier::from_key(k)).collect()
     }
@@ -628,14 +634,30 @@ impl Emitter {
 /// One held input key and what it is doing, for introspection.
 #[derive(Debug, Clone)]
 pub struct ActiveInfo {
+    /// the activation's id; [`NodeSnapshot::outputs_of`] finds the keys it holds downstream
+    pub id: u64,
     pub key: Key,
     pub source: SourceId,
-    /// mapping source that matched, in key syntax (`"^a"`); None for passthrough
-    pub trigger: Option<String>,
+    /// modifiers of the mapping source that matched; None for passthrough (see [`ActiveInfo::trigger`])
+    pub trigger_mods: Option<crate::modifier::ModifierPattern>,
     /// "passthrough" | "hold" | "consumed" | "callback" | "swallowed"
     pub kind: &'static str,
-    pub outputs: Vec<Key>,
     pub since: Instant,
+}
+
+impl ActiveInfo {
+    /// The mapping source that matched, in key syntax (`"^a"`); None for passthrough. Formatted when read, not
+    /// for every snapshot.
+    pub fn trigger(&self) -> Option<String> {
+        Some(trigger(self.trigger_mods?, &self.key))
+    }
+}
+
+/// A mapping trigger in key syntax: `"^a"`, `"*{&nav}h"`, `"{left_ctrl}{f1}"`.
+pub fn trigger(pattern: crate::modifier::ModifierPattern, key: &Key) -> String {
+    let name = key.canonical_name();
+    let name = if name.chars().count() == 1 { name } else { format!("{{{name}}}") };
+    format!("{}{}", pattern.to_prefix_string(), name)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -657,20 +679,59 @@ pub enum NodeExtra {
     },
 }
 
-/// Immutable snapshot of a node, published by the node task after it handled a message.
+/// Immutable snapshot of a node, published by the node task after it handled a message that can change its state.
+/// The node rebuilds it for most key events, so it holds the raw data in as few allocations as possible; sorting,
+/// grouping and formatting happen when it is read (`NodeState`, `is_held`, ...).
 #[derive(Debug, Clone, Default)]
 pub struct NodeSnapshot {
     /// the message count when this snapshot was built (`NodeState.seq` comes from `NodeShared::state`)
     pub seq: u64,
-    /// held on the input side, merged over sources (including keys swallowed by reset)
-    pub pressed: Vec<Key>,
-    pub pressed_by_source: Vec<(SourceId, Vec<Key>)>,
+    /// held on the input side, per source (including keys swallowed by reset), unordered
+    pub pressed: Vec<(SourceId, Key)>,
     /// modifiers used for matching
     pub modifiers: ModifierSet,
-    /// held downstream by this node
+    /// held downstream by this node, in press order
     pub output: Vec<Key>,
+    /// in activation order
     pub active: Vec<ActiveInfo>,
+    /// (activation id, key) for every key an activation holds downstream, unordered
+    pub outputs: Vec<(u64, Key)>,
     pub extra: NodeExtra,
+}
+
+impl NodeSnapshot {
+    /// Keys held on the input side, merged over sources, sorted.
+    pub fn pressed_keys(&self) -> Vec<Key> {
+        let mut keys: Vec<Key> = self.pressed.iter().map(|(_, k)| *k).collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    pub fn is_pressed(&self, key: &Key) -> bool {
+        self.pressed.iter().any(|(_, k)| k == key)
+    }
+
+    /// Keys held on the input side per source, sorted by source and key; sources holding nothing are left out.
+    pub fn pressed_by_source(&self) -> Vec<(SourceId, Vec<Key>)> {
+        let mut pairs = self.pressed.clone();
+        pairs.sort();
+        let mut out: Vec<(SourceId, Vec<Key>)> = vec![];
+        for (src, key) in pairs {
+            match out.last_mut() {
+                Some((s, keys)) if *s == src => keys.push(key),
+                _ => out.push((src, vec![key])),
+            }
+        }
+        out
+    }
+
+    /// Keys `a` holds downstream, sorted.
+    pub fn outputs_of(&self, a: &ActiveInfo) -> Vec<Key> {
+        let mut keys: Vec<Key> = self.outputs.iter().filter(|(id, _)| *id == a.id).map(|(_, k)| *k).collect();
+        keys.sort();
+        keys
+    }
 }
 
 pub type SharedSnapshot = arc_swap::ArcSwap<NodeSnapshot>;

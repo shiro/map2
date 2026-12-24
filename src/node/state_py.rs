@@ -41,14 +41,14 @@ impl NodeState {
     /// Keys held on the input side, merged over all sources (including ones ignored after `reset()`).
     #[getter]
     fn pressed_keys(&self, py: Python) -> PyResult<PyObject> {
-        names(py, &self.inner.pressed)
+        names(py, &self.inner.pressed_keys())
     }
 
     /// Keys held on the input side per source (`"upstream"`, `"script"`).
     #[getter]
     fn pressed_keys_by_source(&self, py: Python) -> PyResult<PyObject> {
         let d = PyDict::new(py);
-        for (src, keys) in &self.inner.pressed_by_source {
+        for (src, keys) in &self.inner.pressed_by_source() {
             d.set_item(src.label(), names(py, keys)?)?;
         }
         Ok(d.into_any().unbind())
@@ -81,9 +81,9 @@ impl NodeState {
                 let d = PyDict::new(py);
                 d.set_item("key", a.key.canonical_name())?;
                 d.set_item("source", a.source.label())?;
-                d.set_item("trigger", a.trigger.clone())?;
+                d.set_item("trigger", a.trigger())?;
                 d.set_item("kind", a.kind)?;
-                d.set_item("outputs", names(py, &a.outputs)?)?;
+                d.set_item("outputs", names(py, &self.inner.outputs_of(a))?)?;
                 d.set_item("held_for", now.saturating_duration_since(a.since).as_secs_f64())?;
                 Ok(d.into_any())
             })
@@ -153,7 +153,7 @@ impl NodeState {
         let keys = |ks: &[crate::Key]| ks.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join(", ");
         format!(
             "NodeState(pressed_keys={{{}}}, modifiers={{{}}}, output_keys={{{}}})",
-            keys(&self.inner.pressed),
+            keys(&self.inner.pressed_keys()),
             self.inner.modifiers.names().join(", "),
             keys(&self.inner.output)
         )
@@ -171,18 +171,18 @@ pub fn is_held(snap: &NodeSnapshot, key: &str, side: &str, transformer: &XKBTran
             )));
         }
     };
-    let keys = if output { &snap.output } else { &snap.pressed };
     Ok(match parse_key_query(key, transformer)? {
         KeyQuery::Kind(kind) => {
             if output {
-                keys.iter().filter_map(Modifier::from_key).any(|m| m.kind() == Some(kind))
+                snap.output.iter().filter_map(Modifier::from_key).any(|m| m.kind() == Some(kind))
             } else {
                 snap.modifiers.contains_kind(kind)
             }
         }
         KeyQuery::Key(k) => match (Modifier::from_key(&k), output) {
             (Some(m), false) => snap.modifiers.contains(m),
-            _ => keys.contains(&k),
+            (_, true) => snap.output.contains(&k),
+            (None, false) => snap.is_pressed(&k),
         },
         KeyQuery::UnknownVirtual => false,
     })

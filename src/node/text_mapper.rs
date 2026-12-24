@@ -289,11 +289,11 @@ impl NodeCore for TextCore {
     fn snapshot(&self, seq: u64) -> NodeSnapshot {
         NodeSnapshot {
             seq,
-            pressed: self.input.held(),
-            pressed_by_source: self.input.by_source(),
+            pressed: self.input.pairs(),
             modifiers: self.input.held_modifiers(),
             output: self.emitter.down(),
             active: vec![],
+            outputs: vec![],
             extra: NodeExtra::Text { buffer: self.window.iter().collect() },
         }
     }

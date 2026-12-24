@@ -126,10 +126,11 @@ impl Activation {
             }
     }
 
-    fn trigger_string(&self) -> Option<String> {
+    /// The pattern of the mapping source that matched (see [`ActiveInfo::trigger`]).
+    fn trigger_mods(&self) -> Option<ModifierPattern> {
         match self.kind {
             ActKind::Passthrough | ActKind::Fallback => None,
-            _ => Some(trigger(self.pattern, &self.key)),
+            _ => Some(self.pattern),
         }
     }
 
@@ -153,12 +154,7 @@ impl Activation {
     }
 }
 
-/// A mapping trigger in key syntax: `"^a"`, `"{left_ctrl}{f1}"`.
-fn trigger(pattern: ModifierPattern, key: &Key) -> String {
-    let name = key.canonical_name();
-    let name = if name.chars().count() == 1 { name } else { format!("{{{name}}}") };
-    format!("{}{}", pattern.to_prefix_string(), name)
-}
+use super::state::trigger;
 
 /// Trace note for what a callback returned.
 pub(crate) fn return_note(ret: &CallbackReturn) -> String {
@@ -701,22 +697,22 @@ impl KeyEngine {
             .active
             .values()
             .map(|a| ActiveInfo {
+                id: a.id,
                 key: a.key,
                 source: a.src,
-                trigger: a.trigger_string(),
+                trigger_mods: a.trigger_mods(),
                 kind: a.kind.name(),
-                outputs: self.emitter.held_by(HolderId::Activation(a.id)),
                 since: a.since,
             })
             .collect();
         active.sort_by_key(|a| a.since);
         NodeSnapshot {
             seq,
-            pressed: self.input.held(),
-            pressed_by_source: self.input.by_source(),
+            pressed: self.input.pairs(),
             modifiers: self.effective_mods(),
             output: self.emitter.down(),
             active,
+            outputs: self.emitter.activation_holds(),
             extra,
         }
     }
@@ -1188,7 +1184,7 @@ mod tests {
         run(&s, &mut e, "+&eng_t +h");
         let snap = e.snapshot(0, NodeExtra::None);
         let h = snap.active.iter().find(|a| a.key == Key::from(KEY_H)).unwrap();
-        assert_eq!(h.trigger.as_deref(), Some("*{&eng_t}h"));
+        assert_eq!(h.trigger().as_deref(), Some("*{&eng_t}h"));
     }
 
     fn traced(s: &Arc<NodeShared<MapperTable>>, e: &mut KeyEngine, input: &str) -> (String, Vec<String>) {
@@ -1213,6 +1209,44 @@ mod tests {
         assert_eq!(traced(&s, &mut e, "-a").1, ["ignored: not pressed on this node"]);
         assert_eq!(traced(&s, &mut e, "+x").1, ["mapping \"x\": sequence"]);
         assert_eq!(traced(&s, &mut e, "-x").1, ["mapping \"x\""]);
+    }
+
+    /// The snapshot keeps raw (source, key) and (activation, key) pairs; the read side sorts, groups and formats.
+    #[test]
+    fn snapshot_views() {
+        let names = |keys: &[Key]| keys.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join(" ");
+        let (kbd1, kbd2) = (SourceId(20), SourceId(21));
+        let (s, mut e) = setup(&[("^a", "b"), ("c", "xy"), ("{f13}", "{f14}")]);
+        run_src(&s, &mut e, "+c +f13", kbd2);
+        run_src(&s, &mut e, "+leftctrl +a", kbd1);
+        run_src(&s, &mut e, "+leftctrl", kbd2);
+        let snap = e.snapshot(7, NodeExtra::None);
+        assert_eq!(snap.seq, 7);
+        assert_eq!(names(&snap.pressed_keys()), "left_ctrl a c f13");
+        assert_eq!(snap.pressed_keys(), e.input.held());
+        let by_source: Vec<(SourceId, String)> =
+            snap.pressed_by_source().iter().map(|(s, keys)| (*s, names(keys))).collect();
+        assert_eq!(by_source, vec![(kbd1, "left_ctrl a".to_string()), (kbd2, "left_ctrl c f13".to_string())]);
+        assert!(snap.is_pressed(&KEY_F13.into()) && !snap.is_pressed(&KEY_B.into()));
+        // in activation order (by id: presses this close together can share a timestamp)
+        let mut sorted: Vec<&ActiveInfo> = snap.active.iter().collect();
+        sorted.sort_by_key(|a| a.id);
+        let active: Vec<(String, Option<String>, &str, String)> =
+            sorted.iter().map(|a| (a.key.canonical_name(), a.trigger(), a.kind, names(&snap.outputs_of(a)))).collect();
+        let s = |x: &str| x.to_string();
+        assert_eq!(
+            active,
+            vec![
+                (s("c"), Some(s("c")), "consumed", s("")),
+                (s("f13"), Some(s("{f13}")), "hold", s("f14")),
+                (s("left_ctrl"), None, "passthrough", s("left_ctrl")),
+                (s("a"), Some(s("^a")), "hold", s("b")),
+                (s("left_ctrl"), None, "passthrough", s("left_ctrl")),
+            ]
+        );
+        for a in &snap.active {
+            assert_eq!(snap.outputs_of(a), e.emitter.held_by(HolderId::Activation(a.id)));
+        }
     }
 
     #[test]
