@@ -71,8 +71,10 @@ KeyState: TypeAlias = Literal["down", "repeat", "up"]
 KeyCallback: TypeAlias = Callable[..., str | bool | None]
 """A callback mapped to a key, chord or hotstring, or a fallback handler.
 
-Called as ``callback(key, state)`` where ``key`` is the key name (``"a"``, ``"tab"``; for
-ChordMapper the chord, e.g. ``"j+k"``; for TextMapper the matched text) and ``state`` is
+Called as ``callback(key, state)`` where ``key`` is the character the key types with the
+current modifiers (``"a"``, ``"A"`` with shift), ``"space"``/``"tab"``/``"enter"``, or the key
+name (``"f1"``, ``"left_ctrl"``); for ChordMapper the chord, e.g. ``"j+k"``; for TextMapper the
+matched text. ``state`` is
 ``"down"``, ``"repeat"`` or ``"up"``. Key callbacks run on every state. Callbacks that accept
 fewer positional parameters get fewer arguments (``lambda: ...`` works); a parameter named
 ``ctx`` (keyword-only, or ``**kwargs``) receives a dict with ``node``, ``key``, ``state`` and

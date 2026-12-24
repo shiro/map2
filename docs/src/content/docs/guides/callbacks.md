@@ -48,8 +48,9 @@ mapper.map("f2", counter)
 A callback that ignores `state` and returns a sequence types it on the press **and** on the
 release.
 
-The arguments are `(key, state)`: `key` is the canonical key name (`"a"`, `"tab"`, `"left_ctrl"`),
-`state` is `"down"`, `"repeat"` or `"up"`.
+The arguments are `(key, state)`. `key` is the character the key types with the modifiers held right
+now (`"a"`, or `"A"` while shift is held), `"space"`, `"tab"` or `"enter"`, and the key name for
+everything else (`"f1"`, `"left_ctrl"`, `"btn_left"`). `state` is `"down"`, `"repeat"` or `"up"`.
 
 ## Fewer parameters
 
@@ -113,8 +114,9 @@ mapper.map("capslock", toggle_caps)
 mapper.map("a", letter_a)
 ```
 
-Returning `True` on the press and `True` on the release forwards a complete keystroke. If you
-forward a press, forward its release too, or the key stays held downstream.
+Returning `True` on the press forwards it; its repeats are forwarded when you return `True` for
+them too. The release of a forwarded press is always sent when the key goes up, whatever the
+callback returns for `"up"`, so a forwarded key can't get stuck.
 
 Any other return value (a number, a list), an unparsable string or an exception is
 [reported as an error](#errors-in-callbacks) and the event is dropped.
