@@ -72,7 +72,8 @@ XKB keyboard layout, as for [Mapper](/map2/reference/mapper/#model-layout-varian
 
 ### `map(keys, to, /)`
 
-Maps a chord (2 or more plain keys, e.g. `["j", "k"]`) to a key sequence string or a callable. The
+Maps a chord (2 or more plain keys, e.g. `["j", "k"]`; [virtual keys](/map2/guides/virtual-keys/) such as
+`"%launch"` work too) to a key sequence string or a callable. The
 callable is called as `callback(chord, state)`; return values as for
 [`Mapper.map`](/map2/reference/mapper/#mapsrc-dst). Both parameters are positional-only.
 
@@ -81,7 +82,7 @@ As everywhere, a multi-character string is typed: `"esc"` types e-s-c, `"{esc}"`
 Raises:
 
 - `ParseError`: invalid key name or key sequence.
-- `ValueError`: fewer than 2 different keys, or a modifier key in the chord.
+- `ValueError`: fewer than 2 different keys, or a modifier key (also a virtual modifier) in the chord.
 - `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 ### `snapshot(existing=None)`

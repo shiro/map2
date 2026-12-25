@@ -103,10 +103,11 @@ def ev(spec: str) -> Events:
 
     Items: ``+key`` down, ``-key`` up, ``=key`` repeat, ``key`` tap (down+up), ``TYPE:CODE:VALUE`` for any
     event (``rel:x:-15``, ``abs:hat0x:1``), ``|`` for SYN_REPORT. Key names are map2's own
-    key names (as in ``pressed_keys``), case-insensitive, ``_``/``-`` interchangeable, same aliases as key syntax.
+    key names (as in ``pressed_keys``), case-insensitive, ``_``/``-`` interchangeable, same aliases as key syntax;
+    ``&nav`` / ``%launch`` are virtual modifiers / keys (``"+&nav h -&nav"``).
 
     Raises:
-        ValueError: unknown key name or malformed item.
+        ValueError: unknown key name, invalid virtual name or malformed item.
     """
 
 def tap(*keys: str) -> Events:

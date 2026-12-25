@@ -7,8 +7,8 @@ sidebar:
 
 A `ModifierMapper` turns a key into a modifier of its own. While the trigger key is held, other keys use
 this node's mappings; keys pressed while it is up pass through. Tapping the trigger alone runs the click
-action (by default it types the trigger key itself). Regular modifiers always pass through and don't
-cancel the tap. See [Modifier mapper](/map2/guides/modifier-mapper/).
+action (by default it types the trigger key itself). Regular and virtual modifiers always pass through and
+don't cancel the tap. See [Modifier mapper](/map2/guides/modifier-mapper/).
 
 ```python
 import map2
@@ -52,8 +52,8 @@ Raises:
 
 - Type: `str`
 
-The trigger key (positional): a plain key such as `"tab"` or `"capslock"`, without modifier flags or
-state.
+The trigger key (positional): a plain key such as `"tab"`, `"capslock"` or a
+[virtual key](/map2/guides/virtual-keys/) (`"%layer"`), without modifier flags or state.
 
 ### `name`
 

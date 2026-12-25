@@ -97,13 +97,13 @@ mapper = map2.Mapper(name="per-keyboard", modifier_scope="physical")
 
 These properties exist on every mapper type ([ModifierMapper](/map2/reference/modifier-mapper/),
 [ChordMapper](/map2/reference/chord-mapper/), [TextMapper](/map2/reference/text-mapper/)). Key names are
-canonical, e.g. `"left_ctrl"`. See [State and control](/map2/guides/state-and-control/).
+canonical, e.g. `"left_ctrl"`; virtual keys and modifiers are `"%launch"` and `"&nav"`. See [State and control](/map2/guides/state-and-control/).
 
 ### `modifiers`
 
 - Type: `frozenset[str]`
 
-Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl'})`.
+Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl', '&nav'})`.
 
 ### `pressed_keys`
 
@@ -143,8 +143,10 @@ The nodes linked to this node (a new list; change links with [`link_from`](#link
 
 Maps `src` to a key sequence string or a callable.
 
-- `src`: a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`. See
-  [Keys and sequences](/map2/guides/keys-and-sequences/).
+- `src`: a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`,
+  `"{&nav}h"`, `"%launch"`. A leading `*` (`"*^h"`) also matches while extra modifiers are held. See
+  [Keys and sequences](/map2/guides/keys-and-sequences/), [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-)
+  and [virtual keys and modifiers](/map2/guides/virtual-keys/).
 - `dst`: a key sequence (`str`) or a [callback](/map2/guides/callbacks/).
 
 A key without state mapped to a single key holds that key while the source is held; mapped to a longer
@@ -152,7 +154,7 @@ sequence, the sequence is typed on press. In a `dst` string, plain characters ar
 `"esc"` types e-s-c and `"^c"` types `^` and `c`. Write keys in braces (`"{esc}"`, `"{left}"`), hold
 modifiers with `"{ctrl down}c{ctrl up}"`, or use [`map_key("z", "^c")`](#map_keysrc-dst) for a single key
 with modifier flags. Modifiers in `src` must match exactly: `map("a", ...)` doesn't fire while shift is
-held.
+held (unless `src` starts with `*`).
 
 Callables are called on every state as `callback(key, state)`; the return value is `None`/`False` (drop),
 a key sequence string (emit) or `True` (forward the event).
@@ -336,6 +338,7 @@ print(state.pressed_keys, state.modifiers, state.output_keys)
 ### `is_held(key, *, side="input")`
 
 `True` if `key` is held. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side.
+Virtual modifiers and keys are written `"&nav"` / `"%launch"`; a name that was never used is not held.
 On the input side, modifiers are checked against [`modifiers`](#modifiers) (what matching sees).
 
 - `side`: `"input"` (keys arriving at the node) or `"output"` (keys the node holds downstream).
@@ -343,7 +346,8 @@ On the input side, modifiers are checked against [`modifiers`](#modifiers) (what
 Raises:
 
 - `ParseError`: unknown key name.
-- `ValueError`: `side` is not `"input"` or `"output"`.
+- `ValueError`: `side` is not `"input"` or `"output"`, an invalid virtual name, or a name of the other
+  kind (`"%nav"` after `&nav` was used).
 
 ```python
 import map2

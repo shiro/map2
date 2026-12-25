@@ -865,7 +865,10 @@ class NodeState:
         """Keys held on the input side per source (``"upstream"``, ``"script"``, ``"source <n>"``)."""
     @property
     def modifiers(self) -> frozenset[str]:
-        """Modifiers used for matching: held, not consumed by a mapping, not ignored after ``reset()``."""
+        """Modifiers used for matching: held, not consumed by a mapping, not ignored after ``reset()``.
+
+        Sided names (``"left_ctrl"``) and virtual modifiers (``"&nav"``).
+        """
     @property
     def output_keys(self) -> frozenset[str]:
         """Keys this node currently holds down on its output."""
@@ -898,7 +901,7 @@ class _MapperBase:
 
     @property
     def modifiers(self) -> frozenset[str]:
-        """Modifiers used for matching (held, not consumed by a mapping), e.g. ``frozenset({'left_ctrl'})``."""
+        """Modifiers used for matching (held, not consumed by a mapping), e.g. ``frozenset({'left_ctrl', '&nav'})``."""
     @property
     def pressed_keys(self) -> frozenset[str]:
         """Keys held on this node's input (canonical names)."""
@@ -983,12 +986,15 @@ class _MapperBase:
     def is_held(self, key: str, *, side: Literal["input", "output"] = "input") -> bool:
         """True if ``key`` is held.
 
-        Kind names (``"ctrl"``) match either side, sided names (``"left_ctrl"``) that side. On the
-        input side, modifiers are checked against ``modifiers`` (what matching sees).
+        Kind names (``"ctrl"``) match either side, sided names (``"left_ctrl"``) that side.
+        Virtual modifiers and keys are written ``"&nav"`` / ``"%launch"``; a name that was never
+        used is not held. On the input side, modifiers are checked against ``modifiers`` (what
+        matching sees).
 
         Raises:
             ParseError: Unknown key name.
-            ValueError: ``side`` is not "input" or "output".
+            ValueError: ``side`` is not "input" or "output", an invalid virtual name, or a name used
+                as the other kind.
         """
     def reset(self, *, wait: bool = True, timeout: float = 1.0) -> None:
         """Release every key this node holds downstream and clear transient state.
@@ -1098,8 +1104,11 @@ class Mapper(_MapperBase):
         """Map ``src`` to a key sequence string or a callable.
 
         ``src`` is a key with optional modifiers and state, e.g. ``"a"``, ``"^a"``,
-        ``"{left_ctrl}a"``, ``"a down"``. A key without state mapped to a single key holds that key
-        while the source is held; mapped to a longer sequence, the sequence is typed on press.
+        ``"{left_ctrl}a"``, ``"{&nav}h"`` (virtual modifier), ``"%launch"`` (virtual key),
+        ``"a down"``. A leading ``*`` (``"*{&nav}h"``) also matches while extra modifiers are held;
+        exact mappings win over ``*`` ones. A key without state mapped to a single key holds that
+        key while the source is held (``"{&nav}"`` holds a virtual modifier); mapped to a longer
+        sequence, the sequence is typed on press.
         Callables are called on every state as ``callback(key, state)``; the return value is
         ``None``/``False`` (drop), a key sequence string (emit) or ``True`` (forward the event).
 
@@ -1156,7 +1165,7 @@ class ModifierMapper(_MapperBase):
 
     While the trigger key is held, other keys use this node's mappings; keys pressed while it is
     up pass through. Tapping the trigger alone runs the click action (by default it types the
-    trigger key itself). Regular modifiers always pass through and don't cancel the tap.
+    trigger key itself). Regular and virtual modifiers always pass through and don't cancel the tap.
     """
 
     def __new__(
@@ -1173,7 +1182,7 @@ class ModifierMapper(_MapperBase):
         """Create a ModifierMapper.
 
         Args:
-            key: The trigger key (a plain key such as ``"tab"`` or ``"capslock"``).
+            key: The trigger key (a plain key such as ``"tab"``, ``"capslock"`` or a virtual key ``"%layer"``).
             name: Node name used in error messages and ``ctx["node"]``.
             model: XKB model.
             layout: XKB layout.

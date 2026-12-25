@@ -792,22 +792,40 @@ pub struct ModifierPattern {
     pub exact: ModifierSet,
     /// Kinds that may be held on either side (or both).
     pub any: KindSet,
+    /// `*` (mapping sources only): also matches while other modifiers are held.
+    pub wildcard: bool,
 }
 
 impl ModifierPattern {
-    pub const EMPTY: Self = ModifierPattern { exact: ModifierSet::EMPTY, any: KindSet::EMPTY };
+    pub const EMPTY: Self = ModifierPattern { exact: ModifierSet::EMPTY, any: KindSet::EMPTY, wildcard: false };
 
     pub const fn from_set(exact: ModifierSet) -> Self {
-        ModifierPattern { exact, any: KindSet::EMPTY }
+        ModifierPattern { exact, any: KindSet::EMPTY, wildcard: false }
     }
 
     pub fn any_of(kind: ModifierKind) -> Self {
-        ModifierPattern { exact: ModifierSet::EMPTY, any: KindSet::EMPTY.with(kind) }
+        ModifierPattern { any: KindSet::EMPTY.with(kind), ..Self::EMPTY }
     }
 
-    /// No modifiers required.
+    /// No modifiers required and no `*`.
     pub fn is_empty(self) -> bool {
-        self.exact.is_empty() && self.any.is_empty()
+        self.exact.is_empty() && self.any.is_empty() && !self.wildcard
+    }
+
+    /// How many modifiers (exact or either side) the pattern requires: among matching `*` patterns the most
+    /// specific one wins.
+    pub fn specificity(self) -> u32 {
+        self.exact.len() + self.any.iter().count() as u32
+    }
+
+    /// The modifiers of `held` this pattern accounts for: what a matching mapping consumes. Everything for an exact
+    /// match; for a `*` match only the required ones, the extra modifiers stay with the output.
+    pub fn consumed(self, held: ModifierSet) -> ModifierSet {
+        let mut required = self.exact;
+        for k in self.any.iter() {
+            required |= k.both();
+        }
+        held & required
     }
 
     /// Kinds this pattern mentions (exact or any).
@@ -836,7 +854,11 @@ impl ModifierPattern {
 
     /// Union of two patterns. An exact requirement wins over "either side" for the same kind.
     pub fn merge(self, other: Self) -> Self {
-        let mut out = ModifierPattern { exact: self.exact | other.exact, any: KindSet::EMPTY };
+        let mut out = ModifierPattern {
+            exact: self.exact | other.exact,
+            any: KindSet::EMPTY,
+            wildcard: self.wildcard || other.wildcard,
+        };
         for k in self.any.iter().chain(other.any.iter()) {
             out.add_any(k);
         }
@@ -845,7 +867,11 @@ impl ModifierPattern {
 
     /// Exact-match semantics: every held kind must be accounted for, and the held virtual modifiers must equal the
     /// required ones. Callers first drop virtual modifiers the node doesn't know ([`ModifierSet::masked_virtual`]).
+    /// A `*` pattern only needs its required modifiers to be held.
     pub fn matches(self, held: ModifierSet) -> bool {
+        if self.wildcard {
+            return self.required_satisfied_by(held);
+        }
         for k in ModifierKind::ALL {
             let held_k = held.of_kind(k);
             if self.any.contains(k) {
@@ -857,6 +883,13 @@ impl ModifierPattern {
             }
         }
         held.virtual_only() == self.exact.virtual_only()
+    }
+
+    /// Whether `held` contains every modifier the pattern requires (exact ones, and one side of each "either side"
+    /// kind), ignoring extra modifiers. Real and virtual modifiers count the same. For a `*` pattern this is the
+    /// whole match; once it turns false a held `*` mapping breaks out.
+    pub fn required_satisfied_by(self, held: ModifierSet) -> bool {
+        held.contains_all(self.exact) && self.any.iter().all(|k| held.contains_kind(k))
     }
 
     /// Concrete modifiers to emit. For an "either side" kind, a side already held in `current` is kept, otherwise
@@ -874,9 +907,9 @@ impl ModifierPattern {
         out
     }
 
-    /// Key-syntax prefix: `{left_ctrl}`/`{&nav}` for exact modifiers, sigils for "either side" kinds.
+    /// Key-syntax prefix: `*`, then `{left_ctrl}`/`{&nav}` for exact modifiers, sigils for "either side" kinds.
     pub fn to_prefix_string(self) -> String {
-        let mut out = String::new();
+        let mut out = if self.wildcard { "*".to_string() } else { String::new() };
         for m in self.exact.iter() {
             out.push('{');
             out.push_str(m.canonical_name());
@@ -1146,6 +1179,51 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert!(c.iter().all(|p| p.exact.contains(nav) && p.matches(held)));
         assert!(c.contains(&p));
+    }
+
+    #[test]
+    fn wildcard_patterns() {
+        let nav = virt("mod_test_wild");
+        let star = |p: ModifierPattern| ModifierPattern { wildcard: true, ..p };
+        let any = star(ModifierPattern::EMPTY);
+        assert!(!any.is_empty());
+        assert!(any.matches(ModifierSet::EMPTY));
+        assert!(any.matches(set(&[nav, Modifier::LeftShift])));
+        assert_eq!(any.consumed(set(&[nav, Modifier::LeftShift])), ModifierSet::EMPTY);
+        let star_nav = star(ModifierPattern::from_set(set(&[nav])));
+        assert!(star_nav.matches(set(&[nav])));
+        assert!(star_nav.matches(set(&[nav, Modifier::RightShift])));
+        assert!(!star_nav.matches(set(&[Modifier::RightShift])));
+        assert_eq!(star_nav.consumed(set(&[nav, Modifier::RightShift])), set(&[nav]));
+        assert_eq!(star_nav.to_prefix_string(), "*{&mod_test_wild}");
+        let star_ctrl = star(ModifierPattern::any_of(Ctrl));
+        assert!(star_ctrl.matches(set(&[Modifier::RightCtrl, Modifier::LeftAlt])));
+        assert!(!star_ctrl.matches(set(&[Modifier::LeftAlt])));
+        assert_eq!(star_ctrl.consumed(set(&[Modifier::RightCtrl, Modifier::LeftAlt])), set(&[Modifier::RightCtrl]));
+        assert_eq!(star_ctrl.specificity(), 1);
+        assert_eq!(any.specificity(), 0);
+        // for an exact match, everything held is consumed
+        let exact = ModifierPattern::any_of(Ctrl);
+        assert_eq!(exact.consumed(set(&[Modifier::LeftCtrl])), set(&[Modifier::LeftCtrl]));
+        assert!(star(ModifierPattern::EMPTY).merge(exact).wildcard);
+    }
+
+    #[test]
+    fn required_modifiers_satisfied_by_held() {
+        let nav = virt("mod_test_req");
+        let ls = Modifier::LeftShift;
+        // exact (real and virtual) requirements: extras are fine, a missing one is not
+        let p = ModifierPattern::from_set(set(&[nav, Modifier::LeftCtrl]));
+        assert!(p.required_satisfied_by(set(&[nav, Modifier::LeftCtrl, ls])));
+        assert!(!p.required_satisfied_by(set(&[Modifier::LeftCtrl, ls])));
+        assert!(!p.required_satisfied_by(set(&[nav, Modifier::RightCtrl])));
+        // "either side" needs one side of the kind
+        let ctrl = ModifierPattern::any_of(Ctrl);
+        assert!(ctrl.required_satisfied_by(set(&[Modifier::RightCtrl])));
+        assert!(ctrl.required_satisfied_by(set(&[Modifier::LeftCtrl, Modifier::RightCtrl])));
+        assert!(!ctrl.required_satisfied_by(set(&[ls])));
+        // nothing required: always satisfied
+        assert!(ModifierPattern::EMPTY.required_satisfied_by(ModifierSet::EMPTY));
     }
 
     #[test]

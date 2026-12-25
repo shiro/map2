@@ -49,6 +49,14 @@ def layer(io):
         "{&nav}{&sym}h",
         "+{&nav}h",
         "{&nav}{left_ctrl}h",
+        "*h",
+        "*{&nav}h",
+        "*^+a",
+        "*%launch",
+        "*{&nav}",
+        "*capslock",
+        "*h down",
+        "**",
         "*",
         "* down",
         "^*",
@@ -83,6 +91,10 @@ def test_valid_sources(src):
         ("{&launch}h", "'&launch' can't be a virtual modifier: 'launch' is already a virtual key"),
         ("{%launch}h", "'%launch' is a virtual key, not a modifier"),
         ("{&nav down}h", "expected exactly 1 key action"),
+        ("^*a", "'\\*' must come first"),
+        ("{&nav}*h", "'\\*' must come first"),
+        ("**a", "'\\*' must come first"),
+        ("*{relative X 5}", "modifier flags can't be used"),
         ("@nav", "unknown key name '@nav'"),
         ("{@nav}h", "expected exactly 1 key action"),
     ],
@@ -95,6 +107,16 @@ def test_invalid_sources(src, match):
 
 def test_parse_errors_elsewhere():
     m = map2.Mapper()
+    # '*' only starts mapping sources
+    for bad in [lambda: m.map_key("a", "*b"), lambda: m.press("*a"), lambda: m.tap("*{&nav}"), lambda: m.release("**")]:
+        with pytest.raises(map2.ParseError, match="can only start a mapping source"):
+            bad()
+    with pytest.raises(map2.ParseError, match="'\\*' must come first"):
+        map2.ModifierMapper("capslock").map("^*a", "b")
+    with pytest.raises(map2.ParseError):
+        map2.ChordMapper().map(["*j", "k"], "x")
+    with pytest.raises(map2.ParseError):
+        map2.ModifierMapper("*a")
     # sequences: virtual names must be braced; '*', '&', '%' and '@' are text
     m.map("a", "*&nav%launch@x")
     with pytest.raises(map2.ParseError, match="invalid virtual modifier name '&Bad'"):
@@ -111,6 +133,9 @@ def test_parse_errors_elsewhere():
     with pytest.raises(map2.ParseError) as e:
         m.map("{%launch}h", "x")
     assert e.value.hint == "a virtual modifier prefix uses '&': '{&launch}h'"
+    with pytest.raises(map2.ParseError) as e:
+        m.map("^*a", "x")
+    assert "e.g. '*^a'" in (e.value.hint or "")
 
 
 def test_literal_characters(io):
@@ -143,7 +168,7 @@ def test_exact_mappings_and_unmapped_keys(layer):
     assert layer("+capslock x -capslock") == "x"
     # with hardware modifiers
     assert layer("+capslock +left_shift j -left_shift -capslock") == "+left_shift +down -down -left_shift"
-    # shift without a {&nav}+h mapping: passes through unchanged
+    # shift without a {&nav}+h or *{&nav}h mapping: passes through unchanged
     assert layer("+capslock +left_shift h -left_shift -capslock") == "+left_shift h -left_shift"
 
 
@@ -201,7 +226,7 @@ def test_hold_and_toggle_from_sequences_and_callbacks(io):
 def test_virtual_keys_are_keys(io):
     base, mid, out = map2.Mapper(), map2.Mapper(), map2.Mapper()
     base.map("f13", "{%launch}")
-    base.map_key("f14", "%launch")  # held while f14 is held
+    base.map_key("*f14", "%launch")  # held while f14 is held, keeps held modifiers
     seen = []
 
     def on_launch(key, state):
@@ -217,6 +242,8 @@ def test_virtual_keys_are_keys(io):
     seen.clear()
     assert x("+f14 =f14 -f14") == ""
     assert seen == [("%launch", "down"), ("%launch", "repeat"), ("%launch", "up")]
+    # with modifiers, real and virtual
+    assert x("+left_ctrl f14 -left_ctrl") == "+left_ctrl -left_ctrl +left_shift l -left_shift +left_ctrl -left_ctrl"
     mid.send("{&nav down}{%launch}{&nav up}")
     assert x() == "n"
 
@@ -265,6 +292,173 @@ def test_callbacks_get_virtual_names(io):
     x = io(base, nav)
     assert x("+capslock h -capslock") == "left"
     assert calls == [("&nav", "down"), ("&nav", "up")]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# '*' mapping sources
+
+
+def test_wildcard_single_key_keeps_extra_modifiers(io):
+    base, nav = map2.Mapper(), map2.Mapper()
+    base.map("*capslock", "{&nav}")
+    nav.map("*{&nav}h", "{left}")
+    x = io(base, nav)
+    assert x("+capslock h -capslock") == "left"
+    # shift + nav + h = shift + left (selects text)
+    assert x("+left_shift +capslock h -capslock -left_shift") == "+left_shift +left -left -left_shift"
+    assert x("+left_ctrl +left_shift +capslock h -capslock -left_shift -left_ctrl") == (
+        "+left_ctrl +left_shift +left -left -left_shift -left_ctrl"
+    )
+
+
+def test_wildcard_sequences_lift_extra_modifiers(io):
+    m = map2.Mapper()
+    m.map("*f1", "hi")
+    x = io(m)
+    assert x("f1") == "h i"
+    assert x("+left_shift f1 -left_shift") == "+left_shift -left_shift h i +left_shift -left_shift"
+
+
+def test_wildcard_callbacks_see_held_modifiers(io):
+    m = map2.Mapper()
+    seen = []
+
+    def cb(key, state):
+        seen.append((key, state, sorted(m.modifiers)))
+
+    m.map("*f1", cb)
+    x = io(m)
+    assert x("+left_alt f1 -left_alt") == "+left_alt -left_alt"
+    assert seen == [("f1", "down", ["left_alt"]), ("f1", "up", ["left_alt"])]
+
+
+def test_exact_wins_over_wildcard(io):
+    base, nav = map2.Mapper(), map2.Mapper()
+    base.map("*capslock", "{&nav}")
+    nav.map("*{&nav}h", "{left}")
+    nav.map("{&nav}+h", "{home}")
+    nav.map("*{&nav}^h", "{end}")
+    x = io(base, nav)
+    assert x("+capslock h -capslock") == "left"
+    assert x("+left_shift +capslock h -capslock -left_shift") == "+left_shift -left_shift home +left_shift -left_shift"
+    # the most specific '*' mapping wins; it consumes the ctrl it requires, the extra alt stays
+    assert x("+left_ctrl +capslock h -capslock -left_ctrl") == "+left_ctrl -left_ctrl end +left_ctrl -left_ctrl"
+    assert x("+left_alt +left_ctrl +capslock h -capslock -left_ctrl -left_alt") == (
+        "+left_alt +left_ctrl -left_ctrl end +left_ctrl -left_ctrl -left_alt"
+    )
+
+
+def test_wildcard_layer_key(io):
+    """`*capslock` holds the layer even when shift is already down."""
+    base, nav = map2.Mapper(), map2.Mapper()
+    base.map("*capslock", "{&nav}")
+    nav.map("*{&nav}h", "{left}")
+    x = io(base, nav)
+    assert x("+left_shift +capslock h -capslock -left_shift") == "+left_shift +left -left -left_shift"
+
+
+def test_wildcard_keeps_holding_when_extra_modifiers_change(io):
+    base, nav = map2.Mapper(), map2.Mapper()
+    base.map("capslock", "{&nav}")
+    nav.map("*{&nav}h", "{left}")
+    nav.map("{&nav}l", "{right}")
+    x = io(base, nav)
+    assert x("+capslock +h") == "+left"
+    # shift pressed and released while held: not required by the pattern, passed through, left stays held
+    assert x("+left_shift =h -left_shift") == "+left_shift =left -left_shift"
+    assert x("=h -h -capslock") == "=left -left"
+    # exact mappings break out when their modifiers change
+    assert x("+capslock +l -capslock") == "+right -right"
+    assert x("=l -l") == ""
+
+
+def test_wildcard_breaks_out_when_required_virtual_modifier_is_released(io):
+    base, nav = map2.Mapper(), map2.Mapper()
+    base.map("capslock", "{&nav}")
+    nav.map("*{&nav}h", "{left}")
+    x = io(base, nav)
+    assert x("+capslock +h") == "+left"
+    assert x("-capslock") == "-left"
+    # the rest of that h press is ignored
+    assert x("=h -h") == ""
+    assert x("h") == "h"
+
+
+def test_wildcard_breaks_out_when_required_real_modifier_is_released(io):
+    """The required ctrl is lifted from the output while ``left`` is held; releasing it releases ``left``."""
+    m = map2.Mapper()
+    m.map("*^h", "{left}")
+    x = io(m)
+    assert x("+left_ctrl +h") == "+left_ctrl -left_ctrl +left"
+    assert x("-left_ctrl") == "-left"
+    assert x("=h -h") == ""
+    assert x("h") == "h"
+    # releasing one of two ctrl keys keeps the requirement satisfied
+    assert x("+left_ctrl +right_ctrl +h") == "+left_ctrl +right_ctrl -left_ctrl -right_ctrl +left"
+    assert x("-left_ctrl =h") == "=left"
+    assert x("-right_ctrl") == "-left"
+    assert x("-h") == ""
+
+
+def test_wildcard_extra_modifiers_pass_through_with_required_held(io):
+    m = map2.Mapper()
+    m.map("*^h", "{left}")
+    x = io(m)
+    assert x("+left_ctrl +h") == "+left_ctrl -left_ctrl +left"
+    assert x("+left_shift") == "+left_shift"
+    assert x("-left_shift") == "-left_shift"
+    assert x("=h") == "=left"
+    # the lifted ctrl comes back with the release of h
+    assert x("-h") == "-left +left_ctrl"
+    assert x("-left_ctrl") == "-left_ctrl"
+
+
+def test_wildcard_side_specific_required_modifier(io):
+    """``*{left_ctrl}h`` breaks out when the left ctrl goes, ``*^h`` only when no ctrl is left."""
+    left, either = map2.Mapper(), map2.Mapper()
+    left.map("*{left_ctrl}h", "{left}")
+    either.map("*^h", "{right}")
+    xl, xe = io(left), io(either)
+    assert xl("+left_ctrl +right_ctrl +h") == "+left_ctrl +right_ctrl -left_ctrl +left"
+    # the other ctrl isn't required: passes through
+    assert xl("-right_ctrl =h") == "-right_ctrl =left"
+    assert xl("-left_ctrl") == "-left"
+    assert xl("=h -h") == ""
+    assert xe("+right_ctrl +h") == "+right_ctrl -right_ctrl +right"
+    assert xe("+left_ctrl") == "+left_ctrl"
+    assert xe("-right_ctrl =h") == "=right"
+    assert xe("-left_ctrl") == "-left_ctrl -right"
+    assert xe("=h -h") == ""
+
+
+def test_wildcard_break_out_in_modifier_mapper_layer(io):
+    mm = map2.ModifierMapper("tab")
+    mm.map("*^h", "{left}")
+    x = io(mm)
+    assert x("+tab +left_ctrl +h") == "+left_ctrl -left_ctrl +left"
+    # an extra modifier changing doesn't break out
+    assert x("+left_shift -left_shift =h") == "+left_shift -left_shift =left"
+    assert x("-left_ctrl") == "-left"
+    assert x("=h -h") == ""
+    assert x("-tab") == ""
+
+
+def test_wildcard_in_modifier_mapper_and_map_key(io):
+    mm = map2.ModifierMapper("tab")
+    mm.map("*h", "{left}")
+    mm.map_key("*j", "down")
+    x = io(mm)
+    assert x("+tab +left_shift h j -left_shift -tab") == "+left_shift +left -left +down -down -left_shift"
+    assert x("+tab h -tab") == "left"
+
+
+def test_trigger_string_and_state(layer):
+    layer.nav.map("*{&nav}k", "{up}")
+    assert layer("+capslock +h +k") == "+left -left +up"
+    active = {a["key"]: a for a in layer.nav.state().active}
+    assert active["k"]["trigger"] == "*{&nav}k"
+    assert active["&nav"]["kind"] == "passthrough"
+    assert layer("-k -h -capslock") == "-up"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -473,9 +667,9 @@ def test_active_app_chain(io):
     """A window focus callback holds `&firefox` / `&kitty`; several later mappers react to it."""
     app, keys, layer, text = map2.Mapper(name="app"), map2.Mapper(name="keys"), map2.Mapper(), map2.TextMapper()
     keys.nop("{&firefox}^q")  # no accidental quits
-    keys.map("{&firefox}f1", "{%launch}")  # held while f1 is
+    keys.map("*{&firefox}f1", "{%launch}")  # held while f1 is, with whatever other modifiers are held
     keys.map("{&kitty}^q", "{ctrl down}{shift down}q{shift up}{ctrl up}")
-    layer.map_key("%launch", "^t")
+    layer.map_key("*%launch", "^t")
     layer.map("capslock", "{&editor}")
     text.map("@@", "me@example.com")
     x = io(app, keys, layer, text)
@@ -503,6 +697,7 @@ def test_active_app_chain(io):
     assert keys.modifiers == {"&firefox"}
     assert x("+left_ctrl q -left_ctrl") == "+left_ctrl -left_ctrl"
     assert x("f1") == "+left_ctrl t -left_ctrl"
+    assert x("+left_shift f1 -left_shift") == "+left_shift +left_ctrl t -left_ctrl -left_shift"
     # text isn't affected by the app modifier
     assert x("+left_shift 2 2 -left_shift")[-1] == t.ev("-left_shift")[0]
 

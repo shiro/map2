@@ -10,6 +10,7 @@
 //! - whitespace inside braces is ignored (`{ a down }`); names are case-insensitive and ignore `_`/`-`
 //!
 //! Single key actions (mapping sources, `map_key`):
+//! - mapping sources only: a leading `*` (`*{&nav}h`) also matches while extra modifiers are held
 //! - an optional modifier prefix: sigils `^` ctrl, `+` shift, `!` alt, `#` meta (either side), and/or braced
 //!   modifier names `{left_ctrl}`, `{right_alt}`, `{ctrl}` (a sided name matches that side only), and virtual
 //!   modifiers `{&nav}`
@@ -52,6 +53,8 @@ impl Body {
 struct Parser<'a> {
     input: &'a str,
     transformer: Option<&'a XKBTransformer>,
+    /// a leading `*` is allowed (mapping sources)
+    wildcard: bool,
 }
 
 /// `&name` / `%name` (at least one character after the sigil): the kind and the name.
@@ -292,6 +295,16 @@ impl<'a> Parser<'a> {
         #[allow(clippy::while_let_loop)] // several exits; a plain loop reads better
         loop {
             let Some(c) = input[pos..].chars().next() else { break };
+            // `*` followed by more input is the wildcard marker; alone (or before a state) it is the `*` key
+            if c == '*' && input[pos + 1..].starts_with(|c: char| !c.is_whitespace()) {
+                if pos != 0 || !self.wildcard {
+                    return self.fail(pos, KeyParseError::MisplacedWildcard { source: pos != 0 && self.wildcard });
+                }
+                prefix.wildcard = true;
+                has_prefix = true;
+                pos += 1;
+                continue;
+            }
             if let Some(kind) = ModifierKind::from_sigil(c) {
                 if pos + 1 >= input.len() {
                     return self.fail(pos, KeyParseError::LoneModifierFlag { flag: c });
@@ -378,14 +391,17 @@ fn to_failure(input: &str, (pos, error): (usize, KeyParseError)) -> ParseFailure
 }
 
 pub fn parse_sequence(input: &str, transformer: Option<&XKBTransformer>) -> Result<Vec<ParsedKeyAction>, ParseFailure> {
-    Parser { input, transformer }.sequence().map_err(|e| to_failure(input, e))
+    Parser { input, transformer, wildcard: false }.sequence().map_err(|e| to_failure(input, e))
 }
 
+/// One key action. `wildcard`: a leading `*` is allowed (mapping sources). Also returns whether a modifier prefix
+/// (or `*`) was written.
 pub fn parse_single(
     input: &str,
     transformer: Option<&XKBTransformer>,
+    wildcard: bool,
 ) -> Result<(ParsedKeyAction, bool), ParseFailure> {
-    Parser { input, transformer }.single().map_err(|e| to_failure(input, e))
+    Parser { input, transformer, wildcard }.single().map_err(|e| to_failure(input, e))
 }
 
 #[cfg(test)]
@@ -427,12 +443,12 @@ mod tests {
 
     fn single(s: &str) -> ParsedKeyAction {
         let t = us();
-        parse_single(s, Some(&t)).unwrap_or_else(|e| panic!("{e}")).0
+        parse_single(s, Some(&t), false).unwrap_or_else(|e| panic!("{e}")).0
     }
 
     fn single_err(s: &str) -> KeyParseError {
         let t = us();
-        match parse_single(s, Some(&t)) {
+        match parse_single(s, Some(&t), false) {
             Ok(v) => panic!("'{s}' parsed: {v:?}"),
             Err(e) => e.error,
         }
@@ -598,6 +614,19 @@ mod tests {
         assert_eq!(single_err(""), KeyParseError::Empty);
     }
 
+    fn source(s: &str) -> ParsedKeyAction {
+        let t = us();
+        parse_single(s, Some(&t), true).unwrap_or_else(|e| panic!("{e}")).0
+    }
+
+    fn source_err(s: &str) -> ParseFailure {
+        let t = us();
+        match parse_single(s, Some(&t), true) {
+            Ok(v) => panic!("'{s}' parsed: {v:?}"),
+            Err(e) => e,
+        }
+    }
+
     fn vid(kind: VirtualKind, name: &str) -> VirtualId {
         VirtualId::register(kind, name).unwrap()
     }
@@ -649,6 +678,7 @@ mod tests {
             ("{&p_nav}{&p_sym}", vclick(sym, p_nav)),
         ] {
             assert_eq!(single(input), want, "{input}");
+            assert_eq!(source(input), want, "{input}");
         }
 
         // the sigils alone, '@' and unbraced names in sequences are characters
@@ -709,21 +739,71 @@ mod tests {
             err.to_string().starts_with("invalid virtual modifier name '&Bad'\n  ab{&Bad}\n     ^\nnames use"),
             "{err}"
         );
-        let err = parse_single("{ &Bad }h", Some(&t)).unwrap_err();
+        let err = parse_single("{ &Bad }h", Some(&t), true).unwrap_err();
         assert_eq!(err.position(), 2);
         assert!(err.to_string().contains("e.g. '{&nav}'"), "{err}");
-        let err = parse_single("%Bad", Some(&t)).unwrap_err();
+        let err = parse_single("%Bad", Some(&t), true).unwrap_err();
         assert!(err.to_string().contains("e.g. '{%nav}'"), "{err}");
         let err = parse_sequence("{%p_err_nav}", Some(&t)).unwrap_err();
         assert!(err.to_string().starts_with("'%p_err_nav' can't be a virtual key"), "{err}");
-        let err = parse_single("{%p_err_launch}h", Some(&t)).unwrap_err();
+        let err = parse_single("{%p_err_launch}h", Some(&t), true).unwrap_err();
         assert!(err.to_string().contains("'{&p_err_launch}h'"), "{err}");
+    }
+
+    #[test]
+    fn wildcard() {
+        let nav = vid(VirtualKind::Modifier, "p_w_nav");
+        let launch = vid(VirtualKind::Key, "p_w_launch");
+        let star = |p: ModifierPattern| ModifierPattern { wildcard: true, ..p };
+        let w = star(ModifierPattern::EMPTY);
+        let w_nav = star(ModifierPattern::from_set(ModifierSet::single(Modifier::Virtual(nav))));
+        let mut w_ctrl_shift = star(ModifierPattern::any_of(ModifierKind::Ctrl));
+        w_ctrl_shift.add_any(ModifierKind::Shift);
+        for (input, want) in [
+            ("*h", click_m(KEY_H, w)),
+            ("*{&p_w_nav}h", click_m(KEY_H, w_nav)),
+            ("*{&p_w_nav}{h down}", act(KEY_H, 1, w_nav)),
+            ("*^+a", click_m(KEY_A, w_ctrl_shift)),
+            ("*^A", click_m(KEY_A, w_ctrl_shift)),
+            ("*%p_w_launch", vclick(launch, w)),
+            ("*{&p_w_nav}", vclick(nav, w)),
+            ("*capslock", click_m(KEY_CAPSLOCK, w)),
+            ("*h down", act(KEY_H, 1, w)),
+            ("**", click_m(KEY_8, star(shift()))),
+            ("*\\*", click_m(KEY_8, star(shift()))),
+            // alone or before a state, '*' is the key
+            ("*", click_m(KEY_8, shift())),
+            ("* down", act(KEY_8, 1, shift())),
+            ("^*", click_m(KEY_8, shift().merge(ModifierPattern::any_of(ModifierKind::Ctrl)))),
+        ] {
+            assert_eq!(source(input), want, "{input}");
+        }
+        // has_prefix: '*' counts (parse_key rejects it)
+        let t = us();
+        assert!(parse_single("*h", Some(&t), true).unwrap().1);
+
+        // misplaced in a source
+        for (bad, pos) in [("^*a", 1), ("{&p_w_nav}*h", 10), ("**a", 1), ("+*{a down}", 1)] {
+            let err = source_err(bad);
+            assert_eq!((err.error, err.pos), (KeyParseError::MisplacedWildcard { source: true }, pos), "{bad}");
+        }
+        assert!(source_err("^*a").to_string().contains("e.g. '*^a'"));
+        // not a source: '*' only as the key itself
+        for bad in ["*a", "*{&p_w_nav}h", "**"] {
+            assert_eq!(single_err(bad), KeyParseError::MisplacedWildcard { source: false }, "{bad}");
+        }
+        assert_eq!(single("*"), click_m(KEY_8, shift()));
+        assert!(parse_single("*a", Some(&t), false).unwrap_err().to_string().contains("escape it: '\\*'"));
+        // motion
+        assert_eq!(source_err("*{relative X 5}").error, KeyParseError::FlagsOnMotion);
+        // sequences: '*' is text
+        assert_eq!(seq("*a"), vec![click_m(KEY_8, shift()), click(KEY_A)]);
     }
 
     #[test]
     fn without_transformer() {
         assert_eq!(parse_sequence("d", None).unwrap(), vec![click(KEY_D)]);
-        assert_eq!(parse_single("btn_forward", None).unwrap().0, click(BTN_FORWARD));
+        assert_eq!(parse_single("btn_forward", None, false).unwrap().0, click(BTN_FORWARD));
         assert!(matches!(
             parse_sequence("é", None).unwrap_err().error,
             KeyParseError::UnmappableChar { layout: None, .. }

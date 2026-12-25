@@ -105,6 +105,33 @@ mapper.map("^+c", "{ctrl down}c{ctrl up}")  # ctrl+shift+c gets the plain ctrl+c
 When a mapping fires, map2 sends exactly the destination's modifiers: for `map("^a", "b")` it lifts
 ctrl on the output before pressing `b`, and puts it back afterwards if you are still holding it.
 
+## Extra modifiers with `*`
+
+Put `*` in front of a source to let it fire even when other modifiers are held too:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("*capslock", "{esc}")  # also shift+capslock, ctrl+capslock, ...
+mapper.map("*^h", "{left}")  # ctrl+h, and ctrl+shift+h
+```
+
+- A mapping without `*` wins: with `"^+h"` mapped too, ctrl+shift+h uses that one.
+- If several `*` mappings match, the one that needs the most modifiers wins.
+- To a single key, the extra modifiers are kept: with the mappings above, ctrl+shift+h sends
+  shift+left (ctrl is used up by the mapping, shift is extra). A sequence is typed without them.
+- A held `*` mapping breaks out when a modifier its source **requires** is released, like a mapping
+  without `*`: hold ctrl+h with `"*^h"`, release ctrl, and left is released and the rest of that
+  `h` press is ignored. Modifiers the source doesn't require can come and go: they go through
+  (press shift while holding ctrl+h and you get shift+left). Virtual modifiers count like real
+  ones, and `"*^h"` stays on while either ctrl is held, while `"*{left_ctrl}h"` needs the left one.
+- `*` only works at the very start of a mapping source (`"*^h"`, not `"^*h"`). Alone, `"*"` is
+  still the `*` key.
+
+This is handy for [virtual modifier](/map2/guides/virtual-keys/) layers: `"*{&nav}h"` keeps working
+with shift held.
+
 ## Key states as sources
 
 A source can name a state, `"a down"`, `"a up"` or `"a repeat"`, to act on just that event of the

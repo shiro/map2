@@ -77,6 +77,7 @@ a string.
 | `a` | a tap (down + up) |
 | `rel:x:-15` | any event as `TYPE:CODE:VALUE`, e.g. mouse motion |
 | `abs:hat0x:1` | an absolute axis |
+| `+&nav`, `%launch` | a [virtual modifier or key](/map2/guides/virtual-keys/) |
 | `\|` | end of a frame (`SYN_REPORT`) |
 
 Key names are map2's own key names, the same ones `pressed_keys` reports (`left_ctrl`, `left_shift`,

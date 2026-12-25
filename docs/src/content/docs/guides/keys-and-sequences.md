@@ -130,6 +130,27 @@ held. See [Mapping keys](/map2/guides/mapping-keys/#exact-modifier-matching).
 In a **sequence**, `^ ! + #` are ordinary characters (`"1+1"` types `1+1`). Hold modifiers with
 states instead: `"{ctrl down}c{ctrl up}"`.
 
+A `*` in front of a mapping source also matches while extra modifiers are held: `"*^c"` fires for
+ctrl+c and ctrl+shift+c. See [Mapping keys](/map2/guides/mapping-keys/#extra-modifiers-with-).
+
+## Virtual keys and modifiers
+
+[Virtual keys and modifiers](/map2/guides/virtual-keys/) only exist inside map2. Write a modifier
+as `&name` and a key as `%name`:
+
+```python
+import map2
+
+base, layer = map2.Mapper(), map2.Mapper()
+map2.link([base, layer])
+base.map("capslock", "{&nav}")  # hold the virtual modifier &nav
+layer.map("{&nav}h", "{left}")  # h while &nav is held
+base.map("f13", "{%launch}")  # tap the virtual key %launch
+layer.map("%launch", "hello")
+```
+
+In a sequence they need braces; `"&nav"` types the text &nav.
+
 ## Escaping
 
 A backslash makes the next character literal, exactly one character: `\{` types `{`, `\}` types

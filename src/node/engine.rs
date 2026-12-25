@@ -188,8 +188,8 @@ pub fn matching_view(mappings: &Mappings, held: ModifierSet) -> ModifierSet {
     if held.virtual_only().is_empty() { held } else { held.masked_virtual(known_virtual(mappings)) }
 }
 
-/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up). `held` must already be the
-/// [`matching_view`].
+/// Finds the pattern for which `key` has any mapping (down, repeat or up): the most specific exact pattern, else
+/// the matching `*` pattern that requires the most modifiers. `held` must already be the [`matching_view`].
 pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<Plan> {
     if mappings.is_empty() {
         return None;
@@ -199,7 +199,11 @@ pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<P
         let (down, repeat, up) = (get(1), get(2), get(0));
         (down.is_some() || repeat.is_some() || up.is_some()).then_some(Plan { pattern, down, repeat, up })
     };
-    held.candidates().into_iter().find_map(plan)
+    held.candidates().into_iter().find_map(plan).or_else(|| {
+        let wildcards = mappings.keys().map(|k| k.modifiers).filter(|p| p.wildcard && p.matches(held));
+        // ties: prefer exact sides, then an arbitrary but fixed order
+        plan(wildcards.max_by_key(|p| (p.specificity(), p.exact.len(), p.exact, p.any))?)
+    })
 }
 
 /// Key name passed to callbacks: the character the key types with the current modifiers (`"a"`, `"A"`), `"space"`,
@@ -353,6 +357,8 @@ impl KeyEngine {
             .iter()
             .filter(|(_, a)| scope == 0 || a.scope == scope)
             .filter(|(_, a)| matches!(a.kind, ActKind::Hold | ActKind::Mapped | ActKind::Callback))
+            // exact mappings need `eff` to match; `*` mappings only need the modifiers their pattern requires, extra
+            // modifiers coming and going pass through
             .filter(|(_, a)| !a.pattern.is_empty() && !a.pattern.matches(eff))
             .map(|(k, a)| (*k, a.id))
             .collect();
@@ -480,7 +486,7 @@ impl KeyEngine {
                         act.kind = ActKind::Mapped;
                         if let Some(held) = split_hold {
                             let mods = held.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
-                            self.emitter.set_mask(id, eff - mods);
+                            self.emitter.set_mask(id, plan.pattern.consumed(eff) - mods);
                             self.emitter.settle();
                             for m in mods.iter() {
                                 self.emitter.press(holder, m.key());
@@ -491,8 +497,9 @@ impl KeyEngine {
                     Some(RuntimeAction::Hold(dst)) => {
                         act.kind = ActKind::Hold;
                         let mods = dst.modifiers.resolve(self.emitter.physical_mods() | self.emitter.logical_mods());
-                        // lift the modifiers that triggered the mapping but aren't part of its output
-                        self.emitter.set_mask(id, eff - mods);
+                        // lift the modifiers that triggered the mapping but aren't part of its output (for `*`: only the
+                        // required ones, extra modifiers stay held with the output)
+                        self.emitter.set_mask(id, plan.pattern.consumed(eff) - mods);
                         self.emitter.settle();
                         for m in mods.iter() {
                             self.emitter.press(holder, m.key());
@@ -678,7 +685,7 @@ mod tests {
         let (shared, rx) = NodeShared::<MapperTable>::new("test".into(), t.clone(), |py, _| Ok(py.None()));
         std::mem::forget(rx);
         for (src, dst) in maps {
-            let src = parse_key_action_with_mods(src, Some(&t)).unwrap();
+            let src = parse_mapping_source(src, Some(&t)).unwrap();
             // "=x" means map_key semantics (single key action with flags), otherwise a sequence
             let dst = match dst.strip_prefix('=') {
                 Some(d) => vec![parse_key_action_with_mods(d, Some(&t)).unwrap()],
@@ -949,6 +956,86 @@ mod tests {
             run(&s, &mut e, "+leftctrl +a -a -leftctrl -%eng_key"),
             "+left_ctrl -left_ctrl +x -x +left_ctrl -left_ctrl -%eng_key"
         );
+    }
+
+    #[test]
+    fn wildcard_keeps_extra_modifiers_for_single_keys() {
+        let (s, mut e) = setup(&[("*{&eng_w}h", "=left"), ("*j", "=down")]);
+        // nothing extra held: like an exact mapping
+        assert_eq!(run(&s, &mut e, "+&eng_w +h -h -&eng_w"), "+&eng_w -&eng_w +left -left +&eng_w -&eng_w");
+        // shift held: shift+left; only the required &eng_w is lifted
+        assert_eq!(
+            run(&s, &mut e, "+leftshift +&eng_w +h -h -&eng_w -leftshift"),
+            "+left_shift +&eng_w -&eng_w +left -left +&eng_w -&eng_w -left_shift"
+        );
+        // no requirement at all
+        assert_eq!(
+            run(&s, &mut e, "+j -j +rightalt +leftctrl +j -j -leftctrl -rightalt"),
+            "+down -down +right_alt +left_ctrl +down -down -left_ctrl -right_alt"
+        );
+    }
+
+    #[test]
+    fn wildcard_sequences_lift_extra_modifiers() {
+        let (s, mut e) = setup(&[("*{&eng_ws}t", "hi")]);
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +&eng_ws +t -t -&eng_ws -leftctrl"),
+            "+left_ctrl +&eng_ws -left_ctrl -&eng_ws +h -h +i -i +left_ctrl +&eng_ws -&eng_ws -left_ctrl"
+        );
+    }
+
+    #[test]
+    fn exact_wins_then_most_specific_wildcard() {
+        let (s, mut e) =
+            setup(&[("*h", "=a"), ("*{&eng_p}h", "=b"), ("*{&eng_p}^h", "=c"), ("{&eng_p}h", "=d"), ("+h", "=e")]);
+        assert_eq!(run(&s, &mut e, "+h -h"), "+a -a");
+        assert_eq!(run(&s, &mut e, "+&eng_p +h -h"), "+&eng_p -&eng_p +d -d +&eng_p");
+        assert_eq!(run(&s, &mut e, "+leftalt +h -h -leftalt"), "+left_alt -&eng_p +b -b +&eng_p -left_alt");
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +leftalt +h -h -leftalt -leftctrl -&eng_p"),
+            "+left_ctrl +left_alt -left_ctrl -&eng_p +c -c +left_ctrl +&eng_p -left_alt -left_ctrl -&eng_p"
+        );
+        // exact +h beats *h
+        assert_eq!(
+            run(&s, &mut e, "+leftshift +h -h -leftshift"),
+            "+left_shift -left_shift +e -e +left_shift -left_shift"
+        );
+    }
+
+    #[test]
+    fn wildcard_keeps_holding_through_extra_modifier_changes() {
+        let (s, mut e) = setup(&[("*{&eng_h}h", "=left"), ("{&eng_h}x", "=y")]);
+        assert_eq!(run(&s, &mut e, "+&eng_h +h"), "+&eng_h -&eng_h +left");
+        // a modifier the pattern doesn't require, pressed and released while held, is passed through
+        assert_eq!(run(&s, &mut e, "+leftshift =h"), "+left_shift =left");
+        assert_eq!(run(&s, &mut e, "-leftshift"), "-left_shift");
+        // the lifted virtual modifier is restored with the release, then released
+        assert_eq!(run(&s, &mut e, "-h -&eng_h"), "-left +&eng_h -&eng_h");
+        assert!(e.emitter.down().is_empty());
+        // exact mappings break out too
+        assert_eq!(run(&s, &mut e, "+&eng_h +x -&eng_h =x -x"), "+&eng_h -&eng_h +y -y");
+        assert!(e.emitter.down().is_empty());
+    }
+
+    #[test]
+    fn wildcard_breaks_out_when_a_required_modifier_is_released() {
+        let (s, mut e) = setup(&[("*{&eng_b}h", "=left"), ("*^j", "=down")]);
+        assert_eq!(run(&s, &mut e, "+&eng_b +h"), "+&eng_b -&eng_b +left");
+        assert_eq!(run(&s, &mut e, "-&eng_b"), "-left");
+        assert_eq!(run(&s, &mut e, "=h -h"), "");
+        assert!(e.emitter.down().is_empty());
+        assert_eq!(run(&s, &mut e, "+leftctrl +j"), "+left_ctrl -left_ctrl +down");
+        assert_eq!(run(&s, &mut e, "-leftctrl =j -j"), "-down");
+        assert!(e.emitter.down().is_empty());
+    }
+
+    #[test]
+    fn wildcard_trigger_string() {
+        let (s, mut e) = setup(&[("*{&eng_t}h", "=left")]);
+        run(&s, &mut e, "+&eng_t +h");
+        let snap = e.snapshot(0, NodeExtra::None);
+        let h = snap.active.iter().find(|a| a.key == Key::from(KEY_H)).unwrap();
+        assert_eq!(h.trigger.as_deref(), Some("*{&eng_t}h"));
     }
 
     #[test]

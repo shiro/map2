@@ -122,6 +122,19 @@ These changes can break 2.x scripts:
 - `map2.testing`: deterministic in-memory testing of your own scripts (fake devices, fake window
   backend, virtual clock); ships in the wheel.
 - Type stubs (`py.typed`) that match the bindings, with docstrings.
+- Virtual keys and modifiers, names that only exist inside map2: `{&nav}` is a modifier,
+  `{%launch}` a key. Any mapping, callback, `send()` or `press()` can hold them, they travel to
+  later nodes in order with the other events, later mappers match them (`"{&nav}h"`, `"%launch"`),
+  and Writers drop them. They show up as `"&nav"`/`"%launch"` in `modifiers`, `pressed_keys`,
+  `output_keys`, `state()`, `is_held()` and callback keys; `reset()`, `release_all()` and unplugging
+  release them. Virtual keys chord, trigger a `ModifierMapper` and go to fallbacks like any key;
+  TextMapper ignores both. Names are `[a-z][a-z0-9_]*` (at most 32 characters, 504 per process) and
+  a name is either a key or a modifier. The `map2.testing` notation accepts `+&nav`, `%launch`.
+- `*` in front of a mapping source (`"*{&nav}h"`, `"*capslock"`) also matches while extra modifiers
+  are held; mappings without `*` win. A single-key target keeps the extra modifiers (shift held +
+  `"*{&nav}h" -> "{left}"` sends shift+left), and a held `*` mapping lets changes of modifiers it doesn't
+  require through. It breaks out like an exact mapping when a modifier its source requires (real or
+  virtual) is released.
 
 ### Fixed
 

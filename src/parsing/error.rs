@@ -39,6 +39,8 @@ pub enum KeyParseError {
     Virtual(crate::modifier::VirtualNameError),
     /// A virtual key used as a modifier prefix (`{%launch}h`).
     VirtualKeyAsModifier { name: String },
+    /// `*` somewhere other than at the start of a mapping source. `source`: the input is a mapping source.
+    MisplacedWildcard { source: bool },
 }
 
 impl KeyParseError {
@@ -67,6 +69,10 @@ impl KeyParseError {
             Syntax { message } => message.clone(),
             Virtual(e) => e.message(),
             VirtualKeyAsModifier { name } => format!("'%{name}' is a virtual key, not a modifier"),
+            MisplacedWildcard { source: true } => "'*' must come first in a mapping source".to_string(),
+            MisplacedWildcard { source: false } => {
+                "'*' (match while other modifiers are held) can only start a mapping source".to_string()
+            }
         }
     }
 
@@ -93,6 +99,10 @@ impl KeyParseError {
             InvalidState { .. } => Some("e.g. '{a down}'".to_string()),
             Virtual(e) => Some(e.hint()),
             VirtualKeyAsModifier { name } => Some(format!("a virtual modifier prefix uses '&': '{{&{name}}}h'")),
+            MisplacedWildcard { source: true } => {
+                Some("e.g. '*^a' or '*{&nav}h'; to use the '*' key, escape it: '\\*'".to_string())
+            }
+            MisplacedWildcard { source: false } => Some("to use the '*' key, escape it: '\\*'".to_string()),
             ExpectedSingleKeyAction => {
                 Some("a mapping source is a single key, optionally with modifiers, e.g. '^a' or '{a down}'".to_string())
             }
