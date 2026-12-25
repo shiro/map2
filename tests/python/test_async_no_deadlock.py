@@ -394,6 +394,45 @@ def test_ctrl_c_during_shutdown_with_a_stuck_coroutine_exits():
     assert proc.returncode == 130, (proc.returncode, proc.stdout, proc.stderr)
 
 
+@pytest.mark.parametrize("work", ["sleep", "never_returns"])
+@pytest.mark.parametrize("how", ["sys_exit", "sigterm"])
+def test_exit_doesnt_wait_for_executor_work_of_a_cancelled_coroutine(how, work):
+    """R3: work left on the loop's executor (asyncio.to_thread) doesn't hold up the script's exit or map2's atexit
+    shutdown. The executor's threads are daemon threads: threading._shutdown() (which runs before atexit hooks)
+    doesn't join them."""
+    call = "time.sleep, 8" if work == "sleep" else "threading.Event().wait"
+    end = "sys.exit(0)" if how == "sys_exit" else "os.kill(os.getpid(), signal.SIGTERM); time.sleep(20)"
+    script = textwrap.dedent(
+        f"""
+        import asyncio, os, signal, sys, threading, time
+        import map2
+        start = time.monotonic()
+        @map2.on_shutdown
+        def hook():
+            print(f"shutdown-at {{time.monotonic() - start:.2f}}", flush=True)
+        r = map2.Reader(filter="/dev/input/by-id/none-such-device")  # installs map2's SIGTERM handler
+        m = map2.Mapper()
+        async def cb(key, state):
+            if state == "down":
+                await asyncio.to_thread({call})
+        m.map("a", cb)
+        m.send("a")
+        time.sleep(0.5)
+        print(f"exit-at {{time.monotonic() - start:.2f}}", flush=True)
+        {end}
+        """
+    )
+    begin = time.monotonic()
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+    total = time.monotonic() - begin
+    lines = dict(line.split() for line in proc.stdout.split("\n") if line.strip())
+    assert "shutdown-at" in lines, (proc.stdout, proc.stderr)
+    gap = float(lines["shutdown-at"]) - float(lines["exit-at"])
+    assert gap < 1.0, f"map2 shutdown started {gap:.1f}s after the script exited"
+    assert total < 5, f"the process took {total:.1f}s to exit"
+    assert proc.returncode == (0 if how == "sys_exit" else 128 + 15), (proc.returncode, proc.stderr)
+
+
 # --- the slow-callback watchdog ------------------------------------------------------------------------------------
 #
 # The watchdog reports user code running on a map2 thread for more than 2 s. A coroutine has its own bound (the node

@@ -202,6 +202,8 @@ mapper.map("f5", lookup)
 - The 2-second report for slow callbacks doesn't apply to coroutines: the 5-second limit above
   covers them. The code before the coroutine is handed over (a regular function that returns a
   coroutine) is reported like any callback.
+- `asyncio.to_thread(...)` and `run_in_executor(None, ...)` run on map2's own daemon threads:
+  work still running there doesn't delay the end of your script or map2's cleanup.
 - If the event loop is stopped or broken by your code (`loop.stop()`, an exception escaping a
   loop callback), the coroutines it was running are dropped with an error, and the next one
   starts a new loop.

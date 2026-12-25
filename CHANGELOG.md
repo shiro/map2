@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coroutine still running after 5 s is cancelled and its event dropped (with an error), so a node
   can't get stuck; coroutines are callbacks, so their map2 calls never wait (`sync()` and
   `Writer.flush()` raise `RuntimeError` there), also on the loop's executor threads
-  (`asyncio.to_thread`). Coroutines still running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
+  (`asyncio.to_thread`). Those are daemon threads: work left running there doesn't delay the
+  script's exit. Coroutines still running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
   Async generator functions are still rejected with `TypeError`.
 
 ### Changed

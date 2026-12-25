@@ -7,6 +7,8 @@
 //! finished, so key order through the node is preserved and a slow coroutine delays that node.
 //!
 //! No deadlock, and no node stuck forever:
+//! - The loop thread and the loop's default executor threads are daemon threads, so work left running there never
+//!   holds up the end of the script or map2's atexit shutdown (see `_DaemonExecutor`).
 //! - The loop thread and the loop's default executor threads (`asyncio.to_thread`, `run_in_executor(None, ...)`)
 //!   are map2 threads (see [`crate::user_code`]): map2 calls made there never wait (doing-calls queue their work in
 //!   order and return `None`; wait-only calls such as `sync()` and `map2.wait()` / `settle()` raise `RuntimeError`).
@@ -55,6 +57,7 @@ const LOOP_PY: &str = r#"
 import asyncio
 import concurrent.futures
 import inspect
+import queue
 import threading
 import time
 
@@ -115,12 +118,88 @@ async def _run_job(coro, job):
         _discard(job)
 
 
+class _DaemonExecutor(concurrent.futures.ThreadPoolExecutor):
+    """The loop's default executor (asyncio.to_thread, run_in_executor(None, ...)), on daemon threads.
+
+    ThreadPoolExecutor's workers are non-daemon threads that concurrent.futures joins from threading._shutdown(),
+    which runs before atexit hooks: work still running there (asyncio.to_thread(time.sleep, 8) in a coroutine that
+    was cancelled long ago) would hold up the end of the script and map2's atexit shutdown, forever if it never
+    returns. These workers aren't known to concurrent.futures and don't keep the process alive. A subclass because
+    asyncio requires a ThreadPoolExecutor; it only uses the base class's attributes (_max_workers), none of its
+    machinery.
+    """
+
+    def __init__(self):
+        super().__init__(thread_name_prefix="map2-asyncio-executor")
+        self._m2_lock = threading.Lock()
+        self._m2_queue = queue.SimpleQueue()
+        self._m2_idle = threading.Semaphore(0)
+        self._m2_threads = []
+        self._m2_closed = False
+
+    def submit(self, fn, /, *args, **kwargs):
+        with self._m2_lock:
+            if self._m2_closed:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            fut = concurrent.futures.Future()
+            if not self._m2_idle.acquire(blocking=False) and len(self._m2_threads) < self._max_workers:
+                th = threading.Thread(
+                    target=self._m2_work, name=f"map2-asyncio-executor_{len(self._m2_threads)}", daemon=True
+                )
+                try:
+                    th.start()
+                except BaseException:  # noqa: BLE001 - e.g. interpreter shutdown: a running worker takes it
+                    if not self._m2_threads:
+                        raise
+                else:
+                    self._m2_threads.append(th)
+            self._m2_queue.put((fut, fn, args, kwargs))
+            return fut
+
+    def _m2_work(self):
+        _mark_thread()
+        while True:
+            item = self._m2_queue.get()
+            if item is None:
+                self._m2_queue.put(None)  # wakes the next worker
+                return
+            fut, fn, args, kwargs = item
+            del item
+            if fut.set_running_or_notify_cancel():
+                try:
+                    result = fn(*args, **kwargs)
+                except BaseException as e:  # noqa: BLE001 - handed to the awaiting coroutine
+                    fut.set_exception(e)
+                    del e
+                else:
+                    fut.set_result(result)
+                    del result
+            del fut, fn, args, kwargs
+            self._m2_idle.release()
+
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        with self._m2_lock:
+            self._m2_closed = True
+            threads = list(self._m2_threads)
+        if cancel_futures:
+            while True:
+                try:
+                    item = self._m2_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    item[0].cancel()
+        self._m2_queue.put(None)
+        if wait:
+            for th in threads:
+                if th is not threading.current_thread():
+                    th.join()
+
+
 class Loop:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
-        self.executor = concurrent.futures.ThreadPoolExecutor(
-            thread_name_prefix="map2-asyncio-executor", initializer=_mark_thread
-        )
+        self.executor = _DaemonExecutor()
         self.loop.set_default_executor(self.executor)
         self.stopping = False
         self.ended = False  # run_forever returned: no new jobs (set under _lock)
