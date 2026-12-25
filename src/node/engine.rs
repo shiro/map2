@@ -173,19 +173,18 @@ impl Plan {
     }
 }
 
-/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up).
+/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up). Only hardware modifiers
+/// take part in matching: callers pass `held.hardware()`.
 pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<Plan> {
     if mappings.is_empty() {
         return None;
     }
-    for pattern in held.candidates() {
+    let plan = |pattern| {
         let get = |value| mappings.get(&KeyActionWithMods::new(key, value, pattern)).cloned();
         let (down, repeat, up) = (get(1), get(2), get(0));
-        if down.is_some() || repeat.is_some() || up.is_some() {
-            return Some(Plan { pattern, down, repeat, up });
-        }
-    }
-    None
+        (down.is_some() || repeat.is_some() || up.is_some()).then_some(Plan { pattern, down, repeat, up })
+    };
+    held.candidates().into_iter().find_map(plan)
 }
 
 /// Key name passed to callbacks: the character the key types with the current modifiers (`"a"`, `"A"`), `"space"`,
@@ -257,7 +256,7 @@ impl KeyEngine {
         shared.flush(self.emitter.take_output());
         let info = CallInfo {
             node_name: shared.name.clone(),
-            key: callback_key_name(&key, self.input.held_modifiers(), &shared.transformer),
+            key: callback_key_name(&key, self.input.held_modifiers().hardware(), &shared.transformer),
             state: state_name(value).to_string(),
             value: None,
             extra: vec![],
@@ -381,12 +380,15 @@ impl KeyEngine {
         }
         let is_mod = key.is_modifier();
         let scope = self.scope.key(src);
-        let eff = self.effective_mods_in(scope);
+        // virtual modifiers don't take part in matching: only the hardware modifiers count
+        let eff = self.effective_mods_in(scope).hardware();
         let (plan, fallback) = if mappings_enabled {
             let table = lock(&shared.table);
             let plan = lookup_plan(table.mappings(), key, eff);
-            let fallback =
-                if plan.is_none() && (!is_mod || self.fallback_for_modifiers) { table.fallback() } else { None };
+            // virtual modifiers never go to the fallback handler: they keep flowing to later nodes
+            let is_virtual_mod = is_mod && key.is_virtual();
+            let wants_fallback = !is_virtual_mod && (!is_mod || self.fallback_for_modifiers);
+            let fallback = if plan.is_none() && wants_fallback { table.fallback() } else { None };
             (plan, fallback)
         } else {
             (None, None)
@@ -396,7 +398,7 @@ impl KeyEngine {
             // an unmapped modifier changes the effective modifiers
             let mapped_down = plan.as_ref().map(|p| p.down.is_some()).unwrap_or(false);
             if !mapped_down && let Some(m) = Modifier::from_key(&key) {
-                self.break_out_mismatched(shared, eff.with(m), scope).await;
+                self.break_out_mismatched(shared, eff.with(m).hardware(), scope).await;
             }
         } else {
             self.break_out_masked(shared).await;
@@ -530,7 +532,7 @@ impl KeyEngine {
         self.emitter.release_holder(holder);
         self.emitter.clear_mask_of(act.id);
         if was_effective {
-            let eff = self.effective_mods_in(act.scope);
+            let eff = self.effective_mods_in(act.scope).hardware();
             self.break_out_mismatched(shared, eff, act.scope).await;
         }
     }
@@ -660,7 +662,7 @@ mod tests {
     fn fmt(evs: &[(EvdevInputEvent, SourceId)]) -> String {
         evs.iter()
             .map(|(e, _)| e)
-            .filter(|e| matches!(e.event_code, EventCode::EV_KEY(_)))
+            .filter(|e| Key::from_key_event(&e.event_code).is_some())
             .map(|e| {
                 let name = Key { event_code: e.event_code }.canonical_name();
                 match e.value {
@@ -687,7 +689,7 @@ mod tests {
                     '=' => (2, &tok[1..]),
                     _ => panic!("bad token {tok}"),
                 };
-                let key = crate::key_defs::key_from_name(name).unwrap();
+                let key = Key { event_code: crate::testing::notation::key_code(name).unwrap() };
                 e.handle_key(shared, src, key, value, true).await;
             }
         });
@@ -833,6 +835,62 @@ mod tests {
         rt.block_on(e.source_gone(&s, dev, true));
         assert_eq!(fmt(&e.emitter.take_output()), "-b -left_shift");
         assert!(e.input.held().is_empty());
+    }
+
+    #[test]
+    fn unknown_virtual_modifiers_are_ignored_for_matching() {
+        let (s, mut e) = setup(&[("x", "y"), ("^a", "b")]);
+        crate::modifier::VirtualId::register(crate::modifier::VirtualKind::Modifier, "eng_other").unwrap();
+        // this node's mappings never mention &eng_other: it passes through and doesn't block or lift anything
+        assert_eq!(run(&s, &mut e, "+&eng_other +x -x"), "+&eng_other +y -y");
+        assert_eq!(run(&s, &mut e, "+leftctrl +a -a -leftctrl"), "+left_ctrl -left_ctrl +b -b +left_ctrl -left_ctrl");
+        // releasing it doesn't break out of anything
+        assert_eq!(run(&s, &mut e, "+x -&eng_other -x"), "+y -&eng_other -y");
+        assert!(e.effective_mods().is_empty());
+    }
+
+    #[test]
+    fn hold_a_virtual_modifier() {
+        let (s, mut e) = setup(&[("capslock", "={&eng_hold}")]);
+        assert_eq!(run(&s, &mut e, "+capslock =capslock +a -a -capslock"), "+&eng_hold =&eng_hold +a -a -&eng_hold");
+        // sequences: {&x down} stays held until {&x up}
+        let (s, mut e) = setup(&[("f1", "{&eng_hold down}"), ("f2", "{&eng_hold up}")]);
+        assert_eq!(run(&s, &mut e, "+f1 -f1 +a -a"), "+&eng_hold +a -a");
+        assert_eq!(run(&s, &mut e, "+f2 -f2"), "-&eng_hold");
+    }
+
+    #[test]
+    fn release_all_and_source_gone_release_virtual_modifiers() {
+        let (s, mut e) = setup(&[("capslock", "={&eng_rel}")]);
+        assert_eq!(run(&s, &mut e, "+capslock +&eng_rel2"), "+&eng_rel +&eng_rel2");
+        e.release_all();
+        assert_eq!(fmt(&e.emitter.take_output()), "-&eng_rel2 -&eng_rel");
+        assert_eq!(run(&s, &mut e, "-capslock -&eng_rel2"), "");
+
+        let dev = SourceId(31);
+        assert_eq!(run_src(&s, &mut e, "+capslock +&eng_rel2 +a", dev), "+&eng_rel +&eng_rel2 +a");
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(e.source_gone(&s, dev, true));
+        assert_eq!(fmt(&e.emitter.take_output()), "-a -&eng_rel -&eng_rel2");
+        assert!(e.input.held().is_empty());
+    }
+
+    #[test]
+    fn virtual_keys_are_keys() {
+        let (s, mut e) = setup(&[("%eng_key", "=b"), ("^%eng_key", "d")]);
+        assert_eq!(run(&s, &mut e, "+%eng_key =%eng_key -%eng_key"), "+b =b -b");
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +%eng_key -%eng_key -leftctrl"),
+            "+left_ctrl -left_ctrl +d -d +left_ctrl -left_ctrl"
+        );
+        // unmapped: passes through like any key, and isn't a modifier
+        let (s, mut e) = setup(&[("^a", "x")]);
+        assert_eq!(run(&s, &mut e, "+%eng_key"), "+%eng_key");
+        assert!(e.effective_mods().is_empty());
+        assert_eq!(
+            run(&s, &mut e, "+leftctrl +a -a -leftctrl -%eng_key"),
+            "+left_ctrl -left_ctrl +x -x +left_ctrl -left_ctrl -%eng_key"
+        );
     }
 
     #[test]

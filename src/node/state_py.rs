@@ -52,7 +52,8 @@ impl NodeState {
         Ok(d.into_any().unbind())
     }
 
-    /// Modifiers used for matching: held, not consumed by a mapping, not ignored after `reset()`.
+    /// Modifiers used for matching: held, not consumed by a mapping, not ignored after `reset()`. Sided names
+    /// (`"left_ctrl"`) and virtual modifiers (`"&nav"`).
     #[getter]
     fn modifiers(&self, py: Python) -> PyResult<PyObject> {
         Ok(PyFrozenSet::new(py, self.inner.modifiers.names())?.into_any().unbind())
@@ -163,7 +164,7 @@ pub fn is_held(snap: &NodeSnapshot, key: &str, side: &str, transformer: &XKBTran
     Ok(match parse_key_query(key, transformer)? {
         KeyQuery::Kind(kind) => {
             if output {
-                keys.iter().filter_map(Modifier::from_key).any(|m| m.kind() == kind)
+                keys.iter().filter_map(Modifier::from_key).any(|m| m.kind() == Some(kind))
             } else {
                 snap.modifiers.contains_kind(kind)
             }
@@ -172,5 +173,6 @@ pub fn is_held(snap: &NodeSnapshot, key: &str, side: &str, transformer: &XKBTran
             (Some(m), false) => snap.modifiers.contains(m),
             _ => keys.contains(&k),
         },
+        KeyQuery::UnknownVirtual => false,
     })
 }

@@ -14,7 +14,7 @@ use evdev_rs::enums::EventCode;
 
 use crate::event::InputEvent;
 use crate::key_primitives::{Key, KeyActionWithMods};
-use crate::modifier::{Modifier, ModifierSet};
+use crate::modifier::{Modifier, ModifierSet, VIRTUAL_EVENT_TYPE};
 use crate::*;
 
 /// Where an event came from, as seen by one node. Upstream nodes are merged into [`SourceId::UPSTREAM`] for now;
@@ -371,7 +371,7 @@ impl Emitter {
     pub fn emit_seq(&mut self, seq: &[KeyActionWithMods]) {
         for action in seq {
             match action.key.event_code {
-                EventCode::EV_KEY(_) => {
+                EventCode::EV_KEY(_) | EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, .. } => {
                     let is_mod = Modifier::from_key(&action.key).is_some();
                     if !is_mod {
                         // "either side" prefers a side that is down or held by someone

@@ -41,7 +41,7 @@ pub type ModifierMapperLink = NodeShared<ModifierMapperTable>;
 
 /// Turns a key into a custom modifier: while the trigger key is held, other keys use this node's mappings; keys
 /// pressed while it is up pass through. Tapping the trigger alone runs the click action (by default it types the
-/// trigger key itself). Regular modifiers always pass through and don't cancel the tap.
+/// trigger key itself). Regular and virtual modifiers always pass through and don't cancel the tap.
 ///
 /// `ModifierMapper(key, *, name=None, model=None, layout=None, variant=None, options=None,
 /// modifier_scope="shared")`: `key` is the trigger key (a plain key such as `"tab"` or `"capslock"`); see `Mapper`
@@ -80,7 +80,11 @@ impl ModifierMapperCore {
                 shared.flush(self.engine.emitter.take_output());
                 let info = CallInfo {
                     node_name: shared.name.clone(),
-                    key: callback_key_name(&self.trigger, self.engine.input.held_modifiers(), &shared.transformer),
+                    key: callback_key_name(
+                        &self.trigger,
+                        self.engine.input.held_modifiers().hardware(),
+                        &shared.transformer,
+                    ),
                     state: state_name(value).to_string(),
                     value: None,
                     extra: vec![],
@@ -154,9 +158,8 @@ impl NodeCore for ModifierMapperCore {
     fn handle<'a>(&'a mut self, shared: &'a Arc<ModifierMapperLink>, msg: NodeMsg) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             match msg {
-                NodeMsg::Event(InputEvent::Raw(ev), src) => match ev.event_code {
-                    EventCode::EV_KEY(_) => {
-                        let key = Key { event_code: ev.event_code };
+                NodeMsg::Event(InputEvent::Raw(ev), src) => match Key::from_key_event(&ev.event_code) {
+                    Some(key) => {
                         // a pending tap of the trigger is released before anything else happens
                         if self.tap_key_held {
                             self.timer_id += 1;
@@ -172,7 +175,7 @@ impl NodeCore for ModifierMapperCore {
                         let enabled = self.trigger_down;
                         self.engine.handle_key(shared, src, key, ev.value, enabled).await;
                     }
-                    _ => {
+                    None => {
                         self.engine.emitter.source = src;
                         self.engine.emitter.passthrough_other(ev)
                     }

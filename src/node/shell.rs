@@ -379,6 +379,8 @@ pub fn start_timer(tx: &Sender<NodeMsg>, delay: Duration, id: u64) -> tokio::tas
 pub enum KeyQuery {
     Kind(crate::modifier::ModifierKind),
     Key(Key),
+    /// a virtual name that was never used: can't be held
+    UnknownVirtual,
 }
 
 pub fn parse_key_query(name: &str, transformer: &XKBTransformer) -> PyResult<KeyQuery> {
@@ -386,6 +388,17 @@ pub fn parse_key_query(name: &str, transformer: &XKBTransformer) -> PyResult<Key
     let inner = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(trimmed).trim();
     if let Some(kind) = crate::modifier::ModifierKind::from_name(inner) {
         return Ok(KeyQuery::Kind(kind));
+    }
+    // "&nav" / "{%launch}": queries don't register names
+    let mut chars = inner.chars();
+    if let Some(kind) = chars.next().and_then(crate::modifier::VirtualKind::from_sigil)
+        && !chars.as_str().is_empty()
+    {
+        return match crate::modifier::VirtualId::lookup(kind, chars.as_str()) {
+            Ok(Some(id)) => Ok(KeyQuery::Key(id.key())),
+            Ok(None) => Ok(KeyQuery::UnknownVirtual),
+            Err(e) => Err(pyo3::exceptions::PyValueError::new_err(e.to_string())),
+        };
     }
     parse_key(trimmed, Some(transformer)).map(KeyQuery::Key).map_err(super::callback::parse_anyhow_to_py)
 }
@@ -515,7 +528,7 @@ macro_rules! node_pymethods {
                 $crate::node::state_py::NodeState::new(self.link.snapshot())
             }
 
-            /// Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl'})`.
+            /// Modifiers used for matching (held, not consumed by a mapping), e.g. `frozenset({'left_ctrl', '&nav'})`.
             #[getter]
             pub fn modifiers(&self, py: Python) -> PyResult<PyObject> {
                 $crate::node::shell::modifier_names(py, self.link.snapshot().modifiers)
@@ -533,8 +546,9 @@ macro_rules! node_pymethods {
                 $crate::node::shell::key_names(py, &self.link.snapshot().output)
             }
 
-            /// True if `key` is held. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side.
-            /// On the input side, modifiers are checked against `modifiers` (what matching sees).
+            /// True if `key` is held. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side;
+            /// virtual keys and modifiers are written `"%launch"` / `"&nav"`. On the input side, modifiers are checked
+            /// against `modifiers` (what matching sees).
             #[pyo3(signature = (key, *, side = "input"))]
             pub fn is_held(&self, key: &str, side: &str) -> PyResult<bool> {
                 $crate::node::state_py::is_held(&self.link.snapshot(), key, side, &self.link.transformer)

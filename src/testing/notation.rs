@@ -10,6 +10,8 @@
 //!         | '|'            SYN_REPORT
 //! key    := map2 key/button name (as in `pressed_keys`), case-insensitive, `_`/`-` interchangeable, aliases
 //!           accepted: a, left_ctrl, left_meta, btn_left
+//!         | '&' name       a virtual modifier (registered on first use): &nav
+//!         | '%' name       a virtual key (registered on first use): %launch
 //! ```
 //!
 //! Deliberately not map2's key-sequence parser: no layout, no circular oracle.
@@ -22,9 +24,14 @@ fn mk(code: EventCode, value: i32) -> EvdevInputEvent {
 }
 
 /// Resolve a key/button name (`a`, `left_ctrl`, `KEY_A`, `btn_left`) to an `EV_KEY` code, using the same name table
-/// as the rest of the API.
+/// as the rest of the API, or `&name` / `%name` to a virtual modifier / key.
 pub fn key_code(name: &str) -> Result<EventCode, String> {
     let name = name.trim();
+    let mut chars = name.chars();
+    if let Some(kind) = chars.next().and_then(crate::modifier::VirtualKind::from_sigil) {
+        let id = crate::modifier::VirtualId::register(kind, chars.as_str()).map_err(|e| e.to_string())?;
+        return Ok(id.key().event_code);
+    }
     if name.is_empty() {
         return Err("empty key name".to_string());
     }
@@ -102,6 +109,12 @@ pub fn parse(spec: &str) -> Result<Vec<EvdevInputEvent>, String> {
 
 /// Render one event in the notation.
 pub fn render_one(ev: &EvdevInputEvent) -> String {
+    if let Some(id) = crate::modifier::VirtualId::from_event_code(&ev.event_code)
+        && (0..=2).contains(&ev.value)
+    {
+        let sign = ["-", "+", "="][ev.value as usize];
+        return format!("{sign}{}", id.display_name());
+    }
     let code_name = ev.event_code.to_string();
     match ev.event_code {
         EventCode::EV_SYN(EV_SYN::SYN_REPORT) if ev.value == 0 => "|".to_string(),
@@ -154,6 +167,19 @@ mod tests {
         assert_eq!(render(&parse("a KEY_B").unwrap()), "+a -a +b -b");
         assert_eq!(render(&parse("+Left-Meta").unwrap()), "+left_meta");
         assert_eq!(render(&parse("key:a:1").unwrap()), "+a");
+    }
+
+    #[test]
+    fn virtual_keys_and_modifiers() {
+        assert_eq!(
+            render(&parse("+&notation_mod a -&notation_mod =&notation_mod %notation_key").unwrap()),
+            "+&notation_mod +a -a -&notation_mod =&notation_mod +%notation_key -%notation_key"
+        );
+        assert!(parse("+&Bad").unwrap_err().contains("invalid virtual modifier name '&Bad'"));
+        assert!(parse("+%notation_mod").unwrap_err().contains("is already a virtual modifier"));
+        assert!(parse("+&").unwrap_err().contains("invalid virtual modifier name"));
+        // '@' is no longer special
+        assert!(parse("+@nav").is_err());
     }
 
     #[test]

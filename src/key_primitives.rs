@@ -1,6 +1,6 @@
 use evdev_rs::enums::{EventCode, EventType};
 
-use crate::modifier::{Modifier, ModifierPattern};
+use crate::modifier::{Modifier, ModifierPattern, VirtualId};
 use crate::*;
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Ord, PartialOrd, Debug)]
@@ -36,10 +36,26 @@ impl Key {
         Modifier::from_key(self)
     }
 
+    /// A virtual key (`%launch`) or virtual modifier (`&nav`, also [`Key::is_modifier`]).
+    pub fn is_virtual(&self) -> bool {
+        VirtualId::from_event_code(&self.event_code).is_some()
+    }
+
+    /// The key of a key-like event: `EV_KEY` codes and registered virtual keys/modifiers. None for motion, SYN, etc.
+    pub fn from_key_event(code: &EventCode) -> Option<Key> {
+        match code {
+            EventCode::EV_KEY(_) => Some(Key { event_code: *code }),
+            c => VirtualId::from_event_code(c).map(|id| id.key()),
+        }
+    }
+
     /// Canonical, layout-independent name that round-trips through the parser as `{name}`:
-    /// modifiers use their sided name (`"left_ctrl"`), other keys the lowercase evdev name without `key_`
-    /// (`"a"`, `"f13"`, `"btn_left"`).
+    /// modifiers use their sided name (`"left_ctrl"`), virtual keys/modifiers `"%launch"`/`"&nav"`, other keys the
+    /// lowercase evdev name without `key_` (`"a"`, `"f13"`, `"btn_left"`).
     pub fn canonical_name(&self) -> String {
+        if let Some(id) = VirtualId::from_event_code(&self.event_code) {
+            return id.display_name().to_string();
+        }
         if let Some(m) = self.as_modifier() {
             return m.canonical_name().to_string();
         }

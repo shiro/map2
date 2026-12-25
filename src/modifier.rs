@@ -6,11 +6,16 @@
 //! - [`ModifierPattern`]: what a mapping *requires* (source side) or *emits* (destination side). A kind can be
 //!   required on an exact side (`{left_ctrl}a`) or on either side (`^a`).
 //!
-//! Bit layout of [`ModifierSet`]: bits 0..8 are the 8 hardware modifiers (see [`Modifier::bit`]); bits 8..64 are
-//! reserved for virtual modifiers (see `mods.md`).
+//! - [`VirtualId`]: a virtual key (`%launch`) or virtual modifier (`&nav`). Both are keys that only exist inside
+//!   map2: they travel between nodes like keys, can be matched by any mapper and are dropped by the Writer.
+//!
+//! Bit layout of [`ModifierSet`]: bits 0..8 are the 8 hardware modifiers (see [`Modifier::bit`]), bit `8 + id` is
+//! virtual modifier `id` ([`VirtualId::bit`]).
 
 use std::fmt;
-use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not, Sub};
+use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use evdev_rs::enums::{EV_KEY, EventCode};
 
@@ -71,7 +76,7 @@ impl ModifierKind {
 
     /// Both sides of this kind as a set.
     pub const fn both(self) -> ModifierSet {
-        ModifierSet(0b11 << (self.index() * 2))
+        ModifierSet::hw(0b11 << (self.index() * 2))
     }
 }
 
@@ -92,7 +97,8 @@ pub enum Modifier {
     RightAlt,
     LeftMeta,
     RightMeta,
-    // Virtual(VirtualId) is reserved for virtual modifiers (mods.md), bits 8..64.
+    /// A virtual modifier (`&nav`): no kind, no side, never written to an output device.
+    Virtual(VirtualId),
 }
 
 impl Modifier {
@@ -121,33 +127,63 @@ impl Modifier {
         }
     }
 
-    pub const fn bit(self) -> u8 {
-        self as u8
-    }
-
-    pub const fn kind(self) -> ModifierKind {
+    pub const fn bit(self) -> u16 {
         match self {
-            Modifier::LeftCtrl | Modifier::RightCtrl => ModifierKind::Ctrl,
-            Modifier::LeftShift | Modifier::RightShift => ModifierKind::Shift,
-            Modifier::LeftAlt | Modifier::RightAlt => ModifierKind::Alt,
-            Modifier::LeftMeta | Modifier::RightMeta => ModifierKind::Meta,
+            Modifier::LeftCtrl => 0,
+            Modifier::RightCtrl => 1,
+            Modifier::LeftShift => 2,
+            Modifier::RightShift => 3,
+            Modifier::LeftAlt => 4,
+            Modifier::RightAlt => 5,
+            Modifier::LeftMeta => 6,
+            Modifier::RightMeta => 7,
+            Modifier::Virtual(id) => id.bit(),
         }
     }
 
-    pub const fn side(self) -> Side {
-        if self.bit().is_multiple_of(2) { Side::Left } else { Side::Right }
+    /// Inverse of [`Modifier::bit`].
+    const fn from_bit(bit: u16) -> Self {
+        if bit < 8 { Modifier::ALL[bit as usize] } else { Modifier::Virtual(VirtualId(bit - 8)) }
     }
 
-    fn info(self) -> &'static HardwareModifier {
-        &HARDWARE_MODIFIERS[self.bit() as usize]
+    /// The hardware kind; None for virtual modifiers.
+    pub const fn kind(self) -> Option<ModifierKind> {
+        match self {
+            Modifier::LeftCtrl | Modifier::RightCtrl => Some(ModifierKind::Ctrl),
+            Modifier::LeftShift | Modifier::RightShift => Some(ModifierKind::Shift),
+            Modifier::LeftAlt | Modifier::RightAlt => Some(ModifierKind::Alt),
+            Modifier::LeftMeta | Modifier::RightMeta => Some(ModifierKind::Meta),
+            Modifier::Virtual(_) => None,
+        }
     }
 
-    pub fn ev_key(self) -> EV_KEY {
-        self.info().key
+    /// The side; None for virtual modifiers.
+    pub const fn side(self) -> Option<Side> {
+        match self {
+            Modifier::Virtual(_) => None,
+            m if m.bit().is_multiple_of(2) => Some(Side::Left),
+            _ => Some(Side::Right),
+        }
     }
 
+    fn info(self) -> Option<&'static HardwareModifier> {
+        match self {
+            Modifier::Virtual(_) => None,
+            m => Some(&HARDWARE_MODIFIERS[m.bit() as usize]),
+        }
+    }
+
+    /// The evdev key of a hardware modifier; None for virtual modifiers.
+    pub fn ev_key(self) -> Option<EV_KEY> {
+        self.info().map(|i| i.key)
+    }
+
+    /// The key that presses this modifier (for a virtual modifier: [`VirtualId::key`]).
     pub fn key(self) -> Key {
-        self.ev_key().into()
+        match self {
+            Modifier::Virtual(id) => id.key(),
+            m => HARDWARE_MODIFIERS[m.bit() as usize].key.into(),
+        }
     }
 
     pub fn from_ev_key(key: EV_KEY) -> Option<Self> {
@@ -157,23 +193,28 @@ impl Modifier {
     pub fn from_key(key: &Key) -> Option<Self> {
         match key.event_code {
             EventCode::EV_KEY(key) => Self::from_ev_key(key),
-            _ => None,
+            ref code => VirtualId::from_event_code(code)
+                .filter(|id| id.kind() == Some(VirtualKind::Modifier))
+                .map(Modifier::Virtual),
         }
     }
 
-    /// Canonical name, e.g. `"left_ctrl"`. Round-trips through the parser (`{left_ctrl}`).
+    /// Canonical name, e.g. `"left_ctrl"` or `"&nav"`. Round-trips through the parser (`{left_ctrl}`, `{&nav}`).
     pub fn canonical_name(self) -> &'static str {
-        self.info().names[0]
+        match self {
+            Modifier::Virtual(id) => id.display_name(),
+            m => HARDWARE_MODIFIERS[m.bit() as usize].names[0],
+        }
     }
 
-    /// All names (aliases) of this modifier key, canonical first.
+    /// All names (aliases) of a hardware modifier key, canonical first; empty for virtual modifiers.
     pub fn names(self) -> &'static [&'static str] {
-        self.info().names
+        self.info().map(|i| i.names).unwrap_or(&[])
     }
 
-    /// XKB keycode (evdev code + 8).
-    pub fn xkb_keycode(self) -> u32 {
-        self.info().xkb_keycode
+    /// XKB keycode (evdev code + 8); None for virtual modifiers.
+    pub fn xkb_keycode(self) -> Option<u32> {
+        self.info().map(|i| i.xkb_keycode)
     }
 
     /// Resolves a sided name like `"left_ctrl"`, `"lctrl"`, `"leftctrl"`, `"altgr"`.
@@ -181,6 +222,214 @@ impl Modifier {
         let name = normalize_name(name);
         HARDWARE_MODIFIERS.iter().find(|m| m.names.iter().any(|n| normalize_name(n) == name)).map(|m| m.modifier)
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// virtual keys and modifiers
+
+/// Virtual keys and modifiers share one id range; ids map to [`ModifierSet`] bits `8 + id`, so this is also the
+/// size of that range.
+pub const MAX_VIRTUAL_NAMES: usize = SET_BITS - 8;
+/// Longest accepted virtual name (without the `&`/`%` sigil).
+pub const MAX_VIRTUAL_NAME_LEN: usize = 32;
+/// Event type of virtual key/modifier events (`EV_UNK`, code = [`VirtualId`]). Outside the kernel's 16-bit type
+/// range, so it can't collide with a real event; the Writer drops it.
+pub const VIRTUAL_EVENT_TYPE: u32 = 0x1_0000;
+
+/// What a virtual name is: `&nav` is a modifier, `%launch` a key.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum VirtualKind {
+    Modifier,
+    Key,
+}
+
+impl VirtualKind {
+    pub const fn sigil(self) -> char {
+        match self {
+            VirtualKind::Modifier => '&',
+            VirtualKind::Key => '%',
+        }
+    }
+
+    pub const fn from_sigil(c: char) -> Option<Self> {
+        match c {
+            '&' => Some(VirtualKind::Modifier),
+            '%' => Some(VirtualKind::Key),
+            _ => None,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            VirtualKind::Modifier => "virtual modifier",
+            VirtualKind::Key => "virtual key",
+        }
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            VirtualKind::Modifier => 1,
+            VirtualKind::Key => 2,
+        }
+    }
+}
+
+/// A registered virtual key or modifier. Ids are allocated on first use of a name and never freed.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Ord, PartialOrd, Debug)]
+pub struct VirtualId(u16);
+
+/// Why a virtual name was rejected. `name` is without the sigil.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VirtualNameError {
+    /// Not `[a-z][a-z0-9_]*`, at most [`MAX_VIRTUAL_NAME_LEN`] characters.
+    Invalid { kind: VirtualKind, name: String },
+    /// The name is already used by the other kind.
+    Clash { kind: VirtualKind, name: String },
+    /// All [`MAX_VIRTUAL_NAMES`] ids are taken.
+    Full { kind: VirtualKind, name: String },
+}
+
+impl VirtualNameError {
+    pub fn message(&self) -> String {
+        match self {
+            VirtualNameError::Invalid { kind, name } => {
+                format!("invalid {} name '{}{name}'", kind.label(), kind.sigil())
+            }
+            VirtualNameError::Clash { kind, name } => {
+                let other = if *kind == VirtualKind::Key { VirtualKind::Modifier } else { VirtualKind::Key };
+                format!(
+                    "'{}{name}' can't be a {}: '{name}' is already a {} ('{}{name}')",
+                    kind.sigil(),
+                    kind.label(),
+                    other.label(),
+                    other.sigil()
+                )
+            }
+            VirtualNameError::Full { kind, name } => format!(
+                "can't create '{}{name}': at most {MAX_VIRTUAL_NAMES} virtual keys and modifiers can exist",
+                kind.sigil()
+            ),
+        }
+    }
+
+    pub fn hint(&self) -> String {
+        match self {
+            VirtualNameError::Invalid { kind, .. } => format!(
+                "names use lowercase letters, digits and '_', start with a letter and are at most \
+                 {MAX_VIRTUAL_NAME_LEN} characters long, e.g. '{{{}nav}}'",
+                kind.sigil()
+            ),
+            VirtualNameError::Clash { .. } => "a name is either a virtual modifier or a virtual key".to_string(),
+            VirtualNameError::Full { .. } => "names are never freed; reuse existing names".to_string(),
+        }
+    }
+}
+
+impl fmt::Display for VirtualNameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}; {}", self.message(), self.hint())
+    }
+}
+
+impl std::error::Error for VirtualNameError {}
+
+/// Checks the syntax of a virtual name (without the sigil).
+pub fn is_valid_virtual_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+        && name.len() <= MAX_VIRTUAL_NAME_LEN
+}
+
+/// Kind of each id (0 = unused), readable without a lock: [`Modifier::from_key`] runs for every key event.
+static VIRTUAL_KINDS: [AtomicU8; MAX_VIRTUAL_NAMES] = [const { AtomicU8::new(0) }; MAX_VIRTUAL_NAMES];
+/// Display names (`"&nav"`, `"%launch"`) by id; leaked so they can be handed out as `&'static str`.
+static VIRTUAL_NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn virtual_names() -> std::sync::MutexGuard<'static, Vec<&'static str>> {
+    VIRTUAL_NAMES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl VirtualId {
+    /// The id of `name` (without sigil) as `kind`, registering it on first use.
+    pub fn register(kind: VirtualKind, name: &str) -> Result<Self, VirtualNameError> {
+        let err = |make: fn(VirtualKind, String) -> VirtualNameError| Err(make(kind, name.to_string()));
+        if !is_valid_virtual_name(name) {
+            return err(|kind, name| VirtualNameError::Invalid { kind, name });
+        }
+        let mut names = virtual_names();
+        if let Some(id) = Self::find(&names, name) {
+            return if id.kind() == Some(kind) {
+                Ok(id)
+            } else {
+                err(|kind, name| VirtualNameError::Clash { kind, name })
+            };
+        }
+        if names.len() >= MAX_VIRTUAL_NAMES {
+            return err(|kind, name| VirtualNameError::Full { kind, name });
+        }
+        let id = VirtualId(names.len() as u16);
+        names.push(Box::leak(format!("{}{name}", kind.sigil()).into_boxed_str()));
+        VIRTUAL_KINDS[id.0 as usize].store(kind.code(), Ordering::Release);
+        Ok(id)
+    }
+
+    /// The id of an already registered name; `Ok(None)` if it was never used, an error for invalid names or a name
+    /// of the other kind.
+    pub fn lookup(kind: VirtualKind, name: &str) -> Result<Option<Self>, VirtualNameError> {
+        if !is_valid_virtual_name(name) {
+            return Err(VirtualNameError::Invalid { kind, name: name.to_string() });
+        }
+        match Self::find(&virtual_names(), name) {
+            Some(id) if id.kind() != Some(kind) => Err(VirtualNameError::Clash { kind, name: name.to_string() }),
+            found => Ok(found),
+        }
+    }
+
+    fn find(names: &[&'static str], name: &str) -> Option<Self> {
+        names.iter().position(|n| &n[1..] == name).map(|i| VirtualId(i as u16))
+    }
+
+    pub fn kind(self) -> Option<VirtualKind> {
+        match VIRTUAL_KINDS.get(self.0 as usize)?.load(Ordering::Acquire) {
+            1 => Some(VirtualKind::Modifier),
+            2 => Some(VirtualKind::Key),
+            _ => None,
+        }
+    }
+
+    /// Bit in [`ModifierSet`].
+    pub const fn bit(self) -> u16 {
+        8 + self.0
+    }
+
+    /// `"&nav"` / `"%launch"`: the name in state sets, callbacks and key syntax (`{&nav}`).
+    pub fn display_name(self) -> &'static str {
+        virtual_names().get(self.0 as usize).copied().unwrap_or("%?")
+    }
+
+    /// The key that represents this name in events, input tracking and the emitter.
+    pub const fn key(self) -> Key {
+        Key { event_code: EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, event_code: self.0 as u32 } }
+    }
+
+    /// The registered virtual key or modifier of an event code.
+    pub fn from_event_code(code: &EventCode) -> Option<Self> {
+        match *code {
+            EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, event_code }
+                if event_code < MAX_VIRTUAL_NAMES as u32 =>
+            {
+                let id = VirtualId(event_code as u16);
+                id.kind().map(|_| id)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// True for events of the virtual event type (also unregistered ids).
+pub fn is_virtual_event(code: &EventCode) -> bool {
+    matches!(code, EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, .. })
 }
 
 /// Normalizes a key/modifier name: lowercase, `_` and `-` removed.
@@ -263,33 +512,50 @@ pub static HARDWARE_MODIFIERS: [HardwareModifier; 8] = [
     },
 ];
 
+const WORDS: usize = 8;
+const SET_BITS: usize = WORDS * 64;
 const HW_MASK: u64 = 0xff;
 
-/// A set of concrete modifiers (state). `Copy`, 8 bytes.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub struct ModifierSet(u64);
+/// A set of concrete modifiers (state): the 8 hardware modifiers and virtual modifiers. `Copy`, 64 bytes.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Default, Ord, PartialOrd)]
+pub struct ModifierSet([u64; WORDS]);
 
 impl ModifierSet {
-    pub const EMPTY: Self = ModifierSet(0);
+    pub const EMPTY: Self = ModifierSet([0; WORDS]);
 
-    pub const fn from_bits(bits: u64) -> Self {
-        ModifierSet(bits)
+    fn map2(self, other: Self, f: fn(u64, u64) -> u64) -> Self {
+        let mut out = [0; WORDS];
+        let mut i = 0;
+        while i < WORDS {
+            out[i] = f(self.0[i], other.0[i]);
+            i += 1;
+        }
+        ModifierSet(out)
     }
 
-    pub const fn bits(self) -> u64 {
-        self.0
+    const fn hw(bits: u64) -> Self {
+        let mut out = [0; WORDS];
+        out[0] = bits;
+        ModifierSet(out)
+    }
+
+    /// The hardware modifiers as a bit field (index = [`Modifier::bit`]).
+    pub const fn hardware_bits(self) -> u8 {
+        self.0[0] as u8
     }
 
     pub const fn single(m: Modifier) -> Self {
-        ModifierSet(1 << m.bit())
+        let mut s = Self::EMPTY;
+        s.0[m.bit() as usize / 64] = 1 << (m.bit() % 64);
+        s
     }
 
     pub fn insert(&mut self, m: Modifier) {
-        self.0 |= 1 << m.bit();
+        self.0[m.bit() as usize / 64] |= 1 << (m.bit() % 64);
     }
 
     pub fn remove(&mut self, m: Modifier) {
-        self.0 &= !(1 << m.bit());
+        self.0[m.bit() as usize / 64] &= !(1 << (m.bit() % 64));
     }
 
     pub fn set(&mut self, m: Modifier, value: bool) {
@@ -302,25 +568,30 @@ impl ModifierSet {
     }
 
     pub const fn contains(self, m: Modifier) -> bool {
-        self.0 & (1 << m.bit()) != 0
+        self.0[m.bit() as usize / 64] & (1 << (m.bit() % 64)) != 0
     }
 
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
+    pub fn is_empty(self) -> bool {
+        self == Self::EMPTY
     }
 
-    pub const fn len(self) -> u32 {
-        self.0.count_ones()
+    pub fn len(self) -> u32 {
+        self.0.iter().map(|w| w.count_ones()).sum()
+    }
+
+    /// `other` is a subset of this set.
+    pub fn contains_all(self, other: Self) -> bool {
+        (other - self).is_empty()
     }
 
     /// Either side of `kind` is in the set.
     pub const fn contains_kind(self, kind: ModifierKind) -> bool {
-        self.0 & kind.both().0 != 0
+        self.0[0] & kind.both().0[0] != 0
     }
 
     /// The bits of `kind` in this set (0, 1 or 2 modifiers).
     pub const fn of_kind(self, kind: ModifierKind) -> ModifierSet {
-        ModifierSet(self.0 & kind.both().0)
+        Self::hw(self.0[0] & kind.both().0[0])
     }
 
     /// The kinds that have at least one side in the set.
@@ -335,15 +606,26 @@ impl ModifierSet {
     }
 
     pub const fn hardware(self) -> Self {
-        ModifierSet(self.0 & HW_MASK)
+        Self::hw(self.0[0] & HW_MASK)
     }
 
     pub const fn virtual_only(self) -> Self {
-        ModifierSet(self.0 & !HW_MASK)
+        let mut s = self;
+        s.0[0] &= !HW_MASK;
+        s
     }
 
+    /// Hardware modifiers in table order, then virtual modifiers by id.
     pub fn iter(self) -> impl Iterator<Item = Modifier> {
-        Modifier::ALL.into_iter().filter(move |m| self.contains(*m))
+        self.0.into_iter().enumerate().flat_map(|(i, mut word)| {
+            std::iter::from_fn(move || {
+                (word != 0).then(|| {
+                    let bit = word.trailing_zeros();
+                    word &= word - 1;
+                    Modifier::from_bit(i as u16 * 64 + bit as u16)
+                })
+            })
+        })
     }
 
     /// Updates the set from a key event. Repeats (value 2) and non-modifier keys are ignored.
@@ -359,20 +641,12 @@ impl ModifierSet {
         before != *self
     }
 
-    /// Key events that turn `from` into `to`: releases first, then presses, each in table order. No SYN.
+    /// Key events that turn `from` into `to`: releases first, then presses, each in [`ModifierSet::iter`] order.
+    /// No SYN.
     pub fn diff(from: Self, to: Self) -> Vec<KeyAction> {
-        let mut out = Vec::new();
-        for m in Modifier::ALL {
-            if from.contains(m) && !to.contains(m) {
-                out.push(KeyAction::new(m.key(), 0));
-            }
-        }
-        for m in Modifier::ALL {
-            if !from.contains(m) && to.contains(m) {
-                out.push(KeyAction::new(m.key(), 1));
-            }
-        }
-        out
+        let releases = (from - to).iter().map(|m| KeyAction::new(m.key(), 0));
+        let presses = (to - from).iter().map(|m| KeyAction::new(m.key(), 1));
+        releases.chain(presses).collect()
     }
 
     /// Candidate patterns that match this held set, most specific first. For each held kind there are two options:
@@ -386,7 +660,7 @@ impl ModifierSet {
         subsets
             .into_iter()
             .map(|s| {
-                let mut pattern = ModifierPattern { exact: self, any: KindSet::EMPTY };
+                let mut pattern = ModifierPattern::from_set(self);
                 for (i, k) in held_kinds.iter().enumerate() {
                     if s & (1 << i) != 0 {
                         pattern.exact = pattern.exact - k.both();
@@ -423,40 +697,33 @@ impl From<Modifier> for ModifierSet {
 impl BitOr for ModifierSet {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
-        ModifierSet(self.0 | rhs.0)
+        self.map2(rhs, |a, b| a | b)
     }
 }
 
 impl BitOrAssign for ModifierSet {
     fn bitor_assign(&mut self, rhs: Self) {
-        self.0 |= rhs.0;
+        *self = *self | rhs;
     }
 }
 
 impl BitAnd for ModifierSet {
     type Output = Self;
     fn bitand(self, rhs: Self) -> Self {
-        ModifierSet(self.0 & rhs.0)
+        self.map2(rhs, |a, b| a & b)
     }
 }
 
 impl BitAndAssign for ModifierSet {
     fn bitand_assign(&mut self, rhs: Self) {
-        self.0 &= rhs.0;
-    }
-}
-
-impl Not for ModifierSet {
-    type Output = Self;
-    fn not(self) -> Self {
-        ModifierSet(!self.0)
+        *self = *self & rhs;
     }
 }
 
 impl Sub for ModifierSet {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self {
-        ModifierSet(self.0 & !rhs.0)
+        self.map2(rhs, |a, b| a & !b)
     }
 }
 
@@ -466,15 +733,12 @@ impl fmt::Debug for ModifierSet {
         for m in self.iter() {
             set.entry(&format_args!("{}", m.canonical_name()));
         }
-        if !self.virtual_only().is_empty() {
-            set.entry(&format_args!("virtual:{:#x}", self.virtual_only().0 >> 8));
-        }
         set.finish()
     }
 }
 
 /// A set of modifier kinds (4 bits).
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Default)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Default, Ord, PartialOrd)]
 pub struct KindSet(u8);
 
 impl KindSet {
@@ -535,6 +799,7 @@ impl ModifierPattern {
         ModifierPattern { exact: ModifierSet::EMPTY, any: KindSet::EMPTY.with(kind) }
     }
 
+    /// No modifiers required.
     pub fn is_empty(self) -> bool {
         self.exact.is_empty() && self.any.is_empty()
     }
@@ -557,7 +822,9 @@ impl ModifierPattern {
 
     /// Adds an exact modifier; replaces "either side" for that kind.
     pub fn add_exact(&mut self, m: Modifier) {
-        self.any.remove(m.kind());
+        if let Some(kind) = m.kind() {
+            self.any.remove(kind);
+        }
         self.exact.insert(m);
     }
 
@@ -600,7 +867,7 @@ impl ModifierPattern {
         out
     }
 
-    /// Key-syntax prefix: sigils for "either side" kinds, `{left_ctrl}` for exact ones.
+    /// Key-syntax prefix: `{left_ctrl}`/`{&nav}` for exact modifiers, sigils for "either side" kinds.
     pub fn to_prefix_string(self) -> String {
         let mut out = String::new();
         for m in self.exact.iter() {
@@ -645,9 +912,9 @@ mod tests {
         for (i, hw) in HARDWARE_MODIFIERS.iter().enumerate() {
             assert_eq!(hw.modifier.bit() as usize, i);
             assert_eq!(Modifier::from_ev_key(hw.key), Some(hw.modifier));
-            assert_eq!(hw.modifier.ev_key(), hw.key);
+            assert_eq!(hw.modifier.ev_key(), Some(hw.key));
             assert_eq!(hw.xkb_keycode, hw.key as u32 + 8);
-            assert_eq!(Modifier::hardware(hw.modifier.kind(), hw.modifier.side()), hw.modifier);
+            assert_eq!(Modifier::hardware(hw.modifier.kind().unwrap(), hw.modifier.side().unwrap()), hw.modifier);
             for name in hw.names {
                 assert_eq!(Modifier::from_name(name), Some(hw.modifier), "{name}");
             }
@@ -749,6 +1016,128 @@ mod tests {
         assert_eq!(p.resolve(set(&[Modifier::RightCtrl, Modifier::LeftShift])), set(&[Modifier::RightCtrl]));
         let exact = ModifierPattern::from_set(set(&[Modifier::RightAlt]));
         assert_eq!(exact.resolve(set(&[Modifier::LeftAlt])), set(&[Modifier::RightAlt]));
+    }
+
+    fn virt(name: &str) -> Modifier {
+        Modifier::Virtual(VirtualId::register(VirtualKind::Modifier, name).unwrap())
+    }
+
+    #[test]
+    fn virtual_registry() {
+        use VirtualKind::{Key as VKey, Modifier as VMod};
+        let nav = VirtualId::register(VMod, "mod_reg_nav").unwrap();
+        assert_eq!(VirtualId::register(VMod, "mod_reg_nav"), Ok(nav));
+        assert_eq!(VirtualId::lookup(VMod, "mod_reg_nav"), Ok(Some(nav)));
+        assert_eq!(VirtualId::lookup(VMod, "mod_reg_never"), Ok(None));
+        assert_eq!(nav.kind(), Some(VMod));
+        assert_eq!(nav.display_name(), "&mod_reg_nav");
+        let launch = VirtualId::register(VKey, "mod_reg_launch").unwrap();
+        assert_eq!(launch.display_name(), "%mod_reg_launch");
+        // one name, one kind
+        let clash = VirtualId::register(VKey, "mod_reg_nav").unwrap_err();
+        assert_eq!(clash, VirtualNameError::Clash { kind: VKey, name: "mod_reg_nav".into() });
+        assert_eq!(
+            clash.message(),
+            "'%mod_reg_nav' can't be a virtual key: 'mod_reg_nav' is already a virtual modifier ('&mod_reg_nav')"
+        );
+        assert!(VirtualId::lookup(VMod, "mod_reg_launch").is_err());
+        let long = "a".repeat(MAX_VIRTUAL_NAME_LEN + 1);
+        for bad in ["", "Nav", "1nav", "_nav", "na-v", "na v", "nav!", "é", &long] {
+            assert_eq!(
+                VirtualId::register(VKey, bad),
+                Err(VirtualNameError::Invalid { kind: VKey, name: bad.to_string() }),
+                "{bad}"
+            );
+        }
+        assert!(VirtualId::register(VKey, &"a".repeat(MAX_VIRTUAL_NAME_LEN)).is_ok());
+        assert!(VirtualId::register(VKey, "l2_x9").is_ok());
+        // only registered ids of the virtual type are virtual keys
+        assert_eq!(VirtualId::from_event_code(&nav.key().event_code), Some(nav));
+        let unused = EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, event_code: MAX_VIRTUAL_NAMES as u32 - 1 };
+        assert_eq!(VirtualId::from_event_code(&unused), None);
+        assert!(is_virtual_event(&unused));
+        let huge = EventCode::EV_UNK { event_type: VIRTUAL_EVENT_TYPE, event_code: 1 << 20 };
+        assert_eq!(VirtualId::from_event_code(&huge), None);
+    }
+
+    #[test]
+    fn virtual_modifier_basics() {
+        let nav = virt("mod_test_nav");
+        assert_eq!(nav.kind(), None);
+        assert_eq!(nav.side(), None);
+        assert!(matches!(nav, Modifier::Virtual(_)));
+        assert_eq!(nav.canonical_name(), "&mod_test_nav");
+        assert_eq!(nav.ev_key(), None);
+        assert_eq!(nav.xkb_keycode(), None);
+        assert_eq!(Modifier::from_key(&nav.key()), Some(nav));
+        assert!(nav.key().is_modifier() && nav.key().is_virtual());
+        assert_eq!(nav.key().canonical_name(), "&mod_test_nav");
+        // a virtual key is a key, not a modifier
+        let launch = VirtualId::register(VirtualKind::Key, "mod_test_launch").unwrap().key();
+        assert_eq!(Modifier::from_key(&launch), None);
+        assert!(launch.is_virtual() && !launch.is_modifier());
+        assert_eq!(launch.canonical_name(), "%mod_test_launch");
+    }
+
+    #[test]
+    fn sets_with_virtual_bits() {
+        let nav = virt("mod_test_set_a");
+        let sym = virt("mod_test_set_b");
+        let s = set(&[sym, Modifier::RightShift, nav]);
+        assert_eq!(s.iter().collect::<Vec<_>>(), vec![Modifier::RightShift, nav, sym]);
+        assert_eq!(s.len(), 3);
+        assert_eq!(s.hardware(), set(&[Modifier::RightShift]));
+        assert_eq!(s.virtual_only(), set(&[nav, sym]));
+        assert_eq!(s.names(), vec!["right_shift", "&mod_test_set_a", "&mod_test_set_b"]);
+        assert_eq!(format!("{s:?}"), "{right_shift, &mod_test_set_a, &mod_test_set_b}");
+        assert!(s.contains_all(set(&[nav])) && !set(&[nav]).contains_all(s));
+        // the highest bit works like any other
+        let last = Modifier::Virtual(VirtualId(MAX_VIRTUAL_NAMES as u16 - 1));
+        let hi = set(&[last, Modifier::LeftCtrl]);
+        assert!(hi.contains(last) && hi.len() == 2);
+        assert_eq!(hi.iter().collect::<Vec<_>>(), vec![Modifier::LeftCtrl, last]);
+        assert_eq!((hi - set(&[last])), set(&[Modifier::LeftCtrl]));
+        let mut u = ModifierSet::EMPTY;
+        assert!(u.update(&nav.key(), 1));
+        assert!(!u.update(&nav.key(), 2));
+        assert_eq!(u, set(&[nav]));
+        assert!(u.update(&nav.key(), 0));
+        assert!(u.is_empty());
+        // diff: releases first (hardware then virtual), then presses
+        let d = ModifierSet::diff(set(&[nav, Modifier::LeftCtrl]), set(&[sym, Modifier::LeftShift]));
+        assert_eq!(
+            d,
+            vec![
+                KeyAction::new(KEY_LEFTCTRL.into(), 0),
+                KeyAction::new(nav.key(), 0),
+                KeyAction::new(KEY_LEFTSHIFT.into(), 1),
+                KeyAction::new(sym.key(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn patterns_with_virtual_bits() {
+        let nav = virt("mod_test_pat_a");
+        let sym = virt("mod_test_pat_b");
+        let mut p = ModifierPattern::EMPTY;
+        p.add_exact(nav);
+        assert!(p.matches(set(&[nav])));
+        assert!(!p.matches(ModifierSet::EMPTY));
+        assert!(!p.matches(set(&[nav, sym])), "exact: an extra virtual modifier doesn't match");
+        assert!(!ModifierPattern::EMPTY.matches(set(&[nav])));
+        // with either-side ctrl
+        p.add_any(Ctrl);
+        assert!(p.matches(set(&[nav, Modifier::RightCtrl])));
+        assert!(!p.matches(set(&[Modifier::RightCtrl])));
+        assert_eq!(p.to_prefix_string(), "{&mod_test_pat_a}^");
+        assert_eq!(p.resolve(set(&[Modifier::RightCtrl])), set(&[nav, Modifier::RightCtrl]));
+        // candidates keep virtual bits exact and don't multiply
+        let held = set(&[nav, Modifier::LeftCtrl]);
+        let c = held.candidates();
+        assert_eq!(c.len(), 2);
+        assert!(c.iter().all(|p| p.exact.contains(nav) && p.matches(held)));
+        assert!(c.contains(&p));
     }
 
     #[test]

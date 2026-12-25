@@ -37,11 +37,11 @@ pub struct XKBTransformer {
 /// Cost of typing a character with `key` while holding `mods`; lower is better.
 /// Main-block keys beat keypad and exotic keys (e.g. `KEY_NUMERIC_POUND`, keycodes > 255), then fewer modifiers win,
 /// then left modifiers over right ones, then lower keycodes.
-fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u32, u64, u32) {
+fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u32, u8, u32) {
     let code = key as u32;
     let keypad = code == 55 || (71..=83).contains(&code);
     let main_block = ((1..=88).contains(&code) || code == 89 || code == 124) && !keypad;
-    (!main_block, mods.len(), mods.bits(), code)
+    (!main_block, mods.len(), mods.hardware_bits(), code)
 }
 
 impl XKBTransformer {
@@ -74,7 +74,9 @@ impl XKBTransformer {
                 // a fresh state per combination: nothing can leak between iterations
                 let mut state = xkb::State::new(&keymap);
                 for m in mods.iter() {
-                    state.update_key(Keycode::new(m.xkb_keycode()), xkb::KeyDirection::Down);
+                    if let Some(code) = m.xkb_keycode() {
+                        state.update_key(Keycode::new(code), xkb::KeyDirection::Down);
+                    }
                 }
 
                 let keysym = parse_keycode(&state, code);
@@ -123,7 +125,7 @@ impl XKBTransformer {
         let &(key, mods) = self.utf_to_raw_map.get(&keysym)?;
         let mut pattern = ModifierPattern::EMPTY;
         for m in mods.iter() {
-            if m.kind() == ModifierKind::Shift {
+            if m.kind() == Some(ModifierKind::Shift) {
                 pattern.add_any(ModifierKind::Shift);
             } else {
                 pattern.add_exact(m);

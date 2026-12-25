@@ -35,6 +35,8 @@ pub enum KeyParseError {
     Empty,
     /// Anything else.
     Syntax { message: String },
+    /// A bad virtual name (`{&Nav}`), a name used as both kinds, or too many names.
+    Virtual(crate::modifier::VirtualNameError),
 }
 
 impl KeyParseError {
@@ -61,6 +63,7 @@ impl KeyParseError {
             ExpectedSingleKeyAction => "expected exactly 1 key action".to_string(),
             Empty => "empty input".to_string(),
             Syntax { message } => message.clone(),
+            Virtual(e) => e.message(),
         }
     }
 
@@ -85,6 +88,7 @@ impl KeyParseError {
             DanglingBackslash => Some("to type a backslash use '\\\\'".to_string()),
             UnknownAxis { kind, .. } => Some(format!("use an evdev axis name, e.g. '{} X 10'", kind)),
             InvalidState { .. } => Some("e.g. '{a down}'".to_string()),
+            Virtual(e) => Some(e.hint()),
             ExpectedSingleKeyAction => {
                 Some("a mapping source is a single key, optionally with modifiers, e.g. '^a' or '{a down}'".to_string())
             }

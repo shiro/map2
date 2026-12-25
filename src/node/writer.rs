@@ -142,6 +142,8 @@ impl FrameWriter {
                 self.dirty = true;
             }
             EventCode::EV_SYN(_) => {}
+            // virtual keys and modifiers (`%launch`, `&nav`) only exist between nodes; they never reach the device
+            code if crate::modifier::is_virtual_event(&code) => {}
             EventCode::EV_KEY(key) => {
                 let code = key as u16;
                 if self.frame_keys.contains(&code) {
@@ -709,6 +711,21 @@ mod tests {
         w.write(&ev(EventCode::EV_SYN(EV_SYN::SYN_DROPPED), 0));
         w.end_frame();
         assert!(rec.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn virtual_keys_and_modifiers_are_not_written() {
+        let (mut w, rec) = fw();
+        use crate::modifier::{VirtualId, VirtualKind};
+        let nav = VirtualId::register(VirtualKind::Modifier, "writer_nav").unwrap().key().event_code;
+        let launch = VirtualId::register(VirtualKind::Key, "writer_launch").unwrap().key().event_code;
+        let bogus = EventCode::EV_UNK { event_type: crate::modifier::VIRTUAL_EVENT_TYPE, event_code: 1000 };
+        for e in [ev(nav, 1), ev(A, 1), ev(nav, 2), ev(launch, 1), ev(bogus, 1), ev(launch, 0), ev(nav, 0), ev(A, 0)] {
+            w.write(&e);
+        }
+        w.end_frame();
+        assert_eq!(*rec.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
+        assert!(lock(&w.shared.pressed).is_empty());
     }
 
     #[test]

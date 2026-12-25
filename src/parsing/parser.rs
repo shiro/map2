@@ -3,6 +3,8 @@
 //! Key sequences (`send()`, mapping destinations):
 //! - any character types itself through the keyboard layout (`"Hi!"`); `\n` types Enter, `\t` Tab
 //! - `{name}` taps a key by name (`{enter}`, `{left_ctrl}`, `{f13}`); `{name down|up|repeat}` sends one state
+//! - `{&name}` is a virtual modifier, `{%name}` a virtual key (`{&nav down}`, `{%launch}`); names are
+//!   `[a-z][a-z0-9_]*` (at most 32 characters), registered on first use. Unbraced, `&`/`%` are characters.
 //! - `{relative X 10}` / `{absolute Y 5}` emit motion events
 //! - `\X` types the character X literally (`\{`, `\}`, `\\`)
 //! - whitespace inside braces is ignored (`{ a down }`); names are case-insensitive and ignore `_`/`-`
@@ -10,7 +12,8 @@
 //! Single key actions (mapping sources, `map_key`):
 //! - an optional modifier prefix: sigils `^` ctrl, `+` shift, `!` alt, `#` meta (either side), and/or braced
 //!   modifier names `{left_ctrl}`, `{right_alt}`, `{ctrl}` (a sided name matches that side only)
-//! - then exactly one key: `a`, `tab`, `{tab}`, `a down`, `{a down}`, `\^`, or a motion action (no prefix allowed)
+//! - then exactly one key: `a`, `tab`, `{tab}`, `a down`, `{a down}`, `\^`, `%launch`, `&nav`, or a motion action
+//!   (no prefix allowed)
 
 use evdev_rs::enums::{EV_ABS, EV_REL, EventCode};
 use std::str::FromStr;
@@ -19,7 +22,7 @@ use super::error::{KeyParseError, ParseFailure};
 use super::key_action::ParsedKeyAction;
 use crate::key_defs::{key_from_name, suggest_key_names};
 use crate::key_primitives::{Key, KeyAction, KeyActionWithMods, KeyClickActionWithMods};
-use crate::modifier::{Modifier, ModifierKind, ModifierPattern};
+use crate::modifier::{Modifier, ModifierKind, ModifierPattern, VirtualId, VirtualKind};
 use crate::xkb::XKBTransformer;
 
 type PResult<T> = std::result::Result<T, (usize, KeyParseError)>;
@@ -50,6 +53,14 @@ struct Parser<'a> {
     transformer: Option<&'a XKBTransformer>,
 }
 
+/// `&name` / `%name` (at least one character after the sigil): the kind and the name.
+fn virtual_token(token: &str) -> Option<(VirtualKind, &str)> {
+    let mut chars = token.chars();
+    let kind = VirtualKind::from_sigil(chars.next()?)?;
+    let name = chars.as_str();
+    (!name.is_empty()).then_some((kind, name))
+}
+
 fn is_name_start(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -76,8 +87,17 @@ impl<'a> Parser<'a> {
         self.fail(pos, KeyParseError::UnmappableChar { ch, layout: self.transformer.map(|t| t.layout().to_string()) })
     }
 
-    /// Resolves a key token: one character goes through the layout, longer tokens are key names.
+    /// Resolves `&name` / `%name`, registering the name on first use.
+    fn resolve_virtual(&self, kind: VirtualKind, name: &str, pos: usize) -> PResult<VirtualId> {
+        VirtualId::register(kind, name).map_err(|e| (pos, KeyParseError::Virtual(e)))
+    }
+
+    /// Resolves a key token: one character goes through the layout, `&name`/`%name` are virtual, longer tokens are
+    /// key names.
     fn resolve_token(&self, token: &str, pos: usize) -> PResult<(Key, ModifierPattern)> {
+        if let Some((kind, name)) = virtual_token(token) {
+            return Ok((self.resolve_virtual(kind, name, pos)?.key(), ModifierPattern::EMPTY));
+        }
         let mut chars = token.chars();
         if let (Some(ch), None) = (chars.next(), chars.clone().next()) {
             return self.resolve_char(ch, pos);
@@ -128,6 +148,11 @@ impl<'a> Parser<'a> {
                 Some(c) => (&content[1..1 + c.len_utf8()], 1 + c.len_utf8(), true),
                 None => return self.fail(offset, KeyParseError::DanglingBackslash),
             }
+        } else if VirtualKind::from_sigil(first).is_some() && !content[1..].starts_with(char::is_whitespace) {
+            // virtual key/modifier: the whole word is the name (validated when it is resolved); a lone sigil is the
+            // character
+            let len = content.find(char::is_whitespace).unwrap_or(content.len());
+            (&content[..len], len, false)
         } else if is_name_start(first) {
             let len =
                 content.char_indices().find(|(_, c)| !is_name_continue(*c)).map(|(i, _)| i).unwrap_or(content.len());
@@ -351,7 +376,7 @@ pub fn parse_single(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modifier::ModifierSet;
+    use crate::modifier::{MAX_VIRTUAL_NAME_LEN, ModifierSet, VirtualNameError};
     use evdev_rs::enums::EV_KEY::{self, *};
     use evdev_rs::enums::EV_REL::*;
 
@@ -556,6 +581,106 @@ mod tests {
         assert!(matches!(single_err("é"), KeyParseError::UnmappableChar { .. }));
         assert!(matches!(single_err("notakey"), KeyParseError::UnknownKeyName { .. }));
         assert_eq!(single_err(""), KeyParseError::Empty);
+    }
+
+    fn vid(kind: VirtualKind, name: &str) -> VirtualId {
+        VirtualId::register(kind, name).unwrap()
+    }
+
+    fn vclick(id: VirtualId, mods: ModifierPattern) -> ParsedKeyAction {
+        ParsedKeyAction::KeyClickAction(KeyClickActionWithMods::new_with_mods(id.key(), mods))
+    }
+
+    fn vact(id: VirtualId, value: i32) -> ParsedKeyAction {
+        ParsedKeyAction::KeyAction(KeyActionWithMods::new(id.key(), value, ModifierPattern::EMPTY))
+    }
+
+    #[test]
+    fn virtual_names() {
+        let nav = vid(VirtualKind::Modifier, "p_nav");
+        let launch = vid(VirtualKind::Key, "p_launch");
+        let e = ModifierPattern::EMPTY;
+
+        // sequences: braced only
+        assert_eq!(seq("{&p_nav}"), vec![vclick(nav, e)]);
+        assert_eq!(seq("{%p_launch}"), vec![vclick(launch, e)]);
+        assert_eq!(seq("{ &p_nav down }a{&p_nav up}"), vec![vact(nav, 1), click(KEY_A), vact(nav, 0)]);
+        assert_eq!(seq("{%p_launch repeat}"), vec![vact(launch, 2)]);
+        // the first use registers a name
+        let fresh = seq("{%p_fresh}");
+        assert_eq!(fresh, vec![vclick(VirtualId::lookup(VirtualKind::Key, "p_fresh").unwrap().unwrap(), e)]);
+
+        // single key actions: bare or braced
+        for (input, want) in [
+            ("&p_nav", vclick(nav, e)),
+            ("{&p_nav}", vclick(nav, e)),
+            ("%p_launch", vclick(launch, e)),
+            ("{ %p_launch }", vclick(launch, e)),
+            ("&p_nav down", vact(nav, 1)),
+            ("{%p_launch up}", vact(launch, 0)),
+        ] {
+            assert_eq!(single(input), want, "{input}");
+        }
+
+        // the sigils alone, '@' and unbraced names in sequences are characters
+        let amp = click_m(KEY_7, shift());
+        let pct = click_m(KEY_5, shift());
+        let at = click_m(KEY_2, shift());
+        assert_eq!(seq("{&}"), vec![amp.clone()]);
+        assert_eq!(seq("{%}"), vec![pct.clone()]);
+        assert_eq!(seq("{@}"), vec![at.clone()]);
+        assert_eq!(seq("&n"), vec![amp.clone(), click(KEY_N)]);
+        assert_eq!(seq("5%"), vec![click(KEY_5), pct.clone()]);
+        assert_eq!(seq("@nav")[0], at);
+        assert_eq!(seq("\\&"), vec![amp.clone()]);
+        assert_eq!(single("&"), amp);
+        assert_eq!(single("%"), pct);
+        assert_eq!(single("{& down}"), act(KEY_7, 1, shift()));
+        assert_eq!(single("^&"), click_m(KEY_7, shift().merge(ModifierPattern::any_of(ModifierKind::Ctrl))));
+        assert!(matches!(single_err("@nav"), KeyParseError::UnknownKeyName { .. }));
+    }
+
+    #[test]
+    fn virtual_name_errors() {
+        vid(VirtualKind::Modifier, "p_err_nav");
+        vid(VirtualKind::Key, "p_err_launch");
+        let invalid = |kind| move |e: KeyParseError| matches!(e, KeyParseError::Virtual(VirtualNameError::Invalid { kind: k, .. }) if k == kind);
+        let long = format!("{{&{}}}", "a".repeat(MAX_VIRTUAL_NAME_LEN + 1));
+        for bad in ["{&Nav}", "{&1x}", "{&_x}", "{&na-v}", "{&nav!}", "{&nav.x}", "{&é}", "{&&}", long.as_str()] {
+            assert!(invalid(VirtualKind::Modifier)(seq_err(bad)), "{bad}");
+            assert!(invalid(VirtualKind::Modifier)(single_err(bad)), "{bad}");
+        }
+        for bad in ["{%Launch}", "{%9}", "{%a b c}"] {
+            let err = seq_err(bad);
+            assert!(
+                invalid(VirtualKind::Key)(err.clone()) || matches!(err, KeyParseError::InvalidState { .. }),
+                "{bad}"
+            );
+        }
+        assert!(invalid(VirtualKind::Key)(single_err("%Launch")));
+        // longest valid name
+        assert!(parse_sequence(&format!("{{&{}}}", "b".repeat(MAX_VIRTUAL_NAME_LEN)), None).is_ok());
+        // one name, one kind
+        for bad in ["{%p_err_nav}", "{&p_err_launch}"] {
+            assert!(matches!(seq_err(bad), KeyParseError::Virtual(VirtualNameError::Clash { .. })), "{bad}");
+        }
+        assert!(matches!(seq_err("{& nav}"), KeyParseError::InvalidState { .. }));
+
+        // messages and positions
+        let t = us();
+        let err = parse_sequence("ab{&Bad}", Some(&t)).unwrap_err();
+        assert_eq!(err.position(), 3);
+        assert!(
+            err.to_string().starts_with("invalid virtual modifier name '&Bad'\n  ab{&Bad}\n     ^\nnames use"),
+            "{err}"
+        );
+        let err = parse_single("{ &Bad }", Some(&t)).unwrap_err();
+        assert_eq!(err.position(), 2);
+        assert!(err.to_string().contains("e.g. '{&nav}'"), "{err}");
+        let err = parse_single("%Bad", Some(&t)).unwrap_err();
+        assert!(err.to_string().contains("e.g. '{%nav}'"), "{err}");
+        let err = parse_sequence("{%p_err_nav}", Some(&t)).unwrap_err();
+        assert!(err.to_string().starts_with("'%p_err_nav' can't be a virtual key"), "{err}");
     }
 
     #[test]

@@ -99,7 +99,8 @@ impl TextCore {
                 self.next_id += 1;
                 self.held.insert(key, self.next_id);
                 self.emitter.press(HolderId::Activation(self.next_id), key);
-                if !key.is_modifier() {
+                // virtual keys and modifiers aren't text: they pass through without touching the buffer
+                if !key.is_modifier() && !key.is_virtual() {
                     self.record(shared, key).await;
                 }
             }
@@ -212,12 +213,12 @@ impl NodeCore for TextCore {
             match msg {
                 NodeMsg::Event(InputEvent::Raw(ev), src) => {
                     self.emitter.source = src;
-                    match ev.event_code {
-                        EventCode::EV_KEY(_) => {
-                            self.on_key(shared, src, Key { event_code: ev.event_code }, ev.value).await;
+                    match Key::from_key_event(&ev.event_code) {
+                        Some(key) => {
+                            self.on_key(shared, src, key, ev.value).await;
                             self.emitter.settle();
                         }
-                        _ => self.emitter.passthrough_other(ev),
+                        None => self.emitter.passthrough_other(ev),
                     }
                 }
                 NodeMsg::SourceGone(src) => {
