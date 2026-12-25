@@ -30,21 +30,22 @@ class Fin:
         self.cycle = self  # needs the cyclic GC
 
     def __del__(self):
-        poke(self.rnd, self.nodes)
+        poke(self.rnd, self.nodes, nested=True)
 
 
 OPS = {}  # thread name -> stack of (op, start time) currently executing in it (nested: finalizers/callbacks)
 POKES = [0]  # pokes started, on any thread
 
 
-def poke(rnd, nodes):
-    if not nodes:
+def poke(rnd, nodes, nested=False):
+    if not nodes or (nested and rnd.random() < 0.7):  # callbacks/finalizers poke only some of the time: links form cycles
         return
     a, b = rnd.choice(nodes), rnd.choice(nodes)
     op = rnd.randrange(18)
     stack = OPS.setdefault(threading.current_thread().name, [])
     stack.append((op, time.monotonic()))
     POKES[0] += 1
+    time.sleep(0.001)  # pacing: every op (worker, callback, finalizer) yields; this tests hangs, not throughput
     try:
         _poke(rnd, nodes, a, b, op)
     finally:
@@ -54,6 +55,7 @@ def poke(rnd, nodes):
 def _poke(rnd, nodes, a, b, op):
     try:
         if op == 0:
+            a.unlink_all()  # one outgoing link per node, so cycles stay but events don't multiply per hop
             a.link_to(b)
         elif op == 1:
             a.unlink_to(b)
@@ -74,6 +76,7 @@ def _poke(rnd, nodes, a, b, op):
         elif op == 9:
             a.unlink_all()
         elif op == 10:
+            a.unlink_all()
             a.insert_after(b)
         elif op == 11:
             Fin(rnd)
@@ -155,10 +158,10 @@ def make_async_cb(rnd):
 
     async def cb(key, state):
         _ = fin
-        poke(rnd, Fin.nodes)
+        poke(rnd, Fin.nodes, nested=True)
         await asyncio.sleep(0)
         if rnd.random() < 0.3:
-            await asyncio.to_thread(poke, rnd, Fin.nodes)
+            await asyncio.to_thread(poke, rnd, Fin.nodes, True)
         Fin(rnd)
         return None
 
@@ -170,7 +173,7 @@ def make_cb(rnd):
 
     def cb(key, state):
         _ = fin
-        poke(rnd, Fin.nodes)
+        poke(rnd, Fin.nodes, nested=True)
         Fin(rnd)
         return None
 
@@ -197,19 +200,11 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
         stop = time.monotonic() + 6
         progress = [0] * 4
 
-        def backlog():
-            return sum(n["queued"] for n in t.stats().values())
-
         def worker(i):
             rnd = random.Random(i)
             while time.monotonic() < stop:
                 poke(rnd, Fin.nodes)
                 progress[i] += 1
-                # throttle: callbacks drain slower than threads send, so keep the queued backlog small
-                if progress[i] % 4 == 0:
-                    give_up = time.monotonic() + 10
-                    while backlog() > 200 and time.monotonic() < give_up:
-                        time.sleep(0.005)
 
         threads = [threading.Thread(target=worker, args=(i,), name=f"worker{i}", daemon=True) for i in range(4)]
         for th in threads:
@@ -218,10 +213,7 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
             th.join(timeout=25)
         if any(th.is_alive() for th in threads):
             pytest.fail(f"a worker hung (progress {progress})\n{hang_report()}")
-        Fin.nodes = []  # callbacks and finalizers stop poking; let the queued backlog drain before teardown settles
-        give_up = time.monotonic() + 30
-        while backlog() > 0 and time.monotonic() < give_up:
-            time.sleep(0.01)
+        Fin.nodes = []
         for r in READERS:
             r.close()
         READERS.clear()
