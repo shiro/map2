@@ -153,6 +153,10 @@ mapper.map("#enter", open_terminal)
 
 `subprocess.Popen(["kitty"])` also works: it returns without waiting for the program.
 
+A callback that never returns (for example one that waits for something only its own node would
+do) freezes its node for good. If a callback runs longer than 2 seconds, map2 reports it as an
+[error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running.
+
 `async def` functions are rejected with `TypeError` when you map them. If your script runs an
 asyncio loop, use a regular function and hand the work to the loop with
 `asyncio.run_coroutine_threadsafe(coro, loop)`.
@@ -207,6 +211,7 @@ reader.on_connect(on_connect)
 
 This holds for every function map2 calls: key, axis, chord and text callbacks, `on_connect` and
 `on_disconnect`, window callbacks, device filters, `on_shutdown` hooks and the `on_error` handler.
+It also holds for any other code that runs on one of map2's threads, such as a `__del__` method.
 `map2.wait()` and `map2.testing.settle()` make no sense there and raise `RuntimeError`.
 
 Inside a callback, the node's [state](/map2/guides/state-and-control/) describes things as they

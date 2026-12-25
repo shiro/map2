@@ -196,7 +196,7 @@ impl DeviceFilter {
         match self {
             DeviceFilter::Matcher(m) => m.is_match(info),
             DeviceFilter::Callable(cb) => Python::with_gil(|py| {
-                let _scope = crate::user_code::enter();
+                let _scope = crate::user_code::enter(|| "device filter".into());
                 let res =
                     crate::device::py::DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| cb.call1(py, (arg,)));
                 match res.and_then(|ret| ret.bind(py).is_truthy()) {

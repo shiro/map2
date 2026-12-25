@@ -105,8 +105,8 @@ struct Subscription {
 }
 
 fn call(py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str) {
-    let _scope = crate::user_code::enter();
-    let res = info.to_py(py).and_then(|arg| sub.callback.call1(py, (arg,)));
+    let _scope = crate::user_code::enter(|| format!("Window {what} callback"));
+    let res = info.to_py(py).and_then(|arg| sub.callback.call1(py, (arg,))).map(drop);
     if let Err(err) = res {
         crate::error::report_callback_error(py, err, &format!("Window {what} callback"));
     }
@@ -184,9 +184,7 @@ impl Window {
 
         let backend = detect_backend()?;
         let (tx, rx) = std_mpsc::channel::<DispatchMsg>();
-        std::thread::Builder::new()
-            .name("map2-window".into())
-            .spawn(move || dispatcher(rx))
+        crate::user_code::spawn_map2_thread("map2-window", move || dispatcher(rx))
             .map_err(|err| PyRuntimeError::new_err(format!("failed to start window thread: {err}")))?;
 
         let sink_tx = Mutex::new(tx.clone());

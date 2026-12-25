@@ -227,7 +227,17 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
         return Err(crate::user_code::cannot_wait("settle()/advance()/run_timers()"));
     }
     let timeout = Duration::from_secs_f64(timeout.max(0.0));
-    let ok = py.allow_threads(|| inflight::wait_zero(timeout));
+    let deadline = std::time::Instant::now() + timeout;
+    let ok = loop {
+        let slice = deadline.saturating_duration_since(std::time::Instant::now()).min(Duration::from_millis(50));
+        if py.allow_threads(|| inflight::wait_zero(slice)) {
+            break true;
+        }
+        py.check_signals()?;
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+    };
     if !ok {
         let busy: Vec<String> = stats::snapshot_all()
             .into_iter()

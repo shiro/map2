@@ -38,8 +38,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn call_handler(handler: &Arc<PyObject>, info: &DeviceInfo, context: &str) {
     Python::with_gil(|py| {
-        let _scope = crate::user_code::enter();
-        let res = DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| handler.call1(py, (arg,)));
+        let _scope = crate::user_code::enter(|| context.to_string());
+        let res = DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| handler.call1(py, (arg,))).map(drop);
         if let Err(err) = res {
             crate::error::report_callback_error(py, err, context);
         }
@@ -133,22 +133,23 @@ impl Watcher {
             let sink: backend::HotplugSink = Arc::new(move |ev| {
                 let _ = lock(&sink_tx).send(Ctl::Hotplug(ev, crate::testing::Token::new()));
             });
-            let watch = backend.watch(sink).map_err(err_to_py)?;
+            let watch = {
+                let backend = backend.clone();
+                py.allow_threads(move || backend.watch(sink)).map_err(err_to_py)?
+            };
             let (scan_tx, scan_rx) = std_mpsc::channel();
             let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx));
             *lock(&inner.ctl) = Some(ctl_tx);
 
             let thread_inner = inner.clone();
-            std::thread::Builder::new()
-                .name("map2-watcher".into())
-                .spawn(move || control_loop(thread_inner, ctl_rx, filter, watch))
-                .map_err(|err| PyRuntimeError::new_err(format!("failed to start watcher thread: {err}")))?;
+            crate::user_code::spawn_map2_thread("map2-watcher", move || {
+                control_loop(thread_inner, ctl_rx, filter, watch)
+            })
+            .map_err(|err| PyRuntimeError::new_err(format!("failed to start watcher thread: {err}")))?;
             // devices present now are known when the constructor returns; not in a callback, which
             // never waits for map2 threads (see `crate::user_code`)
             if crate::user_code::may_wait() {
-                py.allow_threads(move || {
-                    let _ = scan_rx.recv_timeout(std::time::Duration::from_secs(10));
-                });
+                crate::user_code::wait_recv(py, scan_rx, std::time::Duration::from_secs(10))?;
             }
         }
 

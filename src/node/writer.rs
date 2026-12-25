@@ -46,9 +46,9 @@ pub fn close_all(deadline: std::time::Instant) {
             w.tx.send(WriterMsg::Close(Some(ack_tx))).ok().map(|_| ack_rx)
         })
         .collect();
+    // shutdown machinery: runs on a shutdown thread, never on a writer task
     for ack in acks {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let _ = ack.recv_timeout(left);
+        crate::user_code::internal_recv(&ack, deadline);
     }
 }
 
@@ -389,7 +389,7 @@ impl Writer {
             return Ok(true);
         }
         let timeout = Duration::from_secs_f64(timeout.max(0.0));
-        Ok(py.allow_threads(move || ack_rx.recv_timeout(timeout).is_ok()))
+        Ok(crate::user_code::wait_recv(py, ack_rx, timeout)?.is_some())
     }
 }
 

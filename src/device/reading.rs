@@ -327,11 +327,11 @@ impl DeviceShared {
         )
     }
 
-    /// Sends a grab/ungrab request to the device task and waits for the result. From user code (callbacks) it
-    /// returns once the request is queued; a failure is then reported in the background (see
+    /// Sends a grab/ungrab request to the device task and waits for the result. From user code (callbacks) and map2
+    /// threads it returns once the request is queued; a failure is then reported in the background (see
     /// [`crate::user_code`]). The device task handles requests before delivering events, also those queued while
-    /// `on_connect` holds the events back.
-    fn request(&self, make: impl FnOnce(Reply) -> DevCtl, what: &'static str) -> PyResult<()> {
+    /// `on_connect` holds the events back. With `py`, the wait releases the GIL and runs signal handlers.
+    fn request(&self, py: Option<Python>, make: impl FnOnce(Reply) -> DevCtl, what: &'static str) -> PyResult<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         let wait = crate::user_code::may_wait();
         let reply = if wait { Reply::Wait(tx) } else { Reply::Report(what, crate::testing::Token::new()) };
@@ -342,22 +342,27 @@ impl DeviceShared {
         if !wait {
             return Ok(());
         }
-        match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(err)) => Err(crate::error::device_err_from_io(what, &self.info.path, &err)),
-            Err(_) => Err(self.not_connected()),
+        let timeout = Duration::from_secs(2);
+        let res = match py {
+            Some(py) => crate::user_code::wait_recv(py, rx, timeout)?,
+            None => rx.recv_timeout(timeout).ok(),
+        };
+        match res {
+            Some(Ok(())) => Ok(()),
+            Some(Err(err)) => Err(crate::error::device_err_from_io(what, &self.info.path, &err)),
+            None => Err(self.not_connected()),
         }
     }
 
     /// Grabs the device: right away with `immediately`, else once no key is held (at most
-    /// `WHEN_IDLE_TIMEOUT` later; events keep being forwarded meanwhile). Call without the GIL.
-    pub fn grab(&self, immediately: bool) -> PyResult<()> {
-        self.request(|reply| DevCtl::Grab { immediately, reply }, "failed to grab")
+    /// `WHEN_IDLE_TIMEOUT` later; events keep being forwarded meanwhile). See [`Self::request`] for `py`.
+    pub fn grab(&self, py: Option<Python>, immediately: bool) -> PyResult<()> {
+        self.request(py, |reply| DevCtl::Grab { immediately, reply }, "failed to grab")
     }
 
     /// Ungrabs the device; with `release`, keys it forwarded as held are released first.
-    pub fn ungrab(&self, release: bool) -> PyResult<()> {
-        self.request(|reply| DevCtl::Ungrab { release, reply }, "failed to ungrab")
+    pub fn ungrab(&self, py: Option<Python>, release: bool) -> PyResult<()> {
+        self.request(py, |reply| DevCtl::Ungrab { release, reply }, "failed to ungrab")
     }
 
     /// Injects events as if the device sent them.
@@ -832,13 +837,13 @@ mod tests {
         wait_for(|| h.out.lock().unwrap().len() == 1);
         assert_eq!(h.shared.pressed_keys(), vec![EV_KEY::KEY_A as u16]);
         assert!(h.shared.grabbed.load(Ordering::SeqCst));
-        h.shared.ungrab(true).unwrap();
+        h.shared.ungrab(None, true).unwrap();
         assert!(!h.shared.grabbed.load(Ordering::SeqCst));
         assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0), (SYN, 0)]);
         // still forwarding after ungrab (read-only)
         h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
         wait_for(|| h.out.lock().unwrap().len() == 4);
-        h.shared.grab(true).unwrap();
+        h.shared.grab(None, true).unwrap();
         assert!(h.state.grabbed.load(Ordering::SeqCst));
     }
 
@@ -848,7 +853,7 @@ mod tests {
         *h.state.pressed.lock().unwrap() = vec![EV_KEY::KEY_A as u16];
         h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
         wait_for(|| h.out.lock().unwrap().len() == 1);
-        h.shared.grab(false).unwrap();
+        h.shared.grab(None, false).unwrap();
         assert!(!h.state.grabbed.load(Ordering::SeqCst), "a is held: not grabbed yet");
         // the release is still forwarded, then the device is grabbed
         h.state.pressed.lock().unwrap().clear();

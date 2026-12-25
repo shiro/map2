@@ -109,44 +109,42 @@ impl WindowBackend for X11Backend {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
 
-        std::thread::Builder::new()
-            .name("map2-x11".into())
-            .spawn(move || {
-                if let Ok(info) = x11.active_window() {
-                    sink(info);
-                }
-                let mut fds = [
-                    libc::pollfd { fd: x11.conn.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 },
-                    libc::pollfd { fd: thread_wake.raw(), events: libc::POLLIN, revents: 0 },
-                ];
-                'outer: while !thread_stop.load(Ordering::SeqCst) {
-                    // drain events x11rb already buffered before sleeping in poll()
-                    loop {
-                        match x11.conn.poll_for_event() {
-                            Ok(Some(Event::PropertyNotify(ev))) if ev.atom == x11.atoms.NET_ACTIVE_WINDOW => {
-                                // a window that vanished mid-query is skipped
-                                if let Ok(info) = x11.active_window() {
-                                    sink(info);
-                                }
-                            }
-                            Ok(Some(_)) => {}
-                            Ok(None) => break,
-                            Err(err) => {
-                                crate::logging::warn(format!("X11 connection lost, map2.Window stops: {err}"));
-                                break 'outer;
+        crate::user_code::spawn_map2_thread("map2-x11", move || {
+            if let Ok(info) = x11.active_window() {
+                sink(info);
+            }
+            let mut fds = [
+                libc::pollfd { fd: x11.conn.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: thread_wake.raw(), events: libc::POLLIN, revents: 0 },
+            ];
+            'outer: while !thread_stop.load(Ordering::SeqCst) {
+                // drain events x11rb already buffered before sleeping in poll()
+                loop {
+                    match x11.conn.poll_for_event() {
+                        Ok(Some(Event::PropertyNotify(ev))) if ev.atom == x11.atoms.NET_ACTIVE_WINDOW => {
+                            // a window that vanished mid-query is skipped
+                            if let Ok(info) = x11.active_window() {
+                                sink(info);
                             }
                         }
-                    }
-                    if x11.conn.flush().is_err() {
-                        break;
-                    }
-                    let res = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
-                    if res < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                        break;
+                        Ok(Some(_)) => {}
+                        Ok(None) => break,
+                        Err(err) => {
+                            crate::logging::warn(format!("X11 connection lost, map2.Window stops: {err}"));
+                            break 'outer;
+                        }
                     }
                 }
-            })
-            .map_err(|err| PyRuntimeError::new_err(format!("failed to start X11 thread: {err}")))?;
+                if x11.conn.flush().is_err() {
+                    break;
+                }
+                let res = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+                if res < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+        })
+        .map_err(|err| PyRuntimeError::new_err(format!("failed to start X11 thread: {err}")))?;
 
         Ok(WindowBackendHandle::new(Stop { stop, wake }))
     }

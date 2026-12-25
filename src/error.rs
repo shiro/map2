@@ -382,7 +382,11 @@ pub fn report_callback_error_ctx(py: Python, err: PyErr, context: &str, ctx: Opt
     }
     let handler = ERROR_HANDLER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|h| h.clone_ref(py));
     let err = match handler {
-        Some(handler) => match crate::user_code::run(|| handler.call1(py, (err.value(py), ctx.bind(py)))) {
+        // the handler's return value is dropped inside the scope: its __del__ is user code too
+        Some(handler) => match crate::user_code::run(
+            || "the on_error handler".into(),
+            || handler.call1(py, (err.value(py), ctx.bind(py))).map(drop),
+        ) {
             Ok(_) => return,
             Err(handler_err) => {
                 crate::logging::log_exception(

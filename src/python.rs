@@ -122,8 +122,24 @@ pub fn err_to_py(err: anyhow::Error) -> PyErr {
     PyRuntimeError::new_err(err.to_string())
 }
 
-pub fn get_runtime<'a>() -> &'a Runtime {
-    pyo3_async_runtimes::tokio::get_runtime()
+/// map2's async runtime (shared with `pyo3_async_runtimes`). Its threads are map2 threads: they never wait for
+/// map2 (see [`crate::user_code`]).
+pub fn get_runtime() -> &'static Runtime {
+    static RUNTIME: std::sync::OnceLock<Runtime> = std::sync::OnceLock::new();
+    if let Some(rt) = RUNTIME.get() {
+        return rt;
+    }
+    let rt = RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("map2-runtime")
+            .on_thread_start(crate::user_code::mark_map2_thread)
+            .build()
+            .expect("failed to start the map2 async runtime")
+    });
+    // pyo3_async_runtimes shares it (only this function sets its runtime, so a second call is a no-op)
+    let _ = pyo3_async_runtimes::tokio::init_with_runtime(rt);
+    rt
 }
 
 #[pymodule]

@@ -86,43 +86,41 @@ impl WindowBackend for HyprlandBackend {
         let current: Arc<Mutex<Option<UnixStream>>> = Arc::new(Mutex::new(first.try_clone().ok()));
         let (thread_stop, thread_current) = (stop.clone(), current.clone());
 
-        std::thread::Builder::new()
-            .name("map2-hyprland".into())
-            .spawn(move || {
-                match query_active_window() {
-                    Ok(info) => sink(info),
-                    Err(err) => crate::logging::warn(format!("could not query the active Hyprland window: {err}")),
-                }
-                let mut stream = Some(first);
-                let mut backoff = Duration::from_millis(100);
-                while !thread_stop.load(Ordering::SeqCst) {
-                    let s = match stream.take() {
-                        Some(s) => s,
-                        None => match connect() {
-                            Ok(s) => {
-                                *thread_current.lock().unwrap_or_else(|e| e.into_inner()) = s.try_clone().ok();
-                                backoff = Duration::from_millis(100);
-                                s
-                            }
-                            Err(_) => {
-                                std::thread::sleep(backoff);
-                                backoff = (backoff * 2).min(Duration::from_secs(5));
-                                continue;
-                            }
-                        },
-                    };
-                    if thread_stop.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    for line in BufReader::new(s).lines() {
-                        let Ok(line) = line else { break };
-                        if let Some(info) = parse_event(&line) {
-                            sink(info);
+        crate::user_code::spawn_map2_thread("map2-hyprland", move || {
+            match query_active_window() {
+                Ok(info) => sink(info),
+                Err(err) => crate::logging::warn(format!("could not query the active Hyprland window: {err}")),
+            }
+            let mut stream = Some(first);
+            let mut backoff = Duration::from_millis(100);
+            while !thread_stop.load(Ordering::SeqCst) {
+                let s = match stream.take() {
+                    Some(s) => s,
+                    None => match connect() {
+                        Ok(s) => {
+                            *thread_current.lock().unwrap_or_else(|e| e.into_inner()) = s.try_clone().ok();
+                            backoff = Duration::from_millis(100);
+                            s
                         }
+                        Err(_) => {
+                            std::thread::sleep(backoff);
+                            backoff = (backoff * 2).min(Duration::from_secs(5));
+                            continue;
+                        }
+                    },
+                };
+                if thread_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                for line in BufReader::new(s).lines() {
+                    let Ok(line) = line else { break };
+                    if let Some(info) = parse_event(&line) {
+                        sink(info);
                     }
                 }
-            })
-            .map_err(|err| PyRuntimeError::new_err(format!("failed to start Hyprland thread: {err}")))?;
+            }
+        })
+        .map_err(|err| PyRuntimeError::new_err(format!("failed to start Hyprland thread: {err}")))?;
 
         Ok(WindowBackendHandle::new(Stop { stop, stream: current }))
     }

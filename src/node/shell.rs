@@ -148,9 +148,9 @@ impl<M: MappingTable> NodeShared<M> {
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))
     }
 
-    /// Sends a control message in-band. With `wait`, blocks (GIL released) until the node processed it or `timeout`
-    /// expired; returns false on timeout. Never waits from user code (callbacks) or the async runtime: the message
-    /// is queued in order and true is returned (see [`crate::user_code`]).
+    /// Sends a control message in-band. With `wait`, blocks (GIL released, signal handlers running) until the node
+    /// processed it or `timeout` expired; returns false on timeout. Never waits from user code (callbacks) or a map2
+    /// thread: the message is queued in order and true is returned (see [`crate::user_code`]).
     pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64) -> PyResult<bool> {
         let (reply, rx) = if wait && crate::user_code::may_wait() {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -164,7 +164,7 @@ impl<M: MappingTable> NodeShared<M> {
         match rx {
             Some(rx) => {
                 let timeout = Duration::from_secs_f64(timeout.max(0.0));
-                Ok(py.allow_threads(move || rx.recv_timeout(timeout).is_ok()))
+                Ok(crate::user_code::wait_recv(py, rx, timeout)?.is_some())
             }
             None => Ok(true),
         }
@@ -267,7 +267,7 @@ pub fn register_node(target: Weak<dyn ControlTarget>) {
 /// which ignores them (the keys were held on its input when it reset), so the end state is the same.
 #[pyfunction]
 #[pyo3(signature = (timeout = 1.0))]
-pub fn reset_all(py: Python, timeout: f64) -> bool {
+pub fn reset_all(py: Python, timeout: f64) -> PyResult<bool> {
     let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
     targets.sort_by_key(|t| t.order());
     let can_wait = crate::user_code::may_wait();
@@ -280,9 +280,9 @@ pub fn reset_all(py: Python, timeout: f64) -> bool {
             continue;
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        ok &= py.allow_threads(move || rx.recv_timeout(left).is_ok());
+        ok &= crate::user_code::wait_recv(py, rx, left)?.is_some();
     }
-    ok
+    Ok(ok)
 }
 
 /// Registers module-level functions of the node layer (`reset_all`).

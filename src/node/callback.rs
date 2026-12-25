@@ -166,7 +166,7 @@ fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransformer) -> PyRe
 /// Calls the callback synchronously (the caller must not hold locks). Errors are reported, never propagated.
 /// Runs as user code: map2 calls made by the callback don't wait (see [`crate::user_code`]).
 pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &XKBTransformer) -> CallbackReturn {
-    let _scope = crate::user_code::enter();
+    let _scope = crate::user_code::enter(|| info.describe());
     Python::with_gil(|py| {
         let result = (|| -> PyResult<CallbackReturn> {
             let all: [PyObject; 2] = [

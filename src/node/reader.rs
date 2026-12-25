@@ -90,14 +90,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Calls a hotplug callback with a Device; returns its result (None on error, reported).
-fn call_handler(py: Python, handler: &Arc<PyObject>, device: &Py<DevicePy>, context: &str) -> Option<PyObject> {
-    let _scope = crate::user_code::enter();
+/// Calls a hotplug callback with a Device; returns whether it returned `False` (errors are reported). The return
+/// value is dropped inside the user-code scope: its `__del__` is user code too.
+fn call_handler(py: Python, handler: &Arc<PyObject>, device: &Py<DevicePy>, context: &str) -> bool {
+    let _scope = crate::user_code::enter(|| context.to_string());
     match handler.call1(py, (device.clone_ref(py),)) {
-        Ok(ret) => Some(ret),
+        Ok(ret) => {
+            let ret = ret.bind(py);
+            ret.is_instance_of::<pyo3::types::PyBool>() && !ret.is_truthy().unwrap_or(true)
+        }
         Err(err) => {
             crate::error::report_callback_error(py, err, context);
-            None
+            false
         }
     }
 }
@@ -116,31 +120,24 @@ impl ReaderInner {
     }
 
     /// Stops all devices (synthetic releases, ungrab) and the control thread; with `unlink`, the
-    /// control thread then removes the links. Waits up to `timeout` for that, unless called from
-    /// user code (callbacks, see [`crate::user_code`]). Returns whether everything finished in time.
-    fn close(self: &Arc<Self>, wait: Option<std::time::Duration>, unlink: bool) -> bool {
+    /// control thread then removes the links. Returns a receiver that gets a message once that is done, or
+    /// `None` if there is nothing to wait for. Waiting for it is up to the caller.
+    fn close(self: &Arc<Self>, unlink: bool) -> Option<std_mpsc::Receiver<()>> {
         if self.closed.swap(true, Ordering::SeqCst) {
-            return true;
+            return None;
         }
-        let ctl = lock(&self.ctl).take();
-        let Some(ctl) = ctl else { return true };
+        let ctl = lock(&self.ctl).take()?;
         let (ack_tx, ack_rx) = std_mpsc::channel();
-        if ctl.send(Ctl::Close { ack: ack_tx, unlink }).is_err() {
-            return true;
-        }
-        match wait {
-            Some(timeout) if crate::user_code::may_wait() => ack_rx.recv_timeout(timeout).is_ok(),
-            _ => false,
-        }
+        ctl.send(Ctl::Close { ack: ack_tx, unlink }).ok()?;
+        Some(ack_rx)
     }
 }
 
-/// Waits (bounded) until a stopped device task released its keys, ungrabbed and closed.
+/// Waits (bounded) until a stopped device task released its keys, ungrabbed and closed. Runs on the control
+/// thread; the device task runs on the async runtime.
 fn wait_ended(shared: &DeviceShared) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while shared.connected.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    crate::user_code::internal_wait_until(deadline, || !shared.connected.load(Ordering::SeqCst));
 }
 
 fn control_loop(
@@ -211,12 +208,7 @@ fn control_loop(
                     // events stay held back until on_connect returned; returning False rejects
                     let rejected = handler.is_some_and(|handler| {
                         Python::with_gil(|py| {
-                            let ret =
-                                call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name));
-                            ret.is_some_and(|r| {
-                                r.bind(py).is_instance_of::<pyo3::types::PyBool>()
-                                    && !r.bind(py).is_truthy().unwrap_or(true)
-                            })
+                            call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name))
                         })
                     });
                     if rejected {
@@ -309,9 +301,10 @@ fn control_loop(
 /// closed readers; drop them with the GIL held (or let pyo3 defer it).
 pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
     let readers: Vec<_> = std::mem::take(&mut *lock(&OPEN_READERS));
-    for (inner, _) in &readers {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        inner.close(Some(left), false);
+    let acks: Vec<_> = readers.iter().filter_map(|(inner, _)| inner.close(false)).collect();
+    // shutdown machinery: runs on a shutdown thread, never on a reader's control thread
+    for ack in acks {
+        crate::user_code::internal_recv(&ack, deadline);
     }
     readers.into_iter().map(|(_, obj)| obj).collect()
 }
@@ -319,7 +312,7 @@ pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
 /// Emergency path: stop every reader without waiting.
 pub fn emergency_close_all() {
     for (inner, _) in lock(&OPEN_READERS).iter() {
-        inner.close(None, false);
+        inner.close(false);
     }
 }
 
@@ -391,7 +384,10 @@ impl Reader {
             let sink: backend::HotplugSink = Arc::new(move |ev| {
                 let _ = lock(&sink_tx).send(Ctl::Hotplug(ev, crate::testing::Token::new()));
             });
-            let watch = backend.watch(sink).map_err(err_to_py)?;
+            let watch = {
+                let backend = backend.clone();
+                py.allow_threads(move || backend.watch(sink)).map_err(err_to_py)?
+            };
 
             // devices present now are open (and grabbed, unless keys are held) when the
             // constructor returns; not in a callback, which never waits for map2 threads: there the
@@ -402,17 +398,24 @@ impl Reader {
             *lock(&inner.ctl) = Some(ctl_tx.clone());
 
             let thread_inner = inner.clone();
-            std::thread::Builder::new()
-                .name("map2-reader".into())
-                .spawn(move || control_loop(thread_inner, ctl_rx, ctl_tx, filter, backend, watch))
-                .map_err(|err| PyRuntimeError::new_err(format!("failed to start reader thread: {err}")))?;
+            crate::user_code::spawn_map2_thread("map2-reader", move || {
+                control_loop(thread_inner, ctl_rx, ctl_tx, filter, backend, watch)
+            })
+            .map_err(|err| PyRuntimeError::new_err(format!("failed to start reader thread: {err}")))?;
 
-            let scan = scan_rx
-                .and_then(|rx| py.allow_threads(move || rx.recv_timeout(std::time::Duration::from_secs(10)).ok()))
-                .unwrap_or_default();
+            let scan = match scan_rx {
+                Some(rx) => {
+                    crate::user_code::wait_recv(py, rx, std::time::Duration::from_secs(10)).inspect_err(|_| {
+                        // interrupted (Ctrl+C): don't leave the devices open
+                        inner.close(false);
+                    })?
+                }
+                None => None,
+            }
+            .unwrap_or_default();
             if scan.opened == 0 && !scan.errors.is_empty() {
                 // nothing usable: raise the first error instead of silently waiting for hotplug
-                inner.close(None, false);
+                inner.close(false);
                 let mut err = scan.errors[0].to_py();
                 if scan.errors.len() > 1 {
                     let others: Vec<String> = scan.errors[1..].iter().map(|e| e.to_string()).collect();
@@ -550,7 +553,7 @@ impl Reader {
     pub fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = if immediately { GrabMode::Immediate } else { GrabMode::WhenIdle };
         let devices = self.inner.device_shared();
-        py.allow_threads(move || devices.iter().try_for_each(|d| d.grab(immediately)))
+        devices.iter().try_for_each(|d| d.grab(Some(py), immediately))
     }
 
     /// Ungrabs every device (with `release=True`, held keys are released first); devices
@@ -560,7 +563,7 @@ impl Reader {
     pub fn ungrab(&self, py: Python, release: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = GrabMode::ReadOnly;
         let devices = self.inner.device_shared();
-        py.allow_threads(move || devices.iter().try_for_each(|d| d.ungrab(release)))
+        devices.iter().try_for_each(|d| d.ungrab(Some(py), release))
     }
 
     /// Whether `close()` was called (or map2 shut down).
@@ -572,20 +575,26 @@ impl Reader {
     /// Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching
     /// for new devices. Idempotent. In a callback it returns at once; the links are removed once
     /// the releases went out.
-    pub fn close(&self, py: Python) {
-        let finished = {
-            let inner = self.inner.clone();
-            py.allow_threads(move || inner.close(Some(std::time::Duration::from_secs(1)), true))
+    pub fn close(&self, py: Python) -> PyResult<()> {
+        let finished = match self.inner.close(true) {
+            Some(ack) if crate::user_code::may_wait() => {
+                crate::user_code::wait_recv(py, ack, std::time::Duration::from_secs(1)).map(|r| r.is_some())
+            }
+            // in a callback or on a map2 thread: the control thread removes the links once the releases went out
+            Some(_) => Ok(false),
+            None => Ok(true),
         };
         let removed = {
             let mut open = lock(&OPEN_READERS);
             open.iter().position(|(i, _)| Arc::ptr_eq(i, &self.inner)).map(|idx| open.remove(idx))
         };
-        if finished {
+        if matches!(finished, Ok(true)) {
             // the synthetic releases went out; links are no longer needed
             self.unlink_all();
         }
         drop(removed);
+        // interrupted (Ctrl+C): the reader is closed all the same, the control thread finishes in the background
+        finished.map(drop)
     }
 }
 
@@ -593,7 +602,7 @@ impl Drop for Reader {
     fn drop(&mut self) {
         // only reached for send-only readers or after close(): open readers are kept alive by
         // OPEN_READERS
-        self.inner.close(None, false);
+        self.inner.close(false);
         self.unlink_all();
     }
 }

@@ -150,7 +150,7 @@ def settle(timeout: float = 5.0) -> None:
             attribute.
         CallbackError: the first background error wasn't a Python exception.
         SettleTimeout: quiescence wasn't reached within ``timeout`` seconds.
-        RuntimeError: called from inside a map2 callback.
+        RuntimeError: called from inside a map2 callback or on a map2 thread.
     """
 
 def advance(ms: float, *, timeout: float = 5.0) -> None:

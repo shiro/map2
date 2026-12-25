@@ -64,14 +64,23 @@ fn is_main_thread(py: Python) -> bool {
     check(py).unwrap_or(false)
 }
 
-/// Waits until `deadline` for `done()` in short slices with the GIL released, running Python
-/// signal handlers in between. A `KeyboardInterrupt` (second Ctrl+C) is returned as `Err`.
-fn wait_interruptible(py: Python, deadline: Instant, done: impl Fn() -> bool + Send + Sync) -> PyResult<()> {
-    while !done() && Instant::now() < deadline {
-        py.allow_threads(|| std::thread::sleep(Duration::from_millis(10)));
-        py.check_signals()?;
+/// Runs `f` (map2 machinery that waits for map2 threads, bounded by `deadline`) on its own map2 thread and waits
+/// for it until `deadline` with signal handlers running, so a second Ctrl+C is prompt. A `KeyboardInterrupt` is
+/// returned as `Err`; `Ok(None)` if `f` didn't finish in time.
+fn run_bounded<T: Send + 'static>(
+    py: Python,
+    name: &str,
+    deadline: Instant,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> PyResult<Option<T>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Err(err) = crate::user_code::spawn_map2_thread(name, move || {
+        let _ = tx.send(f());
+    }) {
+        crate::logging::warn(format!("failed to start the {name} thread: {err}"));
+        return Ok(None);
     }
-    Ok(())
+    crate::user_code::wait_recv(py, rx, deadline.saturating_duration_since(Instant::now()))
 }
 
 fn emergency_exit() -> ! {
@@ -110,7 +119,7 @@ fn shutdown_in_background(timeout: Duration) {
         return;
     }
     let token = crate::testing::Token::new();
-    let spawned = std::thread::Builder::new().name("map2-shutdown".into()).spawn(move || {
+    let spawned = crate::user_code::spawn_map2_thread("map2-shutdown", move || {
         Python::with_gil(|py| {
             if let Err(err) = run_shutdown(py, timeout, 1) {
                 crate::error::report_callback_error(py, err, "map2.shutdown()");
@@ -130,7 +139,8 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         // 1. user hooks (registration order), as user code: map2 calls in them don't wait
         let hooks: Vec<Py<PyAny>> = lock(&HOOKS).iter().map(|h| h.clone_ref(py)).collect();
         for hook in hooks {
-            if let Err(err) = crate::user_code::run(|| hook.call0(py)) {
+            // the hook's return value is dropped inside the scope: its __del__ is user code too
+            if let Err(err) = crate::user_code::run(|| "on_shutdown hook".into(), || hook.call0(py).map(drop)) {
                 if err.is_instance_of::<PyKeyboardInterrupt>(py) {
                     emergency_exit();
                 }
@@ -140,28 +150,28 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
 
         // 2. readers: synthetic releases, ungrab
         let reader_deadline = Instant::now() + timeout / 2;
-        let closed = py.allow_threads(move || {
+        let closed = run_bounded(py, "map2-shutdown-readers", reader_deadline + Duration::from_millis(50), move || {
             crate::device::py::close_all_standalone(reader_deadline);
             crate::node::reader::close_all(reader_deadline)
         });
-        drop(closed);
+        match closed {
+            // the readers' Python objects are dropped here, with the GIL held
+            Ok(closed) => drop(closed),
+            Err(_) => emergency_exit(),
+        }
 
         // 3. let the graph process the releases (bounded)
         let settle_deadline = deadline.min(Instant::now() + timeout / 4);
-        if wait_interruptible(py, settle_deadline, || crate::testing::inflight::count() <= held).is_err() {
+        if crate::user_code::wait_until(py, settle_deadline, || crate::testing::inflight::count() <= held).is_err() {
             emergency_exit();
         }
 
         // 4. writers: flush, release_all, destroy
         let writer_deadline = deadline.max(Instant::now() + Duration::from_millis(100));
-        let done = std::sync::Arc::new(AtomicBool::new(false));
-        let thread_done = done.clone();
-        std::thread::spawn(move || {
-            crate::node::writer::close_all(writer_deadline);
-            thread_done.store(true, Ordering::SeqCst);
+        let closed = run_bounded(py, "map2-shutdown-writers", writer_deadline + Duration::from_millis(50), move || {
+            crate::node::writer::close_all(writer_deadline)
         });
-        if wait_interruptible(py, writer_deadline + Duration::from_millis(50), || done.load(Ordering::SeqCst)).is_err()
-        {
+        if closed.is_err() {
             emergency_exit();
         }
         Ok(())

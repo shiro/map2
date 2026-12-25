@@ -1,45 +1,104 @@
 //! Running user Python code, and the rule that keeps calls made from it from deadlocking.
 //!
-//! **The rule.** Code that map2 calls (mapping callbacks, hotplug callbacks, window callbacks, device filter
-//! callables, `on_shutdown` hooks, the `on_error` handler, `logging` handlers fed by map2) runs inside a
-//! [`UserCode`] scope. Inside that scope no map2 call ever blocks waiting for a node, a device task, a reader or
-//! watcher thread, a writer or any other map2 thread:
+//! **The rule.** Only threads map2 didn't create (the main thread, threads the script started) ever block waiting
+//! for map2. On every thread map2 owns (reader/watcher control threads, the window dispatcher, the shutdown thread,
+//! the async runtime's workers and blocking pool, ...) and inside every [`UserCode`] scope (mapping callbacks,
+//! hotplug callbacks, window callbacks, device filter callables, `on_shutdown` hooks, the `on_error` handler,
+//! `logging` handlers fed by map2), no map2 call blocks waiting for a node, a device task, a reader or watcher
+//! thread, a writer or any other map2 thread:
 //! - calls that would wait (`sync()`, `reset()`, `release_all()`, `Writer.flush()`, `Device.grab()`,
 //!   `Reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...) queue their work in order and return at once;
 //! - calls where not waiting makes no sense (`map2.wait()`, `map2.testing.settle()`) raise `RuntimeError`.
+//!
+//! The scope alone isn't enough: Python can run user code on any thread that holds the GIL, outside any scope
+//! (a `__del__` run by a decref or by the cyclic GC, a value returned by a callback and dropped later). Marking
+//! the threads themselves covers that. Threads are marked when map2 spawns them ([`spawn_map2_thread`]) or, for
+//! the async runtime, in its `on_thread_start` hook ([`mark_map2_thread`]).
 //!
 //! The thread running user code may itself be what a wait would wait for (a node busy running the callback, a
 //! reader thread running `on_connect`), so not waiting is the only way to rule out deadlocks; the timeouts are a
 //! backstop for other stalls, not what resolves a callback's call.
 //!
-//! Every place that may block checks [`may_wait`]. Every place that calls into Python user code enters the scope
-//! with [`enter`] (or [`run`]). A companion rule: no Rust lock is held while calling into Python (or dropping a
-//! Python object, which can run `__del__`), while acquiring the GIL, or while waiting for another thread; waits
-//! release the GIL (`allow_threads`).
+//! Every place that may block for map2 checks [`may_wait`] and waits with [`wait_recv`] / [`wait_until`], which
+//! release the GIL and run Python signal handlers between short slices (Ctrl+C stays prompt). map2's own
+//! machinery (the shutdown sequence, a reader waiting for its device tasks) waits with [`internal_wait_until`] /
+//! [`internal_recv`]; those never wait for the calling thread. Every place that calls into Python user code enters
+//! the scope with [`enter`] (or [`run`]). A companion rule: no Rust lock is held while calling into Python (or
+//! dropping a Python object, which can run `__del__`), while acquiring the GIL, or while waiting for another
+//! thread.
+//!
+//! A user callback that blocks on its own (joins a thread that waits for its node, waits on an event only its node
+//! sets) can't be interrupted. The watchdog reports user code that runs on a map2 thread for longer than
+//! [`SLOW_USER_CODE`], once per call, without interrupting it.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
-use pyo3::PyErr;
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::{PyErr, PyResult, Python};
 
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
+    static MAP2_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// How long user code may run on a map2 thread before the watchdog reports it.
+pub const SLOW_USER_CODE: Duration = Duration::from_secs(2);
+
+/// Slice length of the interruptible waits: how long Ctrl+C may take to interrupt a wait.
+const WAIT_SLICE: Duration = Duration::from_millis(50);
+
+/// Marks the current thread as owned by map2: it never waits for map2 (see the module docs).
+pub fn mark_map2_thread() {
+    MAP2_THREAD.with(|m| m.set(true));
+}
+
+/// Whether map2 created the current thread.
+pub fn is_map2_thread() -> bool {
+    MAP2_THREAD.with(|m| m.get())
+}
+
+/// Spawns a named thread owned by map2 (marked with [`mark_map2_thread`]). Every thread map2 starts goes through
+/// here (the async runtime's threads are marked by its `on_thread_start` hook).
+pub fn spawn_map2_thread<T: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    std::thread::Builder::new().name(name.into()).spawn(move || {
+        mark_map2_thread();
+        f()
+    })
 }
 
 /// Guard: "this thread is running user code called by map2". Not `Send`: the scope belongs to the thread.
 pub struct UserCode {
+    watched: Option<u64>,
     _not_send: PhantomData<*const ()>,
 }
 
-/// Marks the current thread as running user code until the guard is dropped. Nests.
-pub fn enter() -> UserCode {
-    DEPTH.with(|d| d.set(d.get() + 1));
-    UserCode { _not_send: PhantomData }
+/// Marks the current thread as running user code until the guard is dropped. Nests. `what` describes the code for
+/// the watchdog (e.g. "callback of 'm' for 'a' (down)"); it's only evaluated for the outermost scope on a map2
+/// thread.
+pub fn enter(what: impl FnOnce() -> String) -> UserCode {
+    let outer = DEPTH.with(|d| {
+        let v = d.get();
+        d.set(v + 1);
+        v == 0
+    });
+    let watched = (outer && is_map2_thread()).then(|| watchdog::start(what()));
+    UserCode { watched, _not_send: PhantomData }
 }
 
 impl Drop for UserCode {
     fn drop(&mut self) {
+        if let Some(id) = self.watched {
+            watchdog::finish(id);
+        }
         let depth = DEPTH.with(|d| {
             let v = d.get().saturating_sub(1);
             d.set(v);
@@ -51,9 +110,10 @@ impl Drop for UserCode {
     }
 }
 
-/// Runs `f` (which calls into user Python code) inside a [`UserCode`] scope.
-pub fn run<R>(f: impl FnOnce() -> R) -> R {
-    let _scope = enter();
+/// Runs `f` (which calls into user Python code) inside a [`UserCode`] scope. Whatever `f` returns that may hold
+/// Python objects should be dropped inside `f`: dropping it can run `__del__`.
+pub fn run<R>(what: impl FnOnce() -> String, f: impl FnOnce() -> R) -> R {
+    let _scope = enter(what);
     f()
 }
 
@@ -62,37 +122,159 @@ pub fn in_user_code() -> bool {
     DEPTH.with(|d| d.get() > 0)
 }
 
-/// Whether the current thread may block waiting for another map2 thread: not inside user code, and not on the
-/// async runtime (whose workers drive the nodes).
+/// Whether the current thread may block waiting for another map2 thread: not a map2 thread, not inside user code,
+/// and not on the async runtime (whose workers drive the nodes).
 pub fn may_wait() -> bool {
-    !in_user_code() && tokio::runtime::Handle::try_current().is_err()
+    !is_map2_thread() && !in_user_code() && tokio::runtime::Handle::try_current().is_err()
 }
 
 /// The error for calls that only make sense when they can wait (`map2.wait()`, `settle()`).
 pub fn cannot_wait(what: &str) -> PyErr {
     PyRuntimeError::new_err(format!(
-        "{what} can't be called from a map2 callback: it would wait for map2, which is busy running the callback"
+        "{what} can't be called from a map2 callback or a map2 thread: it would wait for map2, which may be busy \
+         running the caller"
     ))
+}
+
+/// Waits up to `timeout` for a message on `rx`, with the GIL released, in short slices with Python signal handlers
+/// run in between (a `KeyboardInterrupt` is returned as `Err`). For waits in a [`may_wait`] context.
+pub fn wait_recv<T: Send>(py: Python, mut rx: Receiver<T>, timeout: Duration) -> PyResult<Option<T>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let slice = deadline.saturating_duration_since(Instant::now()).min(WAIT_SLICE);
+        // the receiver isn't Sync: it moves into the GIL-released section and back
+        let (res, back) = py.allow_threads(move || (rx.recv_timeout(slice), rx));
+        rx = back;
+        match res {
+            Ok(v) => return Ok(Some(v)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        py.check_signals()?;
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+    }
+}
+
+/// Waits until `done()` or `deadline`, like [`wait_recv`]. Returns `done()`.
+pub fn wait_until(py: Python, deadline: Instant, done: impl Fn() -> bool + Sync) -> PyResult<bool> {
+    loop {
+        if done() {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(5));
+        py.allow_threads(|| std::thread::sleep(slice));
+        py.check_signals()?;
+    }
+}
+
+/// A bounded wait that is part of map2's own machinery (shutdown sequencing, a reader thread finishing a device
+/// task). Allowed on any thread, never waits for the calling thread; call without the GIL. Returns `done()`.
+pub fn internal_wait_until(deadline: Instant, done: impl Fn() -> bool) -> bool {
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// Like [`internal_wait_until`], for a reply channel.
+pub fn internal_recv<T>(rx: &Receiver<T>, deadline: Instant) -> Option<T> {
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
+}
+
+/// Reports user code that has been running on a map2 thread for longer than [`SLOW_USER_CODE`].
+mod watchdog {
+    use super::*;
+
+    struct Running {
+        what: String,
+        start: Instant,
+        reported: bool,
+    }
+
+    static RUNNING: Mutex<BTreeMap<u64, Running>> = Mutex::new(BTreeMap::new());
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+
+    fn lock() -> std::sync::MutexGuard<'static, BTreeMap<u64, Running>> {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn start(what: String) -> u64 {
+        STARTED.call_once(|| {
+            if let Err(err) = spawn_map2_thread("map2-watchdog", watch) {
+                eprintln!("map2: failed to start the watchdog thread: {err}");
+            }
+        });
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        lock().insert(id, Running { what, start: Instant::now(), reported: false });
+        id
+    }
+
+    pub fn finish(id: u64) {
+        lock().remove(&id);
+    }
+
+    fn watch() {
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let slow: Vec<(String, Duration)> = lock()
+                .values_mut()
+                .filter(|r| !r.reported && r.start.elapsed() >= SLOW_USER_CODE)
+                .map(|r| {
+                    r.reported = true;
+                    (r.what.clone(), r.start.elapsed())
+                })
+                .collect();
+            for (what, took) in slow {
+                if unsafe { pyo3::ffi::Py_IsInitialized() } == 0 {
+                    return;
+                }
+                Python::with_gil(|py| {
+                    let err = crate::error::map2_err(
+                        crate::error::Map2Exc::Error,
+                        format!(
+                            "{what} has been running for {:.1} s and hasn't returned yet; its node handles nothing \
+                             else until it does",
+                            took.as_secs_f64()
+                        ),
+                    );
+                    crate::error::report_callback_error(py, err, &what);
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn scope() -> UserCode {
+        enter(|| "test".into())
+    }
+
     #[test]
     fn scope_nests_and_unwinds() {
         assert!(may_wait());
         {
-            let _a = enter();
+            let _a = scope();
             assert!(in_user_code() && !may_wait());
             {
-                let _b = enter();
+                let _b = scope();
                 assert!(!may_wait());
             }
             assert!(!may_wait(), "still inside the outer scope");
         }
         assert!(may_wait());
-        let r = std::panic::catch_unwind(|| run(|| panic!("boom")));
+        let r = std::panic::catch_unwind(|| run(|| "test".into(), || panic!("boom")));
         assert!(r.is_err());
         assert!(may_wait(), "a panic leaves the scope");
     }
@@ -106,7 +288,23 @@ mod tests {
 
     #[test]
     fn scope_is_per_thread() {
-        let _a = enter();
+        let _a = scope();
         assert!(std::thread::spawn(may_wait).join().unwrap());
+    }
+
+    #[test]
+    fn map2_threads_never_wait() {
+        assert!(!spawn_map2_thread("t", may_wait).unwrap().join().unwrap());
+        assert!(spawn_map2_thread("t", is_map2_thread).unwrap().join().unwrap());
+        assert!(!is_map2_thread() && may_wait());
+    }
+
+    #[test]
+    fn internal_waits_are_bounded() {
+        let start = Instant::now();
+        assert!(!internal_wait_until(start + Duration::from_millis(20), || false));
+        let (_tx, rx) = std::sync::mpsc::channel::<()>();
+        assert!(internal_recv(&rx, Instant::now() + Duration::from_millis(20)).is_none());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }

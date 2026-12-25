@@ -21,7 +21,8 @@ In a callback (any function map2 calls: mapping, hotplug and window callbacks, d
 ``on_shutdown`` hooks, the ``on_error`` handler), map2 calls never wait: calls such as ``sync()``,
 ``reset()``, ``Writer.flush()``, ``Device.grab()`` or :func:`shutdown` queue their work in order and
 return at once, so a callback can't deadlock map2. :func:`wait` and ``map2.testing.settle()``
-raise ``RuntimeError`` there.
+raise ``RuntimeError`` there. The same holds for any code running on a thread map2 started (e.g. a
+``__del__``). A callback that runs longer than 2 s is reported once as an error.
 """
 
 import re
@@ -355,7 +356,7 @@ def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, 
 
     Raises:
         SystemExit: After ``map2.exit(code)`` from a callback (map2 is shut down first).
-        RuntimeError: Called from a callback.
+        RuntimeError: Called from a callback or a map2 thread.
         ValueError: Unknown signal name.
         BaseException: With ``raise_errors=True``, the first unhandled background exception.
     """

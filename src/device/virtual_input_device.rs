@@ -77,6 +77,9 @@ impl Drop for WatchStop {
     }
 }
 
+/// How long watching for input devices may take to list the devices present.
+const UDEV_INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct UdevBackend;
 
 impl InputBackend for UdevBackend {
@@ -87,7 +90,7 @@ impl InputBackend for UdevBackend {
 
         let thread_stop = stop.clone();
         let thread_wake = wake.clone();
-        std::thread::Builder::new().name("map2-udev".into()).spawn(move || {
+        crate::user_code::spawn_map2_thread("map2-udev", move || {
             // listen first, then enumerate, so nothing that appears in between is missed;
             // duplicates are removed by the consumer (keyed by sys_path)
             let setup = (|| -> anyhow::Result<(udev::MonitorSocket, Vec<DeviceInfo>)> {
@@ -150,10 +153,21 @@ impl InputBackend for UdevBackend {
             }
         })?;
 
-        match init_rx.recv() {
+        // bounded: callers release the GIL, but a stuck udev must not hang the Reader constructor
+        match init_rx.recv_timeout(UDEV_INIT_TIMEOUT) {
             Ok(Ok(())) => Ok(WatchHandle::new(WatchStop { stop, wake })),
             Ok(Err(err)) => Err(err),
-            Err(_) => Err(anyhow::anyhow!("udev watch thread exited during setup")),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // the thread stops once udev answers
+                drop(WatchStop { stop, wake });
+                Err(anyhow::anyhow!(
+                    "udev didn't list the input devices within {} s; is udev (systemd-udevd) running?",
+                    UDEV_INIT_TIMEOUT.as_secs()
+                ))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(anyhow::anyhow!("udev watch thread exited during setup"))
+            }
         }
     }
 

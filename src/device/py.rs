@@ -285,9 +285,7 @@ pub fn close_all_standalone(deadline: std::time::Instant) {
         task.stop();
     }
     for (shared, _, _) in &devices {
-        while shared.connected.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::user_code::internal_wait_until(deadline, || !shared.connected.load(Ordering::SeqCst));
     }
 }
 
@@ -295,8 +293,8 @@ pub fn close_all_standalone(deadline: std::time::Instant) {
 pub fn call_on_disconnect(py: Python, device: &Py<DevicePy>) {
     let cb = lock(&device.borrow(py).link.shared.on_disconnect).clone();
     if let Some(cb) = cb {
-        let _scope = crate::user_code::enter();
-        if let Err(err) = cb.call1(py, (device.clone_ref(py),)) {
+        let _scope = crate::user_code::enter(|| "Device on_disconnect callback".into());
+        if let Err(err) = cb.call1(py, (device.clone_ref(py),)).map(drop) {
             crate::error::report_callback_error(py, err, "Device on_disconnect");
         }
     }
@@ -451,10 +449,22 @@ impl DevicePy {
                 crate::logging::warn(err.to_string());
             }
             // Python callbacks never run on a runtime worker
-            std::thread::spawn(move || {
-                lock(&STANDALONE).retain(|(s, _, _)| !Arc::ptr_eq(s, &ended_shared));
-                Python::with_gil(|py| call_on_disconnect(py, &ended_device));
+            let spawned = crate::user_code::spawn_map2_thread("map2-device", move || {
+                let removed: Vec<_> = {
+                    let mut list = lock(&STANDALONE);
+                    let (gone, rest) =
+                        std::mem::take(&mut *list).into_iter().partition(|(s, _, _)| Arc::ptr_eq(s, &ended_shared));
+                    *list = rest;
+                    gone
+                };
+                Python::with_gil(|py| {
+                    call_on_disconnect(py, &ended_device);
+                    drop(removed);
+                });
             });
+            if let Err(err) = spawned {
+                crate::logging::warn(format!("failed to start a device thread: {err}"));
+            }
         });
         let mut task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, on_end);
         task.open_gate();
@@ -509,7 +519,7 @@ impl DevicePy {
     #[pyo3(signature = (*, immediately=false))]
     fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         let shared = self.shared().clone();
-        py.allow_threads(move || shared.grab(immediately))
+        shared.grab(Some(py), immediately)
     }
 
     /// Ungrabs the device. With `release=True`, keys map2 forwarded as held are released first.
@@ -517,12 +527,12 @@ impl DevicePy {
     #[pyo3(signature = (release=true))]
     fn ungrab(&self, py: Python, release: bool) -> PyResult<()> {
         let shared = self.shared().clone();
-        py.allow_threads(move || shared.ungrab(release))
+        shared.ungrab(Some(py), release)
     }
 
     /// Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits (at
     /// most 1 s) until that is done, except in a callback, where it returns at once.
-    fn close(&self, py: Python) {
+    fn close(&self, py: Python) -> PyResult<()> {
         let shared = self.shared().clone();
         let standalone: Vec<_> = {
             let mut list = lock(&STANDALONE);
@@ -532,17 +542,12 @@ impl DevicePy {
             mine
         };
         shared.stop();
-        if !crate::user_code::may_wait() {
-            drop(standalone);
-            return;
-        }
-        py.allow_threads(|| {
+        if crate::user_code::may_wait() {
             let deadline = std::time::Instant::now() + Duration::from_secs(1);
-            while shared.connected.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        });
+            crate::user_code::wait_until(py, deadline, || !shared.connected.load(Ordering::SeqCst))?;
+        }
         drop(standalone);
+        Ok(())
     }
 
     /// Calls `callback(device)` once the device disconnects (after its keys were released).
