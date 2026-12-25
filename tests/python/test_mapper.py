@@ -52,73 +52,73 @@ def test_unmapped_keys_pass_through_with_rollover(m_io):
 
 def test_modded_click_releases_and_restores_modifier(m_io):
     # meta still held after the mapped key: meta is re-pressed (partial1)
-    assert m_io("+leftmeta q") == "leftmeta t +leftmeta"
+    assert m_io("+left_meta q") == "left_meta t +left_meta"
     # meta released afterwards (cover1)
-    assert m_io("-leftmeta") == "-leftmeta"
-    assert m_io("i +leftmeta q -leftmeta space") == "i leftmeta t leftmeta space"
+    assert m_io("-left_meta") == "-left_meta"
+    assert m_io("i +left_meta q -left_meta space") == "i left_meta t left_meta space"
 
 
 @pytest.mark.parametrize(
     "key, expected",
     [
-        ("1", "leftmeta +leftctrl a -leftctrl leftmeta"),
-        ("2", "leftmeta +leftctrl b -leftctrl leftmeta"),
-        ("3", "leftmeta +leftctrl +c -leftctrl leftmeta +leftctrl -c -leftctrl leftmeta"),
-        ("4", "leftmeta +leftctrl +d -leftctrl leftmeta +leftalt -d -leftalt leftmeta"),
+        ("1", "left_meta +left_ctrl a -left_ctrl left_meta"),
+        ("2", "left_meta +left_ctrl b -left_ctrl left_meta"),
+        ("3", "left_meta +left_ctrl +c -left_ctrl left_meta +left_ctrl -c -left_ctrl left_meta"),
+        ("4", "left_meta +left_ctrl +d -left_ctrl left_meta +left_alt -d -left_alt left_meta"),
     ],
     ids=["click1", "click2", "click3", "click4"],
 )
 def test_split_mapping_modifier_restore(m_io, key, expected):
-    assert m_io(f"+leftmeta {key} -leftmeta") == expected
+    assert m_io(f"+left_meta {key} -left_meta") == expected
 
 
 # --- release follows press / break-out (decision 1, E5) ---------------------------------------------------
 
 def test_break_out_when_modifier_released_first(m_io):  # break1 + break2
-    assert m_io("+leftmeta +q -leftmeta") == "+leftmeta -leftmeta +t -t"
+    assert m_io("+left_meta +q -left_meta") == "+left_meta -left_meta +t -t"
     assert m_io("=q -q") == ""  # repeat and up of the physically held key are swallowed
 
 
 def test_break_out_when_other_key_pressed(m_io):  # break3
-    assert m_io("+leftmeta +q +w") == "+leftmeta -leftmeta +t -t +leftmeta +w"
+    assert m_io("+left_meta +q +w") == "+left_meta -left_meta +t -t +left_meta +w"
 
 
 def test_break_out_when_modifier_added(m_io):  # break4
-    assert m_io("+leftmeta +q leftshift -q") == "+leftmeta -leftmeta +t -t +leftshift +leftmeta -leftshift"
+    assert m_io("+left_meta +q left_shift -q") == "+left_meta -left_meta +t -t +left_shift +left_meta -left_shift"
 
 
 def test_rollover_a_shift_a_up_releases_b(io):
     x = io(map2.Mapper())
     x.nodes[0].map("a", "b")
-    out = x("+a +leftshift -a -leftshift")
+    out = x("+a +left_shift -a -left_shift")
     assert out.count(t.Event("+b")) == out.count(t.Event("-b")) == 1
 
 
 def test_ctrl_released_before_key_no_stray_up(io):
     x = io(map2.Mapper())
     x.nodes[0].map("^a", "b")
-    assert x("+leftctrl +a -leftctrl -a") == "+leftctrl -leftctrl +b -b"
+    assert x("+left_ctrl +a -left_ctrl -a") == "+left_ctrl -left_ctrl +b -b"
 
 
 def test_exact_modifier_match(io):
     """`a -> b` doesn't fire while shift is held (modifiers must match exactly)."""
     x = io(map2.Mapper())
     x.nodes[0].map("a", "b")
-    assert x("+leftshift a -leftshift") == "+leftshift a -leftshift"
+    assert x("+left_shift a -left_shift") == "+left_shift a -left_shift"
 
 
 def test_right_modifier_matches_either_side(io):
     x = io(map2.Mapper())
     x.nodes[0].map("^a", "b")
-    assert x("+rightctrl a -rightctrl") == "+rightctrl -rightctrl b +rightctrl -rightctrl"
+    assert x("+right_ctrl a -right_ctrl") == "+right_ctrl -right_ctrl b +right_ctrl -right_ctrl"
 
 
 def test_map_key_to_modifier_then_combo_layering(io):
     m1, m2 = map2.Mapper(), map2.Mapper()
     x = io(m1, m2)
-    m1.map_key("capslock", "leftctrl")
+    m1.map_key("capslock", "left_ctrl")
     m2.map("^c", "x")
-    assert x("+capslock c -capslock") == "+leftctrl -leftctrl x +leftctrl -leftctrl"
+    assert x("+capslock c -capslock") == "+left_ctrl -left_ctrl x +left_ctrl -left_ctrl"
 
 
 def test_rel_abs_pass_through_without_handler(io):

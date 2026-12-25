@@ -46,7 +46,7 @@ Most functions take events as a string:
 | `TYPE:CODE:VALUE` | any event, e.g. `rel:x:-15`, `abs:hat0x:1` |
 | `\|` | `SYN_REPORT` (end of a frame) |
 
-Key names are evdev names (`leftctrl`, `btn_left`), case-insensitive, with an optional `KEY_` prefix.
+Key names are map2's own key names, as reported by `pressed_keys` (`left_ctrl`, `btn_left`): case-insensitive, `_` and `-` interchangeable, same aliases as in key sequences. Events print with the canonical names.
 
 ## Sessions
 
@@ -226,7 +226,7 @@ assert t.drain(writer) == "+j -j"
 
 ### `ev(spec)`
 
-Parses the [event notation](#event-notation) into [`Events`](#events), e.g. `ev("+leftctrl a -leftctrl")`.
+Parses the [event notation](#event-notation) into [`Events`](#events), e.g. `ev("+left_ctrl a -left_ctrl")`.
 
 Raises:
 
@@ -238,14 +238,14 @@ Raises:
 
 ### `hold(key, inner="")`
 
-`hold("leftctrl", tap("a")) == ev("+leftctrl +a -a -leftctrl")`. `inner` is a notation string or an
+`hold("left_ctrl", tap("a")) == ev("+left_ctrl +a -a -left_ctrl")`. `inner` is a notation string or an
 iterable of `Event`.
 
 ```python
 from map2 import testing as t
 
 assert t.tap("a", "b") == "+a -a +b -b"
-assert t.hold("leftctrl", t.tap("a")) == t.ev("+leftctrl +a -a -leftctrl")
+assert t.hold("left_ctrl", t.tap("a")) == t.ev("+left_ctrl +a -a -left_ctrl")
 ```
 
 ### `Event`

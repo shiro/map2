@@ -39,7 +39,7 @@ def test_hotstring_replaced_with_char_count_backspaces(txt):
 
 
 def test_case_sensitive_hotstring_with_shift(txt):
-    typed = "+leftshift l -leftshift a +leftshift s -leftshift e +leftshift r -leftshift +s"
+    typed = "+left_shift l -left_shift a +left_shift s -left_shift e +left_shift r -left_shift +s"
     out = txt(typed)
     expected = t.ev(typed) + t.ev(bs(6))
     assert out[: len(expected)] == expected
@@ -51,7 +51,7 @@ def test_case_sensitive_hotstring_with_shift(txt):
 
 
 def test_hotstring_callback_runs_after_backspaces(txt):
-    typed = "+leftshift s -leftshift o m e t h i n +g"
+    typed = "+left_shift s -left_shift o m e t h i n +g"
     assert txt(typed) == f"{typed} {bs(9)}"
     assert txt.calls == []  # delayed until the backspaces are written (node timer)
     t.run_timers()
@@ -64,7 +64,7 @@ def test_delete_on_empty_window_no_panic(txt):
 
 
 def test_ctrl_held_never_matches(txt):
-    assert txt("+leftctrl h e l l o -leftctrl") == "+leftctrl h e l l o -leftctrl"
+    assert txt("+left_ctrl h e l l o -left_ctrl") == "+left_ctrl h e l l o -left_ctrl"
 
 
 def test_backspaces_count_chars_not_bytes(io):

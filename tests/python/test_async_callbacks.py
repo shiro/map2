@@ -359,7 +359,7 @@ def test_modifier_mapper_and_handlers(io):
         return "b" if state == "down" else None
 
     mm.map("a", on_a)
-    assert y("+leftctrl +a -a -leftctrl") == "b"  # the trigger is consumed
+    assert y("+left_ctrl +a -a -left_ctrl") == "b"  # the trigger is consumed
     assert ("mod", "a", "down") in calls
 
 

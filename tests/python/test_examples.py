@@ -38,9 +38,9 @@ def test_every_example_is_covered():
 
 def test_a_to_b(run):
     kbd, g = run("a_to_b.py")
-    kbd.write("a +leftmeta q -leftmeta c")
+    kbd.write("a +left_meta q -left_meta c")
     t.settle()
-    assert t.drain(g["writer"]) == "b +leftmeta -leftmeta t +leftmeta -leftmeta c"
+    assert t.drain(g["writer"]) == "b +left_meta -left_meta t +left_meta -left_meta c"
 
 
 def test_chords(run):
@@ -87,7 +87,7 @@ def test_text_mapping(run):
 
 def test_hello_world(run):
     kbd, g = run("hello_world.py")
-    assert t.drain(g["writer"]) == "+leftshift h -leftshift e l l o space w o r l d +leftshift 1 -leftshift"
+    assert t.drain(g["writer"]) == "+left_shift h -left_shift e l l o space w o r l d +left_shift 1 -left_shift"
 
 
 def test_keyboard_to_controller(run):

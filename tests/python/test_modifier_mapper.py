@@ -56,7 +56,7 @@ def test_key_held_before_modifier_stays_unmodded(caps, inp, expected):
 
 
 def test_hardware_modifier_combined_with_custom(caps):
-    assert caps("+capslock +leftmeta q -leftmeta -capslock", run_timers=True) == "leftmeta w leftmeta"
+    assert caps("+capslock +left_meta q -left_meta -capslock", run_timers=True) == "left_meta w left_meta"
 
 
 @pytest.fixture
@@ -80,9 +80,9 @@ def test_tap_emits_modifier_key(tab):
 @pytest.mark.parametrize(
     "steps, expected",
     [
-        (["+leftshift +tab -tab", "-leftshift"], "+leftshift tab -leftshift"),
-        (["+tab +leftshift -tab", "-leftshift"], "+leftshift tab -leftshift"),
-        (["+tab +leftshift -leftshift -tab"], "+leftshift -leftshift tab"),
+        (["+left_shift +tab -tab", "-left_shift"], "+left_shift tab -left_shift"),
+        (["+tab +left_shift -tab", "-left_shift"], "+left_shift tab -left_shift"),
+        (["+tab +left_shift -left_shift -tab"], "+left_shift -left_shift tab"),
     ],
     ids=["shift_first", "tab_first", "tab_first_shift_released_last"],
 )

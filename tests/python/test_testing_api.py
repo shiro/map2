@@ -12,7 +12,7 @@ from map2 import testing as t
 
 @pytest.mark.parametrize(
     "spec",
-    ["+leftctrl +a -a -leftctrl", "=a", "+btn_left -btn_left", "rel:x:-15", "abs:hat0x:1", "|", "msc:scan:4"],
+    ["+left_ctrl +a -a -left_ctrl", "=a", "+btn_left -btn_left", "rel:x:-15", "abs:hat0x:1", "|", "msc:scan:4"],
 )
 def test_notation_roundtrip(spec):
     assert str(t.ev(spec)) == spec
@@ -20,9 +20,9 @@ def test_notation_roundtrip(spec):
 
 def test_notation_tap_and_case():
     assert t.ev("a KEY_B") == "+a -a +b -b"
-    assert t.ev("+LeftMeta") == "+leftmeta"
+    assert t.ev("+Left-Meta") == "+left_meta"
     assert t.tap("a", "b") == "+a -a +b -b"
-    assert t.hold("leftctrl", t.tap("a")) == "+leftctrl +a -a -leftctrl"
+    assert t.hold("left_ctrl", t.tap("a")) == "+left_ctrl +a -a -left_ctrl"
 
 
 def test_notation_rejects_unknown_key():

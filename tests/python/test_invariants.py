@@ -14,7 +14,7 @@ import pytest
 import map2
 from map2 import testing as t
 
-KEYS = ["a", "b", "q", "x", "leftshift", "rightshift", "leftctrl", "leftmeta", "capslock"]
+KEYS = ["a", "b", "q", "x", "left_shift", "right_shift", "left_ctrl", "left_meta", "capslock"]
 SEEDS = range(40)
 
 
@@ -56,7 +56,7 @@ def check(out, context):
 
 
 SOURCES = ["a", "^a", "+b", "#q", "!a", "capslock", "x", "{left_ctrl}b"]
-TARGETS = ["b", "x", "^c", "{leftctrl}", "hi", "q", "+a", "{leftshift}"]
+TARGETS = ["b", "x", "^c", "{left_ctrl}", "hi", "q", "+a", "{left_shift}"]
 
 
 def mapper(rng):
@@ -64,7 +64,7 @@ def mapper(rng):
     for _ in range(rng.randint(1, 4)):
         src, dst = rng.choice(SOURCES), rng.choice(TARGETS)
         if rng.random() < 0.3:
-            m.map_key(src if src.startswith("{") or len(src) <= 2 else src, rng.choice(["b", "leftctrl", "x"]))
+            m.map_key(src if src.startswith("{") or len(src) <= 2 else src, rng.choice(["b", "left_ctrl", "x"]))
         elif rng.random() < 0.15:
             m.map(src, lambda key, state, _r=rng.choice([None, True, "z"]): _r)
         else:

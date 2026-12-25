@@ -86,11 +86,11 @@ class Events(list):
 
 
 def ev(spec):
-    """Parse the event notation, e.g. ``ev("+leftctrl a -leftctrl")``.
+    """Parse the event notation, e.g. ``ev("+left_ctrl a -left_ctrl")``.
 
     Items: ``+key`` down, ``-key`` up, ``=key`` repeat, ``key`` tap (down+up), ``TYPE:CODE:VALUE`` for any
-    event (``rel:x:-15``, ``abs:hat0x:1``), ``|`` for SYN_REPORT. Key names are evdev names, case-insensitive,
-    with an optional ``KEY_`` prefix.
+    event (``rel:x:-15``, ``abs:hat0x:1``), ``|`` for SYN_REPORT. Key names are map2's own
+    key names (as in ``pressed_keys``), case-insensitive, ``_``/``-`` interchangeable, same aliases as key syntax.
     """
     return Events(_parse(spec))
 
@@ -101,7 +101,7 @@ def tap(*keys):
 
 
 def hold(key, inner=""):
-    """``hold("leftctrl", tap("a")) == ev("+leftctrl +a -a -leftctrl")``."""
+    """``hold("left_ctrl", tap("a")) == ev("+left_ctrl +a -a -left_ctrl")``."""
     if not isinstance(inner, str):
         inner = _render(inner)
     return Events(_parse(f"+{key} {inner} -{key}"))

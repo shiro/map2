@@ -8,7 +8,8 @@
 //!         | key            tap    (= +key -key)
 //!         | TYPE ':' CODE ':' INT   any event, e.g. rel:x:-15, abs:hat0x:1, msc:scan:4
 //!         | '|'            SYN_REPORT
-//! key    := evdev key/button name, case-insensitive, KEY_ prefix optional: a, leftctrl, KEY_LEFTMETA, btn_left
+//! key    := map2 key/button name (as in `pressed_keys`), case-insensitive, `_`/`-` interchangeable, aliases
+//!           accepted: a, left_ctrl, left_meta, btn_left
 //! ```
 //!
 //! Deliberately not map2's key-sequence parser: no layout, no circular oracle.
@@ -20,23 +21,26 @@ fn mk(code: EventCode, value: i32) -> EvdevInputEvent {
     EvdevInputEvent::new(&TimeVal::new(0, 0), &code, value)
 }
 
-/// Resolve a key/button name (`a`, `leftctrl`, `KEY_A`, `btn_left`) to an `EV_KEY` code.
+/// Resolve a key/button name (`a`, `left_ctrl`, `KEY_A`, `btn_left`) to an `EV_KEY` code, using the same name table
+/// as the rest of the API.
 pub fn key_code(name: &str) -> Result<EventCode, String> {
-    let upper = name.trim().to_ascii_uppercase().replace('-', "_");
-    if upper.is_empty() {
+    let name = name.trim();
+    if name.is_empty() {
         return Err("empty key name".to_string());
     }
-    let candidates: Vec<String> = if upper.starts_with("KEY_") || upper.starts_with("BTN_") {
-        vec![upper.clone()]
-    } else {
-        vec![format!("KEY_{upper}"), format!("BTN_{upper}")]
-    };
-    for c in candidates {
-        if let Some(code) = EventCode::from_str(&EventType::EV_KEY, &c) {
-            return Ok(code);
+    match crate::key_defs::key_from_name(name) {
+        Some(key) => match key.event_code {
+            code @ EventCode::EV_KEY(_) => Ok(code),
+            _ => Err(format!("'{name}' is not a key or button")),
+        },
+        None => {
+            let hint = crate::key_defs::suggest_key_names(name, 1)
+                .first()
+                .map(|s| format!("; did you mean '{s}'?"))
+                .unwrap_or_default();
+            Err(format!("unknown key '{name}'{hint}"))
         }
     }
-    Err(format!("unknown key name '{name}' (use evdev names such as 'a', 'leftctrl', 'btn_left')"))
 }
 
 fn type_prefix(t: &EventType) -> String {
@@ -107,8 +111,10 @@ pub fn render_one(ev: &EvdevInputEvent) -> String {
                 1 => '+',
                 _ => '=',
             };
-            let lower = code_name.to_ascii_lowercase();
-            let name = lower.strip_prefix("key_").unwrap_or(&lower);
+            let name = match ev.event_code {
+                EventCode::EV_KEY(k) => crate::key_primitives::Key::from(k).canonical_name(),
+                _ => unreachable!(),
+            };
             format!("{sign}{name}")
         }
         _ => {
@@ -137,7 +143,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         for s in
-            ["+leftctrl +a -a -leftctrl", "=a", "+btn_left -btn_left", "rel:x:-15", "abs:hat0x:1", "|", "msc:scan:4"]
+            ["+left_ctrl +a -a -left_ctrl", "=a", "+btn_left -btn_left", "rel:x:-15", "abs:hat0x:1", "|", "msc:scan:4"]
         {
             assert_eq!(render(&parse(s).unwrap()), s, "{s}");
         }
@@ -146,13 +152,14 @@ mod tests {
     #[test]
     fn tap_and_aliases() {
         assert_eq!(render(&parse("a KEY_B").unwrap()), "+a -a +b -b");
-        assert_eq!(render(&parse("+LeftMeta").unwrap()), "+leftmeta");
+        assert_eq!(render(&parse("+Left-Meta").unwrap()), "+left_meta");
         assert_eq!(render(&parse("key:a:1").unwrap()), "+a");
     }
 
     #[test]
     fn errors() {
         assert!(parse("+notakey").unwrap_err().contains("notakey"));
+        assert!(parse("+left_ctrll").unwrap_err().contains("did you mean"));
         assert!(parse("rel:x").is_err());
         assert!(parse("rel:x:abc").is_err());
         assert!(parse("foo:x:1").is_err());

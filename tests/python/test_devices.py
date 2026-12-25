@@ -253,13 +253,13 @@ def test_unplug_with_key_held_sends_synthetic_release(kbd):
     r, w = read_chain(filter=kbd.path)
     gone = []
     r.on_disconnect(lambda dev: gone.append(dev.name))
-    kbd.write("+leftshift +b")
+    kbd.write("+left_shift +b")
     t.settle()
-    assert t.drain(w) == "+leftshift +b"
+    assert t.drain(w) == "+left_shift +b"
     kbd.unplug()
     t.settle()
     out = t.drain(w)
-    assert sorted(str(e) for e in out) == ["-b", "-leftshift"]
+    assert sorted(str(e) for e in out) == ["-b", "-left_shift"]
     assert gone == ["Fake Keyboard"]
     assert r.devices == []
 
@@ -279,12 +279,12 @@ def test_unplug_releases_through_mapper(kbd):
 
 def test_reader_pressed_keys_and_is_pressed(kbd):
     r, w = read_chain(filter=kbd.path)
-    kbd.write("+leftctrl +a")
+    kbd.write("+left_ctrl +a")
     t.settle()
     assert r.pressed_keys == {"left_ctrl", "a"}
     assert r.is_pressed("a")
     assert not r.is_pressed("b")
-    kbd.write("-a -leftctrl")
+    kbd.write("-a -left_ctrl")
     t.settle()
 
 
@@ -295,7 +295,7 @@ def test_read_only_state_is_properties_with_frozensets(kbd):
     w = map2.Writer(name="w")
     map2.link([r, m, w])
     t.settle()
-    kbd.write("+leftctrl +a")
+    kbd.write("+left_ctrl +a")
     t.settle()
     (dev,) = r.devices
     for keys in (r.pressed_keys, dev.pressed_keys, kbd.pressed_keys, m.pressed_keys, w.pressed_keys):
@@ -309,7 +309,7 @@ def test_read_only_state_is_properties_with_frozensets(kbd):
     assert wt.name == "wt" and not wt.closed
     wt.close()
     assert wt.closed
-    kbd.write("-a -leftctrl")
+    kbd.write("-a -left_ctrl")
     t.settle()
     assert r.pressed_keys == w.pressed_keys == frozenset()
 
@@ -376,11 +376,11 @@ def test_modifier_scope_physical_keeps_devices_apart():
     map2.link([r, m, w])
     m.map("^a", "x")
     t.settle()
-    k1.write("+leftctrl")
+    k1.write("+left_ctrl")
     t.settle()  # two devices = two tasks: settle to order their events
     k2.write("a")
     t.settle()
     out = t.drain(w)
     assert t.Event("+x") not in out
-    k1.write("-leftctrl")
+    k1.write("-left_ctrl")
     t.settle()

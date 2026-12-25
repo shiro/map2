@@ -98,8 +98,8 @@ def test_keys_from_different_chords_flush(c_io):
 
 
 def test_modifiers_pass_through(c_io):
-    assert c_io("+leftshift") == "+leftshift"
-    assert c_io("-leftshift") == "-leftshift"
+    assert c_io("+left_shift") == "+left_shift"
+    assert c_io("-left_shift") == "-left_shift"
 
 
 def test_three_key_chord_validated_or_works(io):

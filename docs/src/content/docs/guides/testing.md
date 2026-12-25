@@ -54,10 +54,10 @@ mapper.map("a", "b")
 mapper.map("^h", "{backspace}")
 
 t.push(reader, "a")
-t.push(reader, "+leftctrl h -leftctrl")
+t.push(reader, "+left_ctrl h -left_ctrl")
 t.settle()
 
-assert t.drain(writer) == "+b -b +leftctrl -leftctrl +backspace -backspace +leftctrl -leftctrl"
+assert t.drain(writer) == "+b -b +left_ctrl -left_ctrl +backspace -backspace +left_ctrl -left_ctrl"
 assert t.drain(writer) == ""  # drained
 ```
 
@@ -79,9 +79,9 @@ a string.
 | `abs:hat0x:1` | an absolute axis |
 | `\|` | end of a frame (`SYN_REPORT`) |
 
-Key names are the evdev names (`leftctrl`, `leftshift`, `capslock`, `btn_left`), case-insensitive,
-with an optional `KEY_` prefix. These are not the names from mapping strings: write `leftctrl`, not
-`ctrl` or `left_ctrl`.
+Key names are map2's own key names, the same ones `pressed_keys` reports (`left_ctrl`, `left_shift`,
+`capslock`, `btn_left`), case-insensitive, with `_` and `-` interchangeable and the usual aliases. Events
+print with the canonical names (`ctrl` is the left key, so it prints as `left_ctrl`).
 
 Helpers build the same lists in code: `t.ev(spec)` parses a string, `t.tap("a", "b")` taps keys in
 order, and `t.hold(key, inner)` wraps events in a press and release:
@@ -90,7 +90,7 @@ order, and `t.hold(key, inner)` wraps events in a press and release:
 from map2 import testing as t
 
 assert t.tap("a", "b") == "+a -a +b -b"
-assert t.hold("leftctrl", t.tap("c")) == "+leftctrl +c -c -leftctrl"
+assert t.hold("left_ctrl", t.tap("c")) == "+left_ctrl +c -c -left_ctrl"
 assert t.ev("rel:x:5") + "btn_left" == "rel:x:5 +btn_left -btn_left"
 
 event = t.ev("+a")[0]
@@ -122,11 +122,11 @@ assert kbd.grabbed  # the Reader grabbed it
 
 kbd.write("+capslock")       # the device reports capslock down
 t.settle()
-assert t.drain(writer) == "+leftctrl"
+assert t.drain(writer) == "+left_ctrl"
 
 kbd.unplug()                 # map2 releases what the device held
 t.settle()
-assert t.drain(writer) == "-leftctrl"
+assert t.drain(writer) == "-left_ctrl"
 assert reader.devices == []
 ```
 

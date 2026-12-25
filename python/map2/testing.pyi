@@ -99,11 +99,11 @@ class Events(list[Event]):
     def __add__(self, other: str | Iterable[Event]) -> Events: ...  # type: ignore[override]
 
 def ev(spec: str) -> Events:
-    """Parse the event notation, e.g. ``ev("+leftctrl a -leftctrl")``.
+    """Parse the event notation, e.g. ``ev("+left_ctrl a -left_ctrl")``.
 
     Items: ``+key`` down, ``-key`` up, ``=key`` repeat, ``key`` tap (down+up), ``TYPE:CODE:VALUE`` for any
-    event (``rel:x:-15``, ``abs:hat0x:1``), ``|`` for SYN_REPORT. Key names are evdev names,
-    case-insensitive, with an optional ``KEY_`` prefix.
+    event (``rel:x:-15``, ``abs:hat0x:1``), ``|`` for SYN_REPORT. Key names are map2's own
+    key names (as in ``pressed_keys``), case-insensitive, ``_``/``-`` interchangeable, same aliases as key syntax.
 
     Raises:
         ValueError: unknown key name or malformed item.
@@ -113,7 +113,7 @@ def tap(*keys: str) -> Events:
     """``tap("a", "b") == ev("+a -a +b -b")``."""
 
 def hold(key: str, inner: str | Iterable[Event] = "") -> Events:
-    """``hold("leftctrl", tap("a")) == ev("+leftctrl +a -a -leftctrl")``."""
+    """``hold("left_ctrl", tap("a")) == ev("+left_ctrl +a -a -left_ctrl")``."""
 
 def push(node: Any, events: str | Iterable[Event | str]) -> None:
     """Inject raw events into a node, bypassing keyboard layouts.
