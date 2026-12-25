@@ -1,11 +1,14 @@
 """Stress: user threads, GC finalizers that call map2, callbacks, hotplug and shutdown, all at once. Must not hang.
 
-If it hangs, faulthandler dumps every thread's stack to stderr before the pytest timeout."""
+If a worker hangs, the failure shows each thread's ops in flight, Python stacks and kernel wait channels; run with
+MAP2_DEBUG_STACKS=1 to add every thread's Rust stack."""
 
 import asyncio
 import faulthandler
 import gc
+import os
 import random
+import tempfile
 import threading
 import time
 
@@ -30,11 +33,25 @@ class Fin:
         poke(self.rnd, self.nodes)
 
 
+OPS = {}  # thread name -> stack of (op, start time) currently executing in it (nested: finalizers/callbacks)
+POKES = [0]  # pokes started, on any thread
+
+
 def poke(rnd, nodes):
     if not nodes:
         return
     a, b = rnd.choice(nodes), rnd.choice(nodes)
     op = rnd.randrange(18)
+    stack = OPS.setdefault(threading.current_thread().name, [])
+    stack.append((op, time.monotonic()))
+    POKES[0] += 1
+    try:
+        _poke(rnd, nodes, a, b, op)
+    finally:
+        stack.pop()
+
+
+def _poke(rnd, nodes, a, b, op):
     try:
         if op == 0:
             a.link_to(b)
@@ -85,6 +102,47 @@ def poke(rnd, nodes):
         pass
 
 
+def os_threads():
+    """Every OS thread of the process (Rust ones too) with what the kernel says it's waiting in (no ptrace needed)."""
+    names = {th.native_id: th.name for th in threading.enumerate()}
+    lines = []
+    for tid in sorted(os.listdir("/proc/self/task"), key=int):
+        try:
+            with open(f"/proc/self/task/{tid}/comm") as f:
+                comm = f.read().strip()
+            with open(f"/proc/self/task/{tid}/wchan") as f:
+                wchan = f.read()
+            with open(f"/proc/self/task/{tid}/stat") as f:
+                state = f.read().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            continue
+        lines.append(f"  {tid} {names.get(int(tid), comm)} {state} {wchan}")
+    return "OS threads:\n" + "\n".join(lines)
+
+
+def hang_report():
+    """What every thread is doing: ops in flight (sampled twice), Python stacks, kernel wait channels and, with
+    MAP2_DEBUG_STACKS=1 set before map2 was imported, the Rust stacks."""
+
+    def in_flight():
+        now = time.monotonic()
+        return {n: [(op, round(now - t, 2)) for op, t in list(s)] for n, s in list(OPS.items()) if s}
+
+    ops, pokes = in_flight(), POKES[0]
+    time.sleep(1)
+    out = [f"ops in flight (op, seconds): {ops}; 1 s later: {in_flight()}; pokes meanwhile: {POKES[0] - pokes}"]
+    with tempfile.TemporaryFile("w+") as f:
+        faulthandler.dump_traceback(f, all_threads=True)
+        f.seek(0)
+        out.append(f.read())
+    out.append(os_threads())
+    if os.environ.get("MAP2_DEBUG_STACKS"):
+        from map2 import map2 as native
+
+        out.append("Rust stacks:\n" + native._debug_dump_stacks())
+    return "\n".join(out)
+
+
 DEVS = []
 CREATED = []  # caps Readers: a filter that creates Readers would fork-bomb threads
 READERS = []
@@ -128,6 +186,9 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
     faulthandler.dump_traceback_later(45, exit=False)
     ASYNC[0] = callbacks == "async"
     CREATED.clear()
+    OPS.clear()
+    # random links form fan-out cycles: with the default limit (64 hops) one event can multiply into millions
+    map2.default(max_hops=8)
     try:
         Fin.nodes = [map2.Mapper(name=f"n{i}") for i in range(6)]
         for i, n in enumerate(Fin.nodes):
@@ -142,12 +203,13 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
                 poke(rnd, Fin.nodes)
                 progress[i] += 1
 
-        threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(4)]
+        threads = [threading.Thread(target=worker, args=(i,), name=f"worker{i}", daemon=True) for i in range(4)]
         for th in threads:
             th.start()
         for th in threads:
             th.join(timeout=25)
-        assert not any(th.is_alive() for th in threads), f"a worker hung (progress {progress})"
+        if any(th.is_alive() for th in threads):
+            pytest.fail(f"a worker hung (progress {progress})\n{hang_report()}")
         Fin.nodes = []
         for r in READERS:
             r.close()
@@ -156,5 +218,6 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
         gc.collect()
     finally:
         ASYNC[0] = False
+        map2.default(max_hops=None)
         faulthandler.cancel_dump_traceback_later()
         gc.set_threshold(*old)

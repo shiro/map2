@@ -257,5 +257,13 @@ fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
     // [T] map2.testing submodule
     crate::testing::python::register(_py, &m)?;
 
+    // finalizers run by the cyclic GC never wait (see user_code::_gc_phase)
+    let gc_phase = wrap_pyfunction!(crate::user_code::_gc_phase, &m)?;
+    _py.import("gc")?.getattr("callbacks")?.call_method1("append", (gc_phase,))?;
+
+    // debug aid for hangs, inert unless MAP2_DEBUG_STACKS is set
+    crate::debug_stacks::install();
+    m.add_function(wrap_pyfunction!(crate::debug_stacks::_debug_dump_stacks, &m)?)?;
+
     Ok(())
 }

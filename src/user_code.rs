@@ -13,7 +13,9 @@
 //! The scope alone isn't enough: Python can run user code on any thread that holds the GIL, outside any scope
 //! (a `__del__` run by a decref or by the cyclic GC, a value returned by a callback and dropped later). Marking
 //! the threads themselves covers that. Threads are marked when map2 spawns them ([`spawn_map2_thread`]) or, for
-//! the async runtime, in its `on_thread_start` hook ([`mark_map2_thread`]).
+//! the async runtime, in its `on_thread_start` hook ([`mark_map2_thread`]). On other threads, finalizers run by the
+//! cyclic GC don't wait either ([`_gc_phase`]): the GC may have interrupted code holding a Python lock map2's threads
+//! need.
 //!
 //! The thread running user code may itself be what a wait would wait for (a node busy running the callback, a
 //! reader thread running `on_connect`), so not waiting is the only way to rule out deadlocks; the timeouts are a
@@ -45,6 +47,8 @@ use pyo3::{PyErr, PyResult, Python};
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
     static MAP2_THREAD: Cell<bool> = const { Cell::new(false) };
+    /// the cyclic GC is collecting on this thread (finalizers may run): see [`_gc_phase`]
+    static IN_GC: Cell<bool> = const { Cell::new(false) };
     /// hop count events injected from the running callback start at (see [`crate::hops`])
     static EVENT_HOP: Cell<Option<u32>> = const { Cell::new(None) };
 }
@@ -144,9 +148,27 @@ pub fn in_user_code() -> bool {
 }
 
 /// Whether the current thread may block waiting for another map2 thread: not a map2 thread, not inside user code,
-/// and not on the async runtime (whose workers drive the nodes).
+/// not running finalizers of the cyclic GC, and not on the async runtime (whose workers drive the nodes).
 pub fn may_wait() -> bool {
-    !is_map2_thread() && !in_user_code() && tokio::runtime::Handle::try_current().is_err()
+    !is_map2_thread() && !in_user_code() && !in_gc() && tokio::runtime::Handle::try_current().is_err()
+}
+
+/// Whether the cyclic GC is collecting on this thread, i.e. a `__del__` it runs is calling us.
+pub fn in_gc() -> bool {
+    IN_GC.with(|g| g.get())
+}
+
+/// `gc.callbacks` entry (registered at import): marks the collecting thread for the duration of a collection.
+///
+/// The GC runs finalizers at whatever point the thread happened to be, possibly while it holds Python-internal locks
+/// that map2's threads need to run Python code: `threading`'s `_active_limbo_lock` (a collection right after
+/// `Thread._delete()` removed the thread, which `threading.current_thread()` on a new map2 thread waits for), an
+/// import lock (a collection in the middle of an import). A map2 call there that waits for map2 threads would only
+/// end by its timeout, and a long run of such finalizers keeps the lock (and everything waiting for it) for as long.
+/// So, like user code, finalizers run by the GC never wait.
+#[pyo3::pyfunction]
+pub fn _gc_phase(phase: &str, _info: &pyo3::Bound<pyo3::PyAny>) {
+    IN_GC.with(|g| g.set(phase == "start"));
 }
 
 /// The error for calls that only make sense when they can wait (`map2.wait()`, `settle()`).

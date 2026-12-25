@@ -29,6 +29,7 @@ pub use python::{PyBound, err_to_py};
 
 pub mod capabilities;
 pub mod conversions;
+pub mod debug_stacks;
 pub mod device;
 pub mod error;
 pub mod event;
