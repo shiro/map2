@@ -184,6 +184,12 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         if crate::node::async_loop::stop(py, loop_timeout).is_err() {
             emergency_exit();
         }
+        // the cancelled callbacks resolve on the nodes (which then go on with the events queued behind them, and may
+        // write): wait for that too, or the writers below close first and drop those events
+        let moved_on = deadline.min(Instant::now() + timeout / 4);
+        if crate::user_code::wait_until(py, moved_on, || crate::testing::inflight::count() <= held).is_err() {
+            emergency_exit();
+        }
 
         // 4. writers: flush, release_all, destroy
         let writer_deadline = deadline.max(Instant::now() + Duration::from_millis(100));
