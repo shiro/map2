@@ -7,28 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `async def` mapping callbacks (`Mapper.map`, `map_fallback`, `map_relative`, `map_absolute`,
-  `ModifierMapper`, `ChordMapper`, `TextMapper`) are supported again, as first-class callbacks:
-  the callback is called like a regular one (same arguments, arity adaptation and `ctx`), its
-  coroutine runs on an asyncio event loop that map2 runs in a daemon thread, and the node awaits
-  it and uses its return value like a regular callback's (`None`/`False` drop, a string is typed,
-  `True` forwards). The node handles its next event only after the coroutine finished, so key
-  order is kept and a slow coroutine delays that node (unlike 2.x, which didn't wait). A
-  coroutine still running after 5 s is cancelled and its event dropped (with an error), so a node
-  can't get stuck; coroutines are callbacks, so their map2 calls never wait (`sync()` and
-  `Writer.flush()` raise `RuntimeError` there), also on the loop's executor threads
-  (`asyncio.to_thread`). Those are daemon threads: work left running there doesn't delay the
-  script's exit. Coroutines still running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
-  Async generator functions are still rejected with `TypeError`.
-
-### Changed
-
-- Hotplug (`on_connect`, `on_disconnect`), window and `on_shutdown` callbacks, `on_error` handlers
-  and device filter callables raise `TypeError` for `async def` functions when registered (before,
-  the coroutine was silently never run).
-
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.
@@ -44,8 +22,11 @@ These changes can break 2.x scripts:
 - A Python function mapped to a key is called on **every** key state (down, repeat, up) as
   `callback(key, state)`; in 2.x it was called once, on down, with no arguments. Callbacks that take
   fewer parameters still work (`lambda: ...`), so check `state` if you only want to act once.
-- `async def` callbacks are rejected with `TypeError` when mapped (2.x scheduled them on a hidden
-  event loop).
+- `async def` mapping callbacks are awaited by the node: their return value works like a regular
+  callback's and key order is kept, so a slow coroutine delays that node (2.x started the coroutine
+  and moved on). A coroutine still running after 5 s is cancelled and its event dropped (with an
+  error). Hotplug, window and `on_shutdown` callbacks, `on_error` handlers and device filters
+  raise `TypeError` for `async def` functions.
 - When a modifier changes while a mapped key is held so the mapping no longer matches (`^a → b`,
   release ctrl, keep holding a), the mapped output is released right away and the rest of that key
   press is ignored. In 2.x this left `b` stuck.
@@ -87,6 +68,13 @@ These changes can break 2.x scripts:
 
 ### Added
 
+- `async def` mapping callbacks (`Mapper.map`, `map_fallback`, `map_relative`, `map_absolute`,
+  `ModifierMapper`, `ChordMapper`, `TextMapper`): called like regular callbacks, their coroutine
+  runs on an asyncio loop map2 runs in a daemon thread. Their map2 calls never wait (`sync()` and
+  `Writer.flush()` raise `RuntimeError`), also on the loop's executor threads
+  (`asyncio.to_thread`), which are daemon threads so leftover work doesn't delay exit. Coroutines
+  still running at shutdown are cancelled; `map2.testing.settle()` waits for running coroutines.
+  Async generator functions are rejected with `TypeError`.
 - `filter=` on `Reader`, `Watcher`, `Device.open` and `list_devices`: a device path, a
   `re.Pattern` (matched against the device name), a dict (keys `path`, `name`, `phys`, `uniq`,
   `vendor`, `product`, `bustype`, `kind`, `properties`), a callable `(DeviceInfo) -> bool`, or a
