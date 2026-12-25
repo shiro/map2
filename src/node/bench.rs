@@ -150,8 +150,8 @@ fn run(label: &str, n_mappers: usize, kind: Letters, n: usize) {
         let key = keys[(i / 2) % keys.len()];
         let ev = key.to_input_ev(if i % 2 == 0 { 1 } else { 0 });
         let t0 = sink.base.elapsed().as_nanos() as u64;
-        first.send_from(InputEvent::Raw(ev), src, origin).unwrap();
-        first.send_from(InputEvent::Raw(syn.clone()), src, origin).unwrap();
+        first.send_from(InputEvent::Raw(ev), src, origin, 0).unwrap();
+        first.send_from(InputEvent::Raw(syn.clone()), src, origin, 0).unwrap();
         expected += 2;
         let deadline = Instant::now() + Duration::from_secs(2);
         while sink.count.load(Ordering::SeqCst) < expected {
@@ -166,8 +166,8 @@ fn run(label: &str, n_mappers: usize, kind: Letters, n: usize) {
     let t0 = Instant::now();
     for i in 0..n {
         let key = keys[(i / 2) % keys.len()];
-        first.send_from(InputEvent::Raw(key.to_input_ev(if i % 2 == 0 { 1 } else { 0 })), src, origin).unwrap();
-        first.send_from(InputEvent::Raw(syn.clone()), src, origin).unwrap();
+        first.send_from(InputEvent::Raw(key.to_input_ev(if i % 2 == 0 { 1 } else { 0 })), src, origin, 0).unwrap();
+        first.send_from(InputEvent::Raw(syn.clone()), src, origin, 0).unwrap();
     }
     expected += 2 * n as u64;
     while sink.count.load(Ordering::SeqCst) < expected {
@@ -269,8 +269,8 @@ fn run_cpu(label: &str, kind: Letters, seq_maps: bool, sinks: usize, n: usize) {
             let t0 = Instant::now();
             for i in 0..n {
                 let ev = keys[(i / 2) % keys.len()].to_input_ev(if i % 2 == 0 { 1 } else { 0 });
-                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(ev), src)).await;
-                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(syn.clone()), src)).await;
+                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(ev), src), 0).await;
+                runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(syn.clone()), src), 0).await;
             }
             if rep > 0 {
                 reps.push(t0.elapsed().as_nanos() as f64 / (2 * n) as f64);
@@ -280,7 +280,7 @@ fn run_cpu(label: &str, kind: Letters, seq_maps: bool, sinks: usize, n: usize) {
     assert!(sinks.iter().all(|s| s.1.load(Ordering::Relaxed) >= 16 * n as u64));
     reps.sort_by(|a, b| a.partial_cmp(b).unwrap());
     // what one snapshot rebuild costs with a key held (the node rebuilds it after every key event)
-    rt.block_on(runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(keys[0].to_input_ev(1)), src)));
+    rt.block_on(runner.process(&link, super::state::NodeMsg::Event(InputEvent::Raw(keys[0].to_input_ev(1)), src), 0));
     let t0 = Instant::now();
     for i in 0..n {
         std::hint::black_box(super::shell::NodeCore::snapshot(&runner.core, i as u64));

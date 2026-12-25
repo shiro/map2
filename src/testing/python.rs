@@ -199,7 +199,7 @@ fn push(py: Python, node: &Bound<PyAny>, events: &Bound<PyAny>) -> PyResult<()> 
         }
         let origin = crate::node::Origin::Node(*src.id());
         for ev in evs {
-            next.send_all_from(InputEvent::Raw(ev), crate::node::state::SourceId::UPSTREAM, origin);
+            next.send_all_from(InputEvent::Raw(ev), crate::node::state::SourceId::UPSTREAM, origin, 0);
         }
         return Ok(());
     }
@@ -445,6 +445,7 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
     errors::set_policy(policy);
     crate::node::async_loop::set_timeout(None);
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
+    crate::hops::reset();
     devices::install();
     window::install();
     memory::set_active(true);
@@ -468,6 +469,7 @@ fn _session_exit(py: Python) {
     inflight::new_epoch();
     errors::take();
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
+    crate::hops::reset();
 }
 
 /// How long a node waits for an ``async def`` callback before cancelling it (seconds; None: the default, 5 s).

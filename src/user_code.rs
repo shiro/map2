@@ -45,6 +45,8 @@ use pyo3::{PyErr, PyResult, Python};
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
     static MAP2_THREAD: Cell<bool> = const { Cell::new(false) };
+    /// hop count events injected from the running callback start at (see [`crate::hops`])
+    static EVENT_HOP: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// How long user code may run on a map2 thread before the watchdog reports it.
@@ -78,6 +80,8 @@ pub fn spawn_map2_thread<T: Send + 'static>(
 /// Guard: "this thread is running user code called by map2". Not `Send`: the scope belongs to the thread.
 pub struct UserCode {
     watched: Option<u64>,
+    /// the [`event_hop`] to restore when the scope ends (`Some` only for [`enter_event`] scopes)
+    restore_hop: Option<Option<u32>>,
     _not_send: PhantomData<*const ()>,
 }
 
@@ -91,11 +95,28 @@ pub fn enter(what: impl FnOnce() -> String) -> UserCode {
         v == 0
     });
     let watched = (outer && is_map2_thread()).then(|| watchdog::start(what()));
-    UserCode { watched, _not_send: PhantomData }
+    UserCode { watched, restore_hop: None, _not_send: PhantomData }
+}
+
+/// Like [`enter`], for code that runs on behalf of an event (a mapping callback): events it injects (`send()`,
+/// `press()`, ...) start at hop `hop` (the event's hop + 1, see [`crate::hops`]) until the scope ends. Nested scopes
+/// entered with [`enter`] keep the value.
+pub fn enter_event(what: impl FnOnce() -> String, hop: u32) -> UserCode {
+    let mut scope = enter(what);
+    scope.restore_hop = Some(EVENT_HOP.with(|h| h.replace(Some(hop))));
+    scope
+}
+
+/// The hop count set by the innermost [`enter_event`] scope on this thread, if any.
+pub fn event_hop() -> Option<u32> {
+    EVENT_HOP.with(|h| h.get())
 }
 
 impl Drop for UserCode {
     fn drop(&mut self) {
+        if let Some(prev) = self.restore_hop {
+            EVENT_HOP.with(|h| h.set(prev));
+        }
         if let Some(id) = self.watched {
             watchdog::finish(id);
         }
@@ -290,6 +311,24 @@ mod tests {
         let r = std::panic::catch_unwind(|| run(|| "test".into(), || panic!("boom")));
         assert!(r.is_err());
         assert!(may_wait(), "a panic leaves the scope");
+    }
+
+    #[test]
+    fn event_hop_is_scoped() {
+        assert_eq!(event_hop(), None);
+        {
+            let _a = enter_event(|| "test".into(), 3);
+            assert_eq!(event_hop(), Some(3));
+            {
+                let _b = scope();
+                assert_eq!(event_hop(), Some(3), "plain scopes inherit");
+                let _c = enter_event(|| "test".into(), 7);
+                assert_eq!(event_hop(), Some(7));
+            }
+            assert_eq!(event_hop(), Some(3));
+            assert_eq!(std::thread::spawn(event_hop).join().unwrap(), None, "other threads start at 0");
+        }
+        assert_eq!(event_hop(), None);
     }
 
     #[test]

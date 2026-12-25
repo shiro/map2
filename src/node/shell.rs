@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::routing::{LinkDst, LinkSrc, Origin};
 use super::state::{Control, NodeMsg, NodeSnapshot, Reply, SharedSnapshot, SourceId, new_shared_snapshot};
 use crate::event::InputEvent;
+use crate::hops::Hop;
 use crate::testing::channel::{Receiver, Sender};
 use crate::testing::stats::NodeStats;
 use crate::xkb::XKBTransformer;
@@ -61,7 +62,8 @@ pub struct NodeShared<M> {
     pub id: Uuid,
     pub name: String,
     pub transformer: Arc<XKBTransformer>,
-    pub tx: Sender<NodeMsg>,
+    /// The node's queue: each message with its hop count (see [`crate::hops`]).
+    pub tx: Sender<(NodeMsg, Hop)>,
     /// Changed only under this lock, which also republishes `next` (see [`NodeShared::update_next`]).
     links: Mutex<Links>,
     /// The values of `links.next`, for the per-message path: reading it takes no lock and allocates nothing.
@@ -86,7 +88,7 @@ impl<M: MappingTable> NodeShared<M> {
         name: String,
         transformer: Arc<XKBTransformer>,
         make_handle: MakeHandle<M>,
-    ) -> (Arc<Self>, Receiver<NodeMsg>) {
+    ) -> (Arc<Self>, Receiver<(NodeMsg, Hop)>) {
         let stats = crate::testing::stats::register(name.clone());
         let (tx, rx) = crate::testing::channel::unbounded(stats.clone());
         let shared = Arc::new_cyclic(|weak| NodeShared {
@@ -148,8 +150,9 @@ impl<M: MappingTable> NodeShared<M> {
         r
     }
 
-    /// Sends the events in `out` to every linked destination and empties `out` (keeping its capacity).
-    pub fn flush(&self, out: &mut Vec<(EvdevInputEvent, SourceId)>) {
+    /// Sends the events in `out` to every linked destination with hop count `hop` and empties `out` (keeping its
+    /// capacity).
+    pub fn flush(&self, out: &mut Vec<(EvdevInputEvent, SourceId)>, hop: Hop) {
         if out.is_empty() {
             return;
         }
@@ -162,11 +165,11 @@ impl<M: MappingTable> NodeShared<M> {
         };
         for (ev, src) in out.drain(..) {
             for n in rest {
-                if n.send_from(InputEvent::Raw(ev.clone()), src, origin).is_err() {
+                if n.send_from(InputEvent::Raw(ev.clone()), src, origin, hop).is_err() {
                     self.stats.record_drop();
                 }
             }
-            if last.send_from(InputEvent::Raw(ev), src, origin).is_err() {
+            if last.send_from(InputEvent::Raw(ev), src, origin, hop).is_err() {
                 self.stats.record_drop();
             }
         }
@@ -184,20 +187,22 @@ impl<M: MappingTable> NodeShared<M> {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Queues an input event as if it came from `src`.
-    pub fn inject(&self, ev: EvdevInputEvent, src: SourceId) -> PyResult<()> {
+    /// Queues an input event as if it came from `src`, with hop count `hop`.
+    pub fn inject(&self, ev: EvdevInputEvent, src: SourceId, hop: Hop) -> PyResult<()> {
         self.check_open()?;
         self.tx
-            .send(NodeMsg::Event(InputEvent::Raw(ev), src))
+            .send((NodeMsg::Event(InputEvent::Raw(ev), src), hop))
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))
     }
 
     /// Sends a control message in-band. With `wait`, blocks (GIL released, signal handlers running) until the node
     /// processed it, raising `map2.Timeout` ("<kind> '<name>' didn't finish <call> within ...") if `timeout` expired.
     /// Never waits from user code (callbacks) or a map2 thread: the message is queued in order and it returns (see
-    /// [`crate::user_code`]).
+    /// [`crate::user_code`]). Output it causes (`press()`, `tap()`, ...) starts at the caller's hop count (see
+    /// [`crate::hops::start_hop`]).
     pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64, kind: &str, call: &str) -> PyResult<()> {
         self.check_open()?;
+        let hop = crate::hops::start_hop(py);
         let (reply, rx) = if wait && crate::user_code::may_wait() {
             let (tx, rx) = std::sync::mpsc::channel();
             (Some(tx), Some(rx))
@@ -205,7 +210,7 @@ impl<M: MappingTable> NodeShared<M> {
             (None, None)
         };
         self.tx
-            .send(NodeMsg::Control(c, reply))
+            .send((NodeMsg::Control(c, reply), hop))
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))?;
         match rx {
             Some(rx) => {
@@ -277,19 +282,19 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
         Ok(lock(&self.links).prev.remove(id).is_some())
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
-        self.send_from(ev, SourceId::UPSTREAM, Origin::Local)
+        self.send_from(ev, SourceId::UPSTREAM, Origin::Local, 0)
     }
-    fn send_from(&self, ev: InputEvent, source: SourceId, _origin: Origin) -> Result<()> {
-        self.tx.send(NodeMsg::Event(ev, source)).map_err(|_| anyhow!("node '{}' is closed", self.name))
+    fn send_from(&self, ev: InputEvent, source: SourceId, _origin: Origin, hop: Hop) -> Result<()> {
+        self.tx.send((NodeMsg::Event(ev, source), hop)).map_err(|_| anyhow!("node '{}' is closed", self.name))
     }
-    fn source_closing(&self, source: SourceId) {
-        let _ = self.tx.send(NodeMsg::SourceClosing(source));
+    fn source_closing(&self, source: SourceId, hop: Hop) {
+        let _ = self.tx.send((NodeMsg::SourceClosing(source), hop));
     }
-    fn source_gone(&self, source: SourceId) {
-        let _ = self.tx.send(NodeMsg::SourceGone(source));
+    fn source_gone(&self, source: SourceId, hop: Hop) {
+        let _ = self.tx.send((NodeMsg::SourceGone(source), hop));
     }
-    fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId) {
-        let _ = self.tx.send(NodeMsg::Handover(key, from, to));
+    fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId, hop: Hop) {
+        let _ = self.tx.send((NodeMsg::Handover(key, from, to), hop));
     }
     fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
         self.next_links()
@@ -325,7 +330,7 @@ impl<M: MappingTable> ControlTarget for NodeShared<M> {
         self.name.clone()
     }
     fn request(&self, c: Control, reply: Option<Reply>) -> bool {
-        self.tx.send(NodeMsg::Control(c, reply)).is_ok()
+        self.tx.send((NodeMsg::Control(c, reply), 0)).is_ok()
     }
     fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
@@ -413,21 +418,21 @@ pub trait NodeCore: Send + 'static {
     fn recover(&mut self) {}
 }
 
-pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Receiver<NodeMsg>, core: C) {
+pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Receiver<(NodeMsg, Hop)>, core: C) {
     let weak = Arc::downgrade(shared);
     crate::python::get_runtime().spawn(async move {
         let mut runner = NodeRunner::new(core);
-        while let Some((msg, token)) = rx.recv().await {
+        while let Some(((msg, hop), token)) = rx.recv().await {
             let Some(shared) = weak.upgrade() else { break };
-            runner.process(&shared, msg).await;
+            runner.process(&shared, msg, hop).await;
             drop(shared);
             drop(token);
         }
     });
 }
 
-/// What the node task does with each message: handle it, send the output (and source notifications) downstream,
-/// publish the state and reply to control messages. Separate from the task loop so the CPU benchmark
+/// What the node task does with each message: enforce the hop limit (see [`crate::hops`]), handle it, send the output
+/// (and source notifications) downstream with the next hop count, publish the state and reply to control messages. Separate from the task loop so the CPU benchmark
 /// (`node::bench`) runs exactly this code.
 pub(crate) struct NodeRunner<C> {
     pub core: C,
@@ -439,14 +444,29 @@ impl<C: NodeCore> NodeRunner<C> {
         Self { core, seq: 0 }
     }
 
-    pub async fn process(&mut self, shared: &Arc<NodeShared<C::Table>>, msg: NodeMsg) {
+    pub async fn process(&mut self, shared: &Arc<NodeShared<C::Table>>, msg: NodeMsg, hop: Hop) {
         let core = &mut self.core;
         let name = &shared.name;
-        let (msg, reply) = match msg {
+        let (mut msg, reply) = match msg {
             NodeMsg::Control(c, reply) => (NodeMsg::Control(c, None), reply),
             m => (m, None),
         };
-        let changes_state = core.changes_state(&msg);
+        // the hop limit: one relaxed load and a compare per message; everything else only near the limit
+        let max = crate::hops::max_hops();
+        let mut dropped = false;
+        if crate::hops::near_limit(hop, max) {
+            if hop >= max {
+                let (keep, report) = over_limit(&mut msg);
+                dropped = !keep;
+                if let Some(what) = report {
+                    crate::hops::report_loop(shared.id, C::KIND, name, what, hop);
+                }
+            } else {
+                crate::hops::record(name, hop);
+            }
+        }
+        core.emitter().hop = hop;
+        let changes_state = !dropped && core.changes_state(&msg);
         let gone = match &msg {
             NodeMsg::SourceGone(src) => Some(*src),
             _ => None,
@@ -463,12 +483,18 @@ impl<C: NodeCore> NodeRunner<C> {
                 if matches!(msg, NodeMsg::Event(_, SourceId::SCRIPT)) {
                     core.emitter().note(|| "sent with send()".to_string());
                 }
+                if crate::hops::near_limit(hop, max) {
+                    core.emitter().note(|| format!("hop {hop} of max_hops={max}"));
+                }
+                if dropped {
+                    core.emitter().note(|| "dropped: hop limit reached (map2.LoopError)".to_string());
+                }
             }
             traced
         } else {
             None
         };
-        let res = AssertUnwindSafe(core.handle(shared, msg)).catch_unwind().await;
+        let res = if dropped { Ok(()) } else { AssertUnwindSafe(core.handle(shared, msg)).catch_unwind().await };
         let panicked = res.is_err();
         if let Err(panic) = res {
             shared.stats.record_panic();
@@ -491,23 +517,24 @@ impl<C: NodeCore> NodeRunner<C> {
             // before the output is sent, so this line usually precedes the downstream nodes' lines
             crate::trace::emit(crate::trace::node_line(C::KIND, name, &input, &t));
         }
-        shared.flush(core.output());
+        let next_hop = hop.saturating_add(1);
+        shared.flush(core.output(), next_hop);
         if let Some(src) = closing {
             // ahead of the synthetic releases this node emits for the source: tell downstream
             for n in shared.next_links() {
-                n.source_closing(src);
+                n.source_closing(src, next_hop);
             }
         }
         for (key, from, to) in core.take_handovers() {
             // after the output, before the SourceGone below: downstream moves its hold first
             for n in shared.next_links() {
-                n.handover(key, from, to);
+                n.handover(key, from, to, next_hop);
             }
         }
         if let Some(src) = gone {
             // after this node released what the source held: tell downstream
             for n in shared.next_links() {
-                n.source_gone(src);
+                n.source_gone(src, next_hop);
             }
         }
         self.seq += 1;
@@ -518,6 +545,37 @@ impl<C: NodeCore> NodeRunner<C> {
         if let Some(reply) = reply {
             let _ = reply.send(());
         }
+    }
+}
+
+/// A message at the hop limit: whether to handle it anyway (possibly trimmed) and what to report as dropped.
+/// Key releases and node-internal messages are always handled, so nothing stays stuck; key presses and repeats,
+/// other events and output requests (`press()`, `tap()`, the presses of `send_after()`) are dropped. SYN/MSC events
+/// are dropped silently.
+fn over_limit(msg: &mut NodeMsg) -> (bool, Option<String>) {
+    let key = |k: &Key| format!("'{}'", k.canonical_name());
+    match msg {
+        NodeMsg::Event(InputEvent::Raw(ev), _) => match Key::from_key_event(&ev.event_code) {
+            Some(_) if ev.value == 0 => (true, None),
+            Some(k) => (false, Some(format!("{} ({})", key(&k), if ev.value == 1 { "press" } else { "repeat" }))),
+            None if crate::trace::is_noise(ev) => (false, None),
+            None => (false, Some(format!("event {}", crate::testing::notation::render_one(ev)))),
+        },
+        NodeMsg::Control(c, _) => match c {
+            Control::Press(k, _) => (false, Some(format!("press({})", key(k)))),
+            Control::Tap(k, _) => (false, Some(format!("tap({})", key(k)))),
+            Control::EmitSeq(seq) => {
+                // releases go out, so `{x up}` still ends an earlier `{x down}`
+                let first = seq.iter().find(|a| a.value != 0).map(|a| key(&a.key));
+                seq.retain(|a| a.value == 0);
+                let report = first.map(|k| format!("send_after() of {k}"));
+                (!seq.is_empty(), report)
+            }
+            Control::Release(_) | Control::Reset | Control::ReleaseAll | Control::Sync | Control::Timer(_) => {
+                (true, None)
+            }
+        },
+        NodeMsg::SourceGone(_) | NodeMsg::SourceClosing(_) | NodeMsg::Handover(..) => (true, None),
     }
 }
 
@@ -556,12 +614,13 @@ fn trace_input(msg: &NodeMsg) -> Option<(String, bool)> {
     })
 }
 
-/// Starts a node timer: after `delay` (on the map2 clock), `Control::Timer(id)` is queued on the node.
-pub fn start_timer(tx: &Sender<NodeMsg>, delay: Duration, id: u64) -> tokio::task::JoinHandle<()> {
+/// Starts a node timer: after `delay` (on the map2 clock), `Control::Timer(id)` is queued on the node with hop count
+/// `hop` (the hop of the message that started it: delayed output counts as output of that message).
+pub fn start_timer(tx: &Sender<(NodeMsg, Hop)>, delay: Duration, id: u64, hop: Hop) -> tokio::task::JoinHandle<()> {
     let tx = tx.clone();
     crate::testing::spawn(async move {
         crate::testing::sleep(delay).await;
-        let _ = tx.send(NodeMsg::Control(Control::Timer(id), None));
+        let _ = tx.send((NodeMsg::Control(Control::Timer(id), None), hop));
     })
 }
 
@@ -696,12 +755,13 @@ macro_rules! node_pymethods {
 
             /// Feed a key sequence into this node's input, as if it came from upstream (it goes through the
             /// mappings). Keys pressed this way are tracked separately and released by `reset()`.
-            pub fn send(&self, val: &str) -> PyResult<()> {
+            pub fn send(&self, py: Python, val: &str) -> PyResult<()> {
                 let actions = parse_key_sequence(val, Some(&self.link.transformer))
                     .map_err($crate::node::callback::parse_anyhow_to_py)?
                     .to_key_actions();
+                let hop = $crate::hops::start_hop(py);
                 for action in actions {
-                    self.link.inject(action.to_input_ev(), $crate::node::state::SourceId::SCRIPT)?;
+                    self.link.inject(action.to_input_ev(), $crate::node::state::SourceId::SCRIPT, hop)?;
                 }
                 Ok(())
             }
@@ -871,23 +931,23 @@ mod tests {
     fn flush_sends_every_event_to_every_destination_and_keeps_the_buffer() {
         let shared = node();
         let mut out = events(4);
-        shared.flush(&mut out); // no destinations: dropped
+        shared.flush(&mut out, 0); // no destinations: dropped
         assert!(out.is_empty());
         let (a, b) = (counter(), counter());
         shared.link_to(a.clone()).unwrap();
         out = events(4);
         let cap = out.capacity();
-        shared.flush(&mut out);
+        shared.flush(&mut out, 0);
         assert_eq!(a.1.load(Ordering::SeqCst), 4);
         assert!(out.is_empty() && out.capacity() == cap);
         shared.link_to(b.clone()).unwrap();
-        shared.flush(&mut events(3));
+        shared.flush(&mut events(3), 0);
         assert_eq!((a.1.load(Ordering::SeqCst), b.1.load(Ordering::SeqCst)), (7, 3));
         assert!(shared.unlink_to(a.id()).unwrap());
-        shared.flush(&mut events(2));
+        shared.flush(&mut events(2), 0);
         assert_eq!((a.1.load(Ordering::SeqCst), b.1.load(Ordering::SeqCst)), (7, 5));
         assert_eq!(shared.clear_next().len(), 1);
-        shared.flush(&mut events(2));
+        shared.flush(&mut events(2), 0);
         assert_eq!(b.1.load(Ordering::SeqCst), 5);
         assert!(shared.next_links().is_empty());
     }
@@ -907,7 +967,7 @@ mod tests {
                 let mut out = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
                     out.extend(events(2));
-                    shared.flush(&mut out);
+                    shared.flush(&mut out, 0);
                     flushed.fetch_add(2, Ordering::SeqCst);
                 }
             })

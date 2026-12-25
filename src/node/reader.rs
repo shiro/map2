@@ -111,8 +111,8 @@ fn call_handler(py: Python, handler: &Arc<PyObject>, device: &Py<DevicePy>, cont
 
 impl ReaderInner {
     /// `Reader.send()`: the reader is the sender, as if it were one more device.
-    fn send_all(&self, ev: InputEvent) {
-        self.next.load().send_all_from(ev, super::state::SourceId::UPSTREAM, Origin::Node(self.id));
+    fn send_all(&self, ev: InputEvent, hop: crate::hops::Hop) {
+        self.next.load().send_all_from(ev, super::state::SourceId::UPSTREAM, Origin::Node(self.id), hop);
     }
 
     fn device_objects(&self, py: Python) -> Vec<Py<DevicePy>> {
@@ -550,7 +550,7 @@ impl Reader {
 
     /// Sends a key sequence as if a device produced it. Raises `map2.ParseError` for an invalid sequence
     /// and `map2.NodeClosed` after `close()`.
-    pub fn send(&self, val: String) -> PyResult<()> {
+    pub fn send(&self, py: Python, val: String) -> PyResult<()> {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(crate::error::node_closed(format!("Reader '{}'", self.inner.name)));
         }
@@ -563,8 +563,9 @@ impl Reader {
             let input = crate::trace::render(&evs);
             crate::trace::emit(crate::trace::line("Reader", &self.inner.name, &input, None, &["send()".to_string()]));
         }
+        let hop = crate::hops::start_hop(py);
         for action in actions {
-            self.inner.send_all(InputEvent::Raw(action.to_input_ev()));
+            self.inner.send_all(InputEvent::Raw(action.to_input_ev()), hop);
         }
         Ok(())
     }

@@ -34,6 +34,7 @@ pub mod error;
 pub mod event;
 pub mod fast_hash;
 pub mod global;
+pub mod hops;
 pub mod key_defs;
 pub mod key_primitives;
 pub mod logging;

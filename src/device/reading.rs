@@ -203,13 +203,19 @@ impl KeyTracker {
 type Next = std::collections::HashMap<uuid::Uuid, Arc<dyn crate::node::LinkDst>>;
 
 /// Sends an event downstream on behalf of `source`, over the links of `link`.
-fn send_from(dst: &Arc<dyn crate::node::LinkDst>, ev: crate::event::InputEvent, source: SourceId, link: uuid::Uuid) {
-    let _ = dst.send_from(ev, source, crate::node::Origin::Device { link, source });
+fn send_from(
+    dst: &Arc<dyn crate::node::LinkDst>,
+    ev: crate::event::InputEvent,
+    source: SourceId,
+    link: uuid::Uuid,
+    hop: crate::hops::Hop,
+) {
+    let _ = dst.send_from(ev, source, crate::node::Origin::Device { link, source }, hop);
 }
 
 /// Tells a downstream node that `source` is gone (after its releases were sent).
 fn source_gone(dst: &Arc<dyn crate::node::LinkDst>, source: SourceId) {
-    dst.source_gone(source);
+    dst.source_gone(source, 0);
 }
 
 /// Where the result of a grab/ungrab goes: back to a waiting caller, or (requested from user code, which doesn't
@@ -247,9 +253,16 @@ fn report_in_background(what: &'static str, path: std::path::PathBuf, err: io::E
 }
 
 enum DevCtl {
-    Grab { immediately: bool, reply: Reply },
-    Ungrab { release: bool, reply: Reply },
-    Inject(Vec<EvdevInputEvent>),
+    Grab {
+        immediately: bool,
+        reply: Reply,
+    },
+    Ungrab {
+        release: bool,
+        reply: Reply,
+    },
+    /// events with the hop count they start at
+    Inject(Vec<EvdevInputEvent>, crate::hops::Hop),
 }
 
 /// State of one device connection, shared by its read task and its Python `Device` object.
@@ -325,13 +338,18 @@ impl DeviceShared {
 
     /// Sends an event to the device's links and the group's links.
     pub fn emit(&self, ev: EvdevInputEvent) {
+        self.emit_hop(ev, 0);
+    }
+
+    /// [`Self::emit`] with a hop count (`Device.send()` from a callback, see [`crate::hops`]).
+    fn emit_hop(&self, ev: EvdevInputEvent, hop: crate::hops::Hop) {
         let source = self.source;
-        self.for_each_dst(|dst, link| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source, link));
+        self.for_each_dst(|dst, link| send_from(dst, crate::event::InputEvent::Raw(ev.clone()), source, link, hop));
     }
 
     fn emit_source_closing(&self) {
         let source = self.source;
-        self.for_each_dst(|dst, _| dst.source_closing(source));
+        self.for_each_dst(|dst, _| dst.source_closing(source, 0));
     }
 
     /// Whether this device's events are traced: the filter of `map2.trace(nodes=...)` matches the Reader's name or
@@ -369,11 +387,17 @@ impl DeviceShared {
 
     /// Forwards events read from (or injected into) the device, dropping key events the tracker rejects
     /// (releases/repeats of keys pressed before map2 forwarded them).
-    fn forward(&self, tracker: &mut KeyTracker, events: Vec<EvdevInputEvent>, note: Option<&str>) {
+    fn forward(
+        &self,
+        tracker: &mut KeyTracker,
+        events: Vec<EvdevInputEvent>,
+        note: Option<&str>,
+        hop: crate::hops::Hop,
+    ) {
         if !self.traced() {
             for ev in events {
                 if tracker.filter(&ev) {
-                    self.emit(ev);
+                    self.emit_hop(ev, hop);
                 }
             }
             return;
@@ -393,7 +417,7 @@ impl DeviceShared {
             self.trace(&fwd, &notes);
         }
         for ev in fwd {
-            self.emit(ev);
+            self.emit_hop(ev, hop);
         }
     }
 
@@ -450,8 +474,8 @@ impl DeviceShared {
     }
 
     /// Injects events as if the device sent them.
-    pub fn inject(&self, events: Vec<EvdevInputEvent>) -> PyResult<()> {
-        let sent = lock(&self.ctl).as_ref().map(|c| c.send(DevCtl::Inject(events)).is_ok()).unwrap_or(false);
+    pub fn inject(&self, events: Vec<EvdevInputEvent>, hop: crate::hops::Hop) -> PyResult<()> {
+        let sent = lock(&self.ctl).as_ref().map(|c| c.send(DevCtl::Inject(events, hop)).is_ok()).unwrap_or(false);
         if sent { Ok(()) } else { Err(self.not_connected()) }
     }
 
@@ -555,7 +579,7 @@ pub fn spawn_device_task(
         let mut gate_rx = gate_rx;
         let gate_timeout = tokio::time::sleep(ON_CONNECT_TIMEOUT);
         tokio::pin!(gate_timeout);
-        let mut queued_inject: Vec<EvdevInputEvent> = Vec::new();
+        let mut queued_inject: Vec<(EvdevInputEvent, crate::hops::Hop)> = Vec::new();
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
         let mut idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
@@ -585,13 +609,15 @@ pub fn spawn_device_task(
                         }
                         gated = false;
                         idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
-                        for ev in std::mem::take(&mut queued_inject) {
+                        for (ev, hop) in std::mem::take(&mut queued_inject) {
                             if tracker.filter(&ev) {
-                                shared.emit(ev);
+                                shared.emit_hop(ev, hop);
                             }
                         }
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events))) if gated => queued_inject.extend(events),
+                    Step::Ctl(Some(DevCtl::Inject(events, hop))) if gated => {
+                        queued_inject.extend(events.into_iter().map(|ev| (ev, hop)))
+                    }
                     Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
                     Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
                         if grabbed {
@@ -627,7 +653,9 @@ pub fn spawn_device_task(
                         }
                         reply.send(&info, res);
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events))) => shared.forward(&mut tracker, events, Some("Device.send()")),
+                    Step::Ctl(Some(DevCtl::Inject(events, hop))) => {
+                        shared.forward(&mut tracker, events, Some("Device.send()"), hop)
+                    }
                     Step::IdleDeadline => {
                         let held = dev.pressed_keys();
                         crate::logging::warn(format!(
@@ -646,7 +674,7 @@ pub fn spawn_device_task(
                         shared.track(&events);
                         if waiting_idle {
                             if forward_while_waiting {
-                                shared.forward(&mut tracker, events, Some("grab requested, waiting for held keys to be released"));
+                                shared.forward(&mut tracker, events, Some("grab requested, waiting for held keys to be released"), 0);
                             } else if shared.traced() && !events.iter().all(crate::trace::is_noise) {
                                 shared.trace(
                                     &events,
@@ -664,7 +692,7 @@ pub fn spawn_device_task(
                             }
                             continue;
                         }
-                        shared.forward(&mut tracker, events, None);
+                        shared.forward(&mut tracker, events, None, 0);
                     }
                     Step::Read(Err(err)) if err.raw_os_error() == Some(libc::ENODEV) => break EndReason::Gone,
                     Step::Read(Err(err)) => break EndReason::Error(err),

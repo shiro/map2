@@ -23,6 +23,10 @@ struct PyKey {
 /// Sets global defaults for nodes created afterwards: the XKB keyboard `model`, `layout`,
 /// `variant` and `options` (all `str`; `variant`/`options` may be `None` to clear them).
 /// The combination is validated right away (`ValueError` for an unknown layout).
+///
+/// `max_hops` (int >= 1, default 64; `None` restores the default) is the loop limit, applied right away to every
+/// node: an event that passed through this many nodes (counting events sent by callbacks as continuing the event
+/// that triggered them) is dropped and reported as `map2.LoopError` (see [`crate::hops`]).
 #[pyfunction]
 #[pyo3(signature = (**options))]
 fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
@@ -30,7 +34,34 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         Some(py_dict) => py_dict.extract()?,
         None => HashMap::new(),
     };
-    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options"], "default")?;
+    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options", "max_hops"], "default")?;
+    // validated first, applied once everything else succeeded
+    let max_hops: Option<Option<u32>> = match options.get("max_hops") {
+        None => None,
+        Some(v) => Some(if v.is_none() {
+            None
+        } else {
+            let int = if v.downcast::<pyo3::types::PyBool>().is_ok() { None } else { v.extract::<i64>().ok() };
+            match int {
+                Some(n) if (1..=i64::from(u32::MAX)).contains(&n) => Some(n as u32),
+                Some(_) => {
+                    return Err(PyValueError::new_err("max_hops must be an int >= 1 (or None for the default, 64)"));
+                }
+                None => {
+                    return Err(PyTypeError::new_err(format!(
+                        "max_hops must be an int, not {}",
+                        crate::conversions::get_py_type(v)
+                    )));
+                }
+            }
+        }),
+    };
+    if let Some(max) = max_hops
+        && options.len() == 1
+    {
+        crate::hops::set_max_hops(max);
+        return Ok(());
+    }
 
     let string =
         |key: &str| -> PyResult<Option<String>> { crate::conversions::extract_with_error::<String>(&options, key) };
@@ -62,6 +93,9 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         .get(&params)
         .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
     *global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap_or_else(|e| e.into_inner()) = params;
+    if let Some(max) = max_hops {
+        crate::hops::set_max_hops(max);
+    }
     Ok(())
 }
 

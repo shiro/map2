@@ -46,6 +46,7 @@ __all__ = [
     "DeviceNotFound",
     "DevicePermissionError",
     "Error",
+    "LoopError",
     "Mapper",
     "ModifierMapper",
     "NodeClosed",
@@ -311,21 +312,40 @@ class NodeClosed(Error, RuntimeError):
     ``Window.on()``/``off()`` after :meth:`Window.close`.
     """
 
+class LoopError(Error):
+    """An event went around a loop until the hop limit (``map2.default(max_hops=...)``, 64) and was dropped.
+
+    Linked nodes, or callbacks sending keys, kept passing it around. Never raised by a call: reported in the
+    background like a callback error (:func:`on_error` gets ``ctx`` with ``context`` and ``node``), once per
+    burst. The message names the key, the node that dropped it and the last nodes it went through.
+    """
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Module functions
 
-def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ...) -> None:
-    """Set the default XKB keyboard layout used by nodes created afterwards without explicit layout options.
+def default(
+    *,
+    model: str = ...,
+    layout: str = ...,
+    variant: str | None = ...,
+    options: str | None = ...,
+    max_hops: int | None = ...,
+) -> None:
+    """Set global defaults: the XKB keyboard layout used by nodes created afterwards without explicit
+    layout options, and the loop limit.
 
     Args:
         model: XKB model, e.g. ``"pc105"``.
         layout: XKB layout, e.g. ``"us"`` or ``"de"``.
         variant: XKB variant, e.g. ``"dvorak"``, or None.
         options: XKB options, e.g. ``"caps:escape"``, or None.
+        max_hops: Loop limit (>= 1, default 64; None restores it), applied right away: an event that went
+            through this many nodes (keys sent by a callback continue the count of the key that called it)
+            is dropped and reported as :class:`LoopError`.
 
     Raises:
-        TypeError: Unknown keyword argument or a value that isn't a ``str``.
-        ValueError: The resulting layout doesn't exist (checked right away).
+        TypeError: Unknown keyword argument or a value of the wrong type.
+        ValueError: The resulting layout doesn't exist (checked right away), or ``max_hops`` < 1.
     """
 
 def link(chain: Sequence[Node]) -> None:

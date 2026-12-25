@@ -10,7 +10,8 @@
 //! │   └── map2.DeviceDisconnected
 //! ├── map2.BackendUnavailable(Error, RuntimeError)
 //! ├── map2.NodeClosed(Error, RuntimeError)
-//! └── map2.Timeout(Error, TimeoutError)
+//! ├── map2.Timeout(Error, TimeoutError)
+//! └── map2.LoopError(Error)
 //! ```
 //!
 //! pyo3's `create_exception!` supports a single base only, so the classes are defined in Python
@@ -92,8 +93,14 @@ class Timeout(Error, TimeoutError):
     """A call that waits for map2 (``reset()``, ``sync()``, ``flush()``, ...) didn't finish within its timeout."""
 
 
+class LoopError(Error):
+    """An event went around a loop (linked nodes, or a callback sending into its own node) until it reached the hop
+    limit (``map2.default(max_hops=...)``) and was dropped. Reported through ``map2.on_error`` / logging, never raised
+    by a call."""
+
+
 for _cls in (Error, ParseError, DeviceError, DeviceNotFound, DevicePermissionError, DeviceBusy,
-             DeviceDisconnected, BackendUnavailable, NodeClosed, Timeout):
+             DeviceDisconnected, BackendUnavailable, NodeClosed, Timeout, LoopError):
     _cls.__module__ = "map2"
 del _cls
 "#;
@@ -111,10 +118,11 @@ pub enum Map2Exc {
     BackendUnavailable,
     NodeClosed,
     Timeout,
+    LoopError,
 }
 
 impl Map2Exc {
-    pub const ALL: [Map2Exc; 10] = [
+    pub const ALL: [Map2Exc; 11] = [
         Map2Exc::Error,
         Map2Exc::ParseError,
         Map2Exc::DeviceError,
@@ -125,6 +133,7 @@ impl Map2Exc {
         Map2Exc::BackendUnavailable,
         Map2Exc::NodeClosed,
         Map2Exc::Timeout,
+        Map2Exc::LoopError,
     ];
 
     pub fn name(self) -> &'static str {
@@ -139,6 +148,7 @@ impl Map2Exc {
             Map2Exc::BackendUnavailable => "BackendUnavailable",
             Map2Exc::NodeClosed => "NodeClosed",
             Map2Exc::Timeout => "Timeout",
+            Map2Exc::LoopError => "LoopError",
         }
     }
 

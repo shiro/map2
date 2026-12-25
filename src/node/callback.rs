@@ -149,6 +149,9 @@ pub struct CallInfo {
     pub value: Option<i32>,
     /// extra `ctx` entries (string values)
     pub extra: Vec<(&'static str, String)>,
+    /// hop count of the event the callback runs for: events the callback injects start at `hop + 1` (see
+    /// [`crate::hops`])
+    pub hop: crate::hops::Hop,
 }
 
 impl CallInfo {
@@ -228,7 +231,7 @@ pub enum Called {
 /// Runs as user code: map2 calls made by the callback don't wait (see [`crate::user_code`]). A returned coroutine is
 /// scheduled on the asyncio loop: await the receiver for its result.
 pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &Arc<XKBTransformer>) -> Called {
-    let _scope = crate::user_code::enter(|| info.describe());
+    let _scope = crate::user_code::enter_event(|| info.describe(), info.hop.saturating_add(1));
     Python::with_gil(|py| {
         let result = (|| -> PyResult<Called> {
             let all: [PyObject; 2] = [

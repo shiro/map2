@@ -121,7 +121,7 @@ impl ChordCore {
     fn start_timer(&mut self, shared: &Arc<ChordMapperLink>) {
         self.timer_id += 1;
         self.timer_running = true;
-        start_timer(&shared.tx, self.timeout, self.timer_id);
+        start_timer(&shared.tx, self.timeout, self.timer_id, self.emitter.hop);
     }
 
     /// Pending keys become ordinary held keys (pressed downstream); the stack is cleared.
@@ -142,13 +142,15 @@ impl ChordCore {
     }
 
     async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &'static str) {
-        shared.flush(self.emitter.output_mut());
+        let hop = self.emitter.hop;
+        shared.flush(self.emitter.output_mut(), hop.saturating_add(1));
         let info = CallInfo {
             node_name: shared.name.clone(),
             key: name.to_string(),
             state,
             value: None,
             extra: vec![("chord", name.to_string())],
+            hop,
         };
         if let CallbackReturn::Seq(seq) = callback::call(cb.clone(), info, shared.transformer.clone()).await {
             self.emitter.emit_seq(&seq);

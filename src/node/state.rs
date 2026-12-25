@@ -259,6 +259,9 @@ pub struct Emitter {
     /// the source being handled: new holders are attributed to it and non-key events are tagged with it. Set it to
     /// the input event's source before handling it, and to [`SourceId::SCRIPT`] for control messages.
     pub source: SourceId,
+    /// hop count of the message being handled (set by the node shell, see [`crate::hops`]): output flushed while
+    /// handling it carries `hop + 1`, timers started for it and callbacks called for it inherit it
+    pub hop: crate::hops::Hop,
     /// set by the node shell while a message is handled with tracing on (`map2.trace()`): collects the output
     /// taken (including output flushed before a callback) and notes on what the node did
     pub trace: Option<Box<crate::trace::NodeTrace>>,

@@ -566,14 +566,15 @@ impl DevicePy {
     }
 
     /// Injects a key sequence as if this device sent it.
-    fn send(&self, val: String) -> PyResult<()> {
+    fn send(&self, py: Python, val: String) -> PyResult<()> {
         let transformer = crate::xkb_transformer_registry::XKB_TRANSFORMER_REGISTRY
             .get(&crate::xkb_transformer_registry::TransformerParams::new(None, None, None, None))
             .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
         let actions = crate::parse_key_sequence(val.as_str(), Some(&transformer))
             .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();
-        self.shared().inject(actions.into_iter().map(|a| a.to_input_ev()).collect())
+        let hop = crate::hops::start_hop(py);
+        self.shared().inject(actions.into_iter().map(|a| a.to_input_ev()).collect(), hop)
     }
 
     /// Links this device to `node`: its events also go there.

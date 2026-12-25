@@ -1,3 +1,4 @@
+use crate::hops::Hop;
 use crate::python::*;
 use crate::*;
 
@@ -187,18 +188,19 @@ pub trait LinkDst: Send + Sync {
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>>;
     fn prev(&self) -> Vec<Arc<dyn LinkSrc>>;
     /// Sends an event on behalf of `source` (a device connection, see `crate::device::sources`), sent by
-    /// `origin`. Nodes that track per-source or per-sender state override this; the default ignores both.
-    fn send_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) -> Result<()> {
-        let _ = (source, origin);
+    /// `origin`, with hop count `hop` (see [`crate::hops`]). Nodes that track per-source or per-sender state
+    /// override this; the default ignores all three.
+    fn send_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop) -> Result<()> {
+        let _ = (source, origin, hop);
         self.send(ev)
     }
     /// `source` is about to end: the key releases sent next are synthetic. Default: nothing to do.
-    fn source_closing(&self, source: crate::node::state::SourceId) {
-        let _ = source;
+    fn source_closing(&self, source: crate::node::state::SourceId, hop: Hop) {
+        let _ = (source, hop);
     }
     /// `source` is gone; its synthetic releases were already sent. Default: nothing to forget.
-    fn source_gone(&self, source: crate::node::state::SourceId) {
-        let _ = source;
+    fn source_gone(&self, source: crate::node::state::SourceId, hop: Hop) {
+        let _ = (source, hop);
     }
     /// `key` (sent tagged `from`) is now held for `to`; not a press. Sent before `source_gone(from)`. Default: ignore.
     fn handover(
@@ -206,8 +208,9 @@ pub trait LinkDst: Send + Sync {
         key: crate::key_primitives::Key,
         from: crate::node::state::SourceId,
         to: crate::node::state::SourceId,
+        hop: Hop,
     ) {
-        let _ = (key, from, to);
+        let _ = (key, from, to, hop);
     }
     /// The nodes this node sends to (used for cycle detection). Nodes that are also sources must override it.
     fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
@@ -263,7 +266,7 @@ impl LinkDstExt for Arc<dyn LinkDst> {
 
 pub trait SubscriberHashmapExt {
     fn send_all(&self, ev: InputEvent);
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin);
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop);
 }
 
 impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
@@ -272,16 +275,16 @@ impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
             let _ = link.send(ev.clone());
         });
     }
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) {
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop) {
         self.values().for_each(|link| {
-            let _ = link.send_from(ev.clone(), source, origin);
+            let _ = link.send_from(ev.clone(), source, origin, hop);
         });
     }
 }
 
 pub trait SubscriberVecExt {
     fn send_all(&self, ev: InputEvent);
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin);
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop);
 }
 
 impl SubscriberVecExt for Vec<Arc<dyn LinkDst>> {
@@ -290,9 +293,9 @@ impl SubscriberVecExt for Vec<Arc<dyn LinkDst>> {
             let _ = link.send(ev.clone());
         });
     }
-    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin) {
+    fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop) {
         self.iter().for_each(|link| {
-            let _ = link.send_from(ev.clone(), source, origin);
+            let _ = link.send_from(ev.clone(), source, origin, hop);
         });
     }
 }

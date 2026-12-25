@@ -72,7 +72,8 @@ impl MapperCore {
                     self.engine.emitter.passthrough_other(ev);
                     return;
                 };
-                shared.flush(self.engine.emitter.output_mut());
+                let hop = self.engine.emitter.hop;
+                shared.flush(self.engine.emitter.output_mut(), hop.saturating_add(1));
                 let info = CallInfo {
                     node_name: shared.name.clone(),
                     key: format!("{:?}", ev.event_code)
@@ -83,6 +84,7 @@ impl MapperCore {
                     state: "",
                     value: Some(ev.value),
                     extra: vec![],
+                    hop,
                 };
                 let ret = callback::call(handler, info, shared.transformer.clone()).await;
                 self.engine.emitter.note(|| {

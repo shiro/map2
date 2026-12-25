@@ -542,8 +542,11 @@ impl AsyncJob {
 
 #[pymethods]
 impl AsyncJob {
-    fn started(&self) {
+    /// Called by `_run_job` in the coroutine's task right before it runs the coroutine.
+    fn started(&self, py: Python) {
         self.started.store(true, Ordering::SeqCst);
+        // events the coroutine (and tasks / to_thread calls it starts) injects continue the event's hop count
+        crate::hops::set_async_context(py, self.info.hop.saturating_add(1));
     }
 
     fn done(&self, py: Python, result: &Bound<PyAny>) {

@@ -132,7 +132,8 @@ impl ModifierMapperCore {
                 KeyActionWithMods::new(dst.key, 0, dst.modifiers),
             ]),
             RuntimeAction::PythonCallback(cb) => {
-                shared.flush(self.engine.emitter.output_mut());
+                let hop = self.engine.emitter.hop;
+                shared.flush(self.engine.emitter.output_mut(), hop.saturating_add(1));
                 let info = CallInfo {
                     node_name: shared.name.clone(),
                     key: callback_key_name(
@@ -143,6 +144,7 @@ impl ModifierMapperCore {
                     state: state_name(value),
                     value: None,
                     extra: vec![],
+                    hop,
                 };
                 match callback::call(cb, info, shared.transformer.clone()).await {
                     CallbackReturn::Seq(seq) => self.engine.emitter.emit_seq(&seq),
@@ -169,7 +171,7 @@ impl ModifierMapperCore {
                 if let (Some(_), Some(delay), false) = (self.hold, self.hold_after, self.holding) {
                     self.timer_id += 1;
                     self.hold_timer = Some(self.timer_id);
-                    start_timer(&shared.tx, delay, self.timer_id);
+                    start_timer(&shared.tx, delay, self.timer_id, self.engine.emitter.hop);
                 }
                 let action = lock(&shared.table)
                     .mappings
@@ -204,7 +206,7 @@ impl ModifierMapperCore {
                             self.engine.emitter.press(HolderId::Detached, self.trigger);
                             self.tap_key_held = true;
                             self.timer_id += 1;
-                            start_timer(&shared.tx, TAP_HOLD, self.timer_id);
+                            start_timer(&shared.tx, TAP_HOLD, self.timer_id, self.engine.emitter.hop);
                         }
                     }
                 }

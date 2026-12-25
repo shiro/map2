@@ -741,15 +741,15 @@ impl LinkDst for WriterLink {
         Ok(removed)
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
-        self.send_from(ev, SourceId::UPSTREAM, Origin::Local)
+        self.send_from(ev, SourceId::UPSTREAM, Origin::Local, 0)
     }
-    fn send_from(&self, ev: InputEvent, _source: SourceId, origin: Origin) -> Result<()> {
+    fn send_from(&self, ev: InputEvent, _source: SourceId, origin: Origin, _hop: crate::hops::Hop) -> Result<()> {
         self.shared
             .tx
             .send(WriterMsg::Event(ev, origin))
             .map_err(|_| anyhow!("Writer '{}' is closed", self.shared.name))
     }
-    fn source_gone(&self, source: SourceId) {
+    fn source_gone(&self, source: SourceId, _hop: crate::hops::Hop) {
         // [T] quiet: a closed writer has nothing left to release
         let _ = self.shared.tx.send_quiet(WriterMsg::SourceGone(source));
     }

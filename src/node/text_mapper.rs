@@ -184,7 +184,12 @@ impl TextCore {
                 // processing input meanwhile (a timer, not a sleep)
                 self.timer_id += 1;
                 self.pending_callbacks.push_back((self.timer_id, cb, mapping.text.clone(), self.emitter.source));
-                super::shell::start_timer(&shared.tx, Duration::from_millis(10 * len as u64), self.timer_id);
+                super::shell::start_timer(
+                    &shared.tx,
+                    Duration::from_millis(10 * len as u64),
+                    self.timer_id,
+                    self.emitter.hop,
+                );
             }
             RuntimeAction::Hold(dst) => self.emitter.emit_seq(&[
                 KeyActionWithMods::new(dst.key, 1, dst.modifiers),
@@ -201,7 +206,8 @@ impl TextCore {
         // callbacks run in order: anything scheduled earlier runs first
         let due: Vec<_> = self.pending_callbacks.drain(..=pos).collect();
         for (_, cb, text, src) in due {
-            shared.flush(self.emitter.output_mut());
+            let hop = self.emitter.hop;
+            shared.flush(self.emitter.output_mut(), hop.saturating_add(1));
             self.emitter.source = src;
             let info = CallInfo {
                 node_name: shared.name.clone(),
@@ -209,6 +215,7 @@ impl TextCore {
                 state: "down",
                 value: None,
                 extra: vec![("text", text)],
+                hop,
             };
             if let CallbackReturn::Seq(seq) = callback::call(cb, info, shared.transformer.clone()).await {
                 self.emitter.emit_seq(&seq);
