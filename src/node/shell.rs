@@ -296,9 +296,6 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
     fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId, hop: Hop) {
         let _ = self.tx.send((NodeMsg::Handover(key, from, to), hop));
     }
-    fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
-        self.next_links()
-    }
     fn py_object(&self) -> Arc<PyObject> {
         Arc::new(Python::with_gil(|py| self.handle(py)))
     }
@@ -687,7 +684,7 @@ macro_rules! node_pymethods {
         impl $ty {
             $($extra)*
 
-            /// Link this node's output to `target`. Raises ValueError if that would create a cycle.
+            /// Link this node's output to `target`. Cycles are allowed (see `map2.default(max_hops=...)`).
             pub fn link_to(&self, target: &Bound<PyAny>) -> PyResult<()> {
                 (self.link.clone() as Arc<dyn LinkSrc>).py_link_to(target)
             }
@@ -702,7 +699,7 @@ macro_rules! node_pymethods {
                 (self.link.clone() as Arc<dyn LinkSrc>).py_unlink_to_all();
             }
 
-            /// Link `target`'s output to this node (same as `target.link_to(self)`). Raises ValueError for cycles.
+            /// Link `target`'s output to this node (same as `target.link_to(self)`).
             pub fn link_from(&self, target: &Bound<PyAny>) -> PyResult<()> {
                 (self.link.clone() as Arc<dyn LinkDst>).py_link_from(target)
             }

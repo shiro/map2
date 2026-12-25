@@ -16,7 +16,7 @@ pub use parsing::*;
 pub use anyhow::{Result, anyhow};
 pub use evdev_rs::InputEvent as EvdevInputEvent;
 use evdev_rs::enums::EventCode;
-use nom::lib::std::collections::{HashMap, HashSet};
+use nom::lib::std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::error::*;

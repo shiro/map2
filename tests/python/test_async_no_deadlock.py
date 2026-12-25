@@ -184,10 +184,8 @@ def test_two_chained_async_mappers_calling_each_other():
 
 
 def test_feedback_between_async_callbacks_terminates():
-    """Graphs can't have cycles; coroutines sending keys back and forth are bounded by the script."""
+    """Coroutines sending keys back and forth, bounded by the script (the hop limit isn't reached)."""
     a, b = map2.Mapper(name="a"), map2.Mapper(name="b")
-    with pytest.raises(ValueError):
-        map2.link([a, b, a])
     rounds = []
 
     async def ping(key, state):

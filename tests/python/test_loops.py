@@ -1,11 +1,13 @@
-"""The hop limit (``map2.default(max_hops=...)``, ``map2.LoopError``).
+"""Cycles in the node graph and the hop limit (``map2.default(max_hops=...)``, ``map2.LoopError``).
 
-Every event carries a hop count (+1 per node, events sent from a callback continue the count of the event that
-triggered it) and a node drops events that reached the limit, reporting ``LoopError`` once per burst. Key releases are never dropped, so nothing stays stuck. Every test has a hard timeout and checks
+Links may form cycles; every event carries a hop count (+1 per node, events sent from a callback continue the
+count of the event that triggered it) and a node drops events that reached the limit, reporting ``LoopError``
+once per burst. Key releases are never dropped, so nothing stays stuck. Every test has a hard timeout and checks
 wall times: a loop the limit didn't stop would hang or take long.
 """
 
 import asyncio
+import logging
 import threading
 import time
 
@@ -49,6 +51,134 @@ def held_after(events):
             assert s[1:] in down, f"release without press: {s}"
             down.discard(s[1:])
     return down
+
+
+def tapper(m, src, dst):
+    """`src` typed (down+up) makes `m` type `dst` once, on the release: one tap in, one tap out (a linear loop)."""
+    m.nop(f"{src} down")
+    m.map(f"{src} up", dst)
+
+
+# --- loops that end on their own -------------------------------------------------------------------------------
+
+def test_remap_loop_terminates_before_the_limit():
+    """1 -> 2 (a) -> 3 (b) -> 4 (a) ... -> 9 (b), 9 is dropped by a: 9 hops, no error, every key released."""
+    a, b, w = map2.Mapper(name="a"), map2.Mapper(name="b"), map2.Writer(name="w")
+    map2.link([a, b, a])
+    b.link_to(w)
+    for src in "1357":
+        a.map(src, str(int(src) + 1))
+    for src in "2468":
+        b.map(src, str(int(src) + 1))
+    a.nop("9")
+    assert wall(lambda: (t.push(a, "+1"), t.settle(), t.push(a, "-1"), t.settle())) < 2
+    assert t.drain(w) == "+3 +5 +7 +9 -3 -5 -7 -9"
+    assert a.output_keys == frozenset() and b.output_keys == frozenset()
+
+
+def test_held_key_in_a_forwarding_cycle_stops_at_the_duplicate_press():
+    """A self-linked node that forwards a held key sees it again as a press it already holds: ignored."""
+    m, w = map2.Mapper(name="m"), map2.Writer(name="w")
+    m.link_to(m)
+    m.link_to(w)
+    t.push(m, "+q")
+    assert loop_errors() == [] and t.drain(w) == "+q"
+    # the release goes around as a release of a key the node no longer holds: ignored
+    t.push(m, "-q")
+    assert loop_errors() == [] and t.drain(w) == "-q"
+
+
+def test_tapped_key_in_a_forwarding_cycle_is_cut():
+    """A tap that arrives as one burst goes around a forwarding cycle until the limit: one report."""
+    m, w = map2.Mapper(name="m"), map2.Writer(name="w")
+    m.link_to(m)
+    m.link_to(w)
+    errs = []
+    assert wall(lambda: (t.push(m, "+q -q"), errs.extend(loop_errors()))) < 3
+    assert len(errs) == 1 and "'q' (press)" in str(errs[0])
+    out = t.drain(w)
+    assert len(out) >= 2 and held_after(out) == set()
+
+
+# --- endless loops are cut at the limit -------------------------------------------------------------------------
+
+def test_self_link_loop_is_cut():
+    m, w = map2.Mapper(name="m"), map2.Writer(name="w")
+    m.link_to(m)
+    m.link_to(w)
+    tapper(m, "a", "b")
+    tapper(m, "b", "a")
+    errs = []
+    took = wall(lambda: (t.push(m, "+a -a"), errs.extend(loop_errors())))
+    assert took < 3
+    assert len(errs) == 1, [str(e) for e in errs]
+    msg = str(errs[0])
+    assert "Mapper 'm'" in msg and "64" in msg and "'m' -> 'm'" in msg
+    out = t.drain(w)
+    # one tap per hop up to the limit
+    assert 60 <= len(out) // 2 <= 66 and held_after(out) == set()
+    assert m.output_keys == frozenset() and m.pressed_keys == frozenset()
+
+
+def test_three_node_cycle_is_cut_and_the_nodes_keep_working():
+    a, b, c = map2.Mapper(name="ca"), map2.Mapper(name="cb"), map2.Mapper(name="cc")
+    w = map2.Writer(name="w")
+    map2.link([a, b, c, a])
+    c.link_to(w)
+    tapper(a, "a", "b")
+    tapper(b, "b", "c")
+    tapper(c, "c", "a")
+    a.map("x", "y")
+    b.map("y", "z")
+    c.nop("z")
+    errs = []
+    assert wall(lambda: (t.push(a, "+a -a"), errs.extend(loop_errors()))) < 3
+    assert len(errs) == 1
+    msg = str(errs[0])
+    assert "'a'" in msg or "'b'" in msg or "'c'" in msg
+    # the last nodes, in cycle order
+    assert any(p in msg for p in ("'ca' -> 'cb' -> 'cc'", "'cb' -> 'cc' -> 'ca'", "'cc' -> 'ca' -> 'cb'")), msg
+    assert held_after(t.drain(w)) == set()
+    # the nodes keep working: x -> y -> z, which c drops (c's output reaches the writer, so nothing does)
+    b.link_to(w)
+    t.push(a, "+x -x")
+    assert loop_errors() == []
+    assert t.drain(w) == "+z -z"
+    for n in (a, b, c):
+        assert n.output_keys == frozenset() and n.pressed_keys == frozenset()
+
+
+def test_a_new_burst_is_reported_again():
+    m, w = map2.Mapper(name="m"), map2.Writer(name="w")
+    m.link_to(m)
+    m.link_to(w)
+    tapper(m, "a", "b")
+    tapper(m, "b", "a")
+    t.push(m, "+a -a +a -a")
+    assert len(loop_errors()) == 1, "one burst, one report"
+    time.sleep(0.6)
+    t.push(m, "+a -a")
+    assert len(loop_errors()) == 1
+
+
+@pytest.mark.map2_session(errors="default")
+def test_on_error_gets_loop_error():
+    """With the production error policy the error goes through map2.on_error, with the node in ctx."""
+    m = map2.Mapper(name="m")
+    m.link_to(m)
+    tapper(m, "a", "b")
+    tapper(m, "b", "a")
+    got = []
+    map2.on_error(lambda exc, ctx: got.append((exc, ctx)))
+    try:
+        t.push(m, "+a -a")
+        t.settle()
+    finally:
+        map2.on_error(None)
+    assert len(got) == 1
+    exc, ctx = got[0]
+    assert isinstance(exc, map2.LoopError) and isinstance(exc, map2.Error)
+    assert ctx["node"] == "m" and ctx["context"] == "Mapper 'm'"
 
 
 # --- callbacks continue the hop count ---------------------------------------------------------------------------
@@ -186,6 +316,45 @@ def test_sends_in_one_callback_start_at_the_same_hop():
 
 # --- the limit --------------------------------------------------------------------------------------------------
 
+def test_limit_change():
+    def graph():
+        a, b, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+        map2.link([a, b, a])
+        b.link_to(w)
+        for src in "1357":
+            a.map(src, str(int(src) + 1))
+        for src in "2468":
+            b.map(src, str(int(src) + 1))
+        a.nop("9")
+        return a, w
+
+    def run(a):
+        t.push(a, "+1")
+        errs = loop_errors()
+        t.push(a, "-1")
+        return errs + loop_errors()
+
+    map2.default(max_hops=5)
+    a, w = graph()
+    errs = run(a)
+    assert len(errs) == 1 and "'6' (press)" in str(errs[0]) and "is 5" in str(errs[0])
+    out = t.drain(w)
+    assert out == "+3 +5 -3 -5" and held_after(out) == set()
+
+    map2.default(max_hops=None)
+    a, w = graph()
+    assert run(a) == [] and t.drain(w) == "+3 +5 +7 +9 -3 -5 -7 -9"
+
+    for bad, exc in ((0, ValueError), (-3, ValueError), ("8", TypeError), (True, TypeError), (1.5, TypeError)):
+        with pytest.raises(exc, match="max_hops"):
+            map2.default(max_hops=bad)
+    # a failed call changes nothing
+    with pytest.raises(ValueError):
+        map2.default(max_hops=4, layout="no-such-layout")
+    a, w = graph()
+    assert run(a) == []
+
+
 def test_releases_are_never_dropped():
     """A key pressed below the limit is released by a release sent at the limit; output requests at the limit
     (press, tap, the presses of a sequence) are dropped, releases, release_all() and reset() still work."""
@@ -245,3 +414,18 @@ def test_timers_inherit_the_hop_count(limit, passes):
     assert p3.pressed_keys == frozenset()
 
 
+def test_trace_shows_hops_near_the_limit(caplog):
+    caplog.set_level(logging.DEBUG, logger="map2.trace")
+    map2.default(max_hops=4)
+    m = map2.Mapper(name="m")
+    m.link_to(m)
+    tapper(m, "a", "b")
+    tapper(m, "b", "a")
+    map2.trace()
+    t.push(m, "+a -a")
+    assert len(loop_errors()) == 1
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == "map2.trace"]
+    assert any("hop 3 of max_hops=4" in line for line in lines), lines
+    dropped = [line for line in lines if "dropped: hop limit reached" in line]
+    assert dropped and all(line.startswith("[Mapper 'm'] +") for line in dropped), dropped
+    assert not any("hop 1 " in line for line in lines if "max_hops=4" not in line)

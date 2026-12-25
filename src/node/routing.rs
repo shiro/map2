@@ -52,41 +52,10 @@ fn wrong_node(target: &PyBound<PyAny>, what: &str) -> PyErr {
     ))
 }
 
-fn link_name(obj: &PyObject) -> String {
-    Python::with_gil(|py| {
-        obj.bind(py)
-            .getattr("name")
-            .and_then(|n| n.extract::<String>())
-            .unwrap_or_else(|_| crate::conversions::get_py_type(obj.bind(py)))
-    })
-}
-
-/// True if `id` is reachable from `from` following `LinkDst::downstream()` (including `from` itself).
-pub fn reaches(from: &Arc<dyn LinkDst>, id: &Uuid) -> bool {
-    let mut seen = HashSet::new();
-    let mut stack = vec![from.clone()];
-    while let Some(n) = stack.pop() {
-        if n.id() == id {
-            return true;
-        }
-        if seen.insert(*n.id()) {
-            stack.extend(n.downstream());
-        }
-    }
-    false
-}
-
-/// Links `src -> dst` on both sides. Raises `ValueError` if this would create a cycle (including a self-link).
-/// Use this for every user-facing link operation (`link_to`, `link_from`, `map2.link`, `insert_*`).
+/// Links `src -> dst` on both sides. Cycles (including a self-link) are allowed: the hop limit stops events that go
+/// around forever (see [`crate::hops`]). Use this for every user-facing link operation (`link_to`, `link_from`,
+/// `map2.link`, `insert_*`).
 pub fn connect(src: &Arc<dyn LinkSrc>, dst: &Arc<dyn LinkDst>) -> PyResult<()> {
-    if reaches(dst, src.id()) {
-        let (a, b) = (link_name(&src.py_object()), link_name(&dst.py_object()));
-        return Err(pyo3::exceptions::PyValueError::new_err(if src.id() == dst.id() {
-            format!("can't link '{a}' to itself")
-        } else {
-            format!("linking '{a}' to '{b}' would create a cycle ('{b}' already leads to '{a}')")
-        }));
-    }
     src.link_to(dst.clone()).map_err(err_to_py)?;
     dst.link_from(src.clone()).map_err(err_to_py)?;
     Ok(())
@@ -136,11 +105,6 @@ impl LinkSrcExt for Arc<dyn LinkSrc> {
     fn py_insert_after(self, target: &PyBound<PyAny>) -> PyResult<()> {
         let target_src = node_to_link_src(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
         let target_dst = node_to_link_dst(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
-        if target_dst.id() == self.id() || reaches(&target_dst, self.id()) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "insert_after(): the inserted node already leads back to this node (cycle)",
-            ));
-        }
         let moved = self.clear_next();
         for node in &moved {
             let _ = node.unlink_from(self.id());
@@ -212,10 +176,6 @@ pub trait LinkDst: Send + Sync {
     ) {
         let _ = (key, from, to, hop);
     }
-    /// The nodes this node sends to (used for cycle detection). Nodes that are also sources must override it.
-    fn downstream(&self) -> Vec<Arc<dyn LinkDst>> {
-        vec![]
-    }
 }
 
 pub trait LinkDstExt {
@@ -246,11 +206,6 @@ impl LinkDstExt for Arc<dyn LinkDst> {
     fn py_insert_before(self, target: &PyBound<PyAny>) -> PyResult<()> {
         let target_src = node_to_link_src(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
         let target_dst = node_to_link_dst(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
-        if target_dst.id() == self.id() || reaches(&self, target_src.id()) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "insert_before(): this node already leads to the inserted node (cycle)",
-            ));
-        }
         let moved = self.clear_prev();
         for node in &moved {
             let _ = node.unlink_to(self.id());

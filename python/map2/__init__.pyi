@@ -359,7 +359,8 @@ def link(chain: Sequence[Node]) -> None:
 
     Raises:
         TypeError: A node can't be used at its position.
-        ValueError: A link would create a cycle.
+
+    The chain may close a loop (``link([a, b, a])``); see :class:`LoopError`.
     """
 
 def unlink(chain: Sequence[Node]) -> None:
@@ -709,7 +710,6 @@ class Device:
 
         Raises:
             TypeError: ``target`` is not a destination node.
-            ValueError: The link would create a cycle.
         """
     def unlink_to(self, target: DestinationNode) -> bool:
         """Remove the link to ``target``; returns whether it existed.
@@ -809,7 +809,6 @@ class Reader:
 
         Raises:
             TypeError: ``target`` is not a destination node.
-            ValueError: The link would create a cycle.
         """
     def unlink_to(self, target: DestinationNode) -> bool:
         """Remove the link to ``target``; returns whether it existed.
@@ -824,7 +823,6 @@ class Reader:
 
         Raises:
             TypeError: ``target`` is not a mapper.
-            ValueError: The insertion would create a cycle.
         """
     def unlink_all(self) -> None:
         """Remove all links (same as :meth:`unlink_to_all`)."""
@@ -991,9 +989,10 @@ class _MapperBase:
     def link_to(self, target: DestinationNode) -> None:
         """Link this node's output to ``target``.
 
+        Loops, also to the node itself, are allowed (see :class:`LoopError`).
+
         Raises:
             TypeError: ``target`` is not a destination node.
-            ValueError: The link would create a cycle (including a self-link).
         """
     def unlink_to(self, target: DestinationNode) -> bool:
         """Remove the link to ``target``; returns whether it existed.
@@ -1008,7 +1007,6 @@ class _MapperBase:
 
         Raises:
             TypeError: ``target`` is not a source node.
-            ValueError: The link would create a cycle.
         """
     def unlink_from(self, target: SourceNode) -> bool:
         """Remove the link from ``target``; returns whether it existed.
@@ -1025,14 +1023,12 @@ class _MapperBase:
 
         Raises:
             TypeError: ``target`` is not a mapper.
-            ValueError: The insertion would create a cycle.
         """
     def insert_after(self, target: AnyMapper) -> None:
         """Insert ``target`` between this node and the nodes it is linked to (``self -> target -> next``).
 
         Raises:
             TypeError: ``target`` is not a mapper.
-            ValueError: The insertion would create a cycle.
         """
     def send(self, val: str) -> None:
         """Feed a key sequence into this node's input, as if it came from upstream (it goes through the mappings).
@@ -1496,7 +1492,6 @@ class Writer:
 
         Raises:
             TypeError: ``target`` is not a source node.
-            ValueError: The link would create a cycle.
         """
     def unlink_from(self, target: SourceNode) -> bool:
         """Remove the link from ``target``; returns whether it existed. Keys only ``target`` held are released.

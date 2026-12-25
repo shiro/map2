@@ -73,24 +73,34 @@ def test_insert_before_moves_edges_and_updates_next():
     assert names(m3.prev) == ["m2"]
 
 
-def test_self_link_rejected():
+def test_self_link_allowed():
     m = map2.Mapper(name="m")
-    with pytest.raises(ValueError, match="itself"):
-        m.link_to(m)
+    m.link_to(m)
+    assert names(m.next) == ["m"] and names(m.prev) == ["m"]
+    assert m.unlink_to(m)
+    assert m.next == [] and m.prev == []
 
 
-def test_cycle_rejected():
+def test_cycle_allowed():
     m1, m2 = map2.Mapper(name="m1"), map2.Mapper(name="m2")
     m1.link_to(m2)
-    with pytest.raises(ValueError, match="cycle"):
-        m2.link_to(m1)
+    m2.link_to(m1)
+    assert names(m1.next) == ["m2"] and names(m1.prev) == ["m2"]
 
 
-def test_link_function_rejects_cycle():
-    m1, m2 = map2.Mapper(), map2.Mapper()
-    map2.link([m1, m2])
-    with pytest.raises(ValueError, match="cycle"):
-        map2.link([m2, m1])
+def test_link_function_allows_cycle():
+    m1, m2, m3 = map2.Mapper(name="m1"), map2.Mapper(name="m2"), map2.Mapper(name="m3")
+    map2.link([m1, m2, m3, m1])
+    assert names(m1.prev) == ["m3"]
+
+
+def test_insert_into_cycle():
+    m1, m2, m3 = map2.Mapper(name="m1"), map2.Mapper(name="m2"), map2.Mapper(name="m3")
+    map2.link([m1, m2, m1])
+    m1.insert_after(m3)  # m1 -> m3 -> m2 -> m1
+    assert names(m1.next) == ["m3"] and names(m3.next) == ["m2"] and names(m2.next) == ["m1"]
+    m1.insert_before(m3)  # inputs of m1 (m2) now go to m3: m2 -> m3 -> m1, and m1 -> m3 stays
+    assert names(m3.prev) == ["m1", "m2"] and names(m1.prev) == ["m3"]
 
 
 def test_prev_after_linking_reader_no_panic():
