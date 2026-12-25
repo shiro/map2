@@ -2,6 +2,7 @@
 
 If it hangs, faulthandler dumps every thread's stack to stderr before the pytest timeout."""
 
+import asyncio
 import faulthandler
 import gc
 import random
@@ -61,7 +62,7 @@ def poke(rnd, nodes):
             Fin(rnd)
             gc.collect()
         elif op == 12:
-            a.map("b", make_cb(rnd))
+            a.map("b", make_async_cb(rnd) if ASYNC[0] else make_cb(rnd))
             a.send("b")
         elif op == 13:
             dev = t.add_device(f"Stress {rnd.randrange(3)}")
@@ -87,6 +88,23 @@ def poke(rnd, nodes):
 DEVS = []
 CREATED = []  # caps Readers: a filter that creates Readers would fork-bomb threads
 READERS = []
+ASYNC = [False]  # whether op 12 maps async def callbacks
+
+
+def make_async_cb(rnd):
+    """Pokes from the coroutine (loop thread) and from the loop's executor."""
+    fin = Fin(rnd)
+
+    async def cb(key, state):
+        _ = fin
+        poke(rnd, Fin.nodes)
+        await asyncio.sleep(0)
+        if rnd.random() < 0.3:
+            await asyncio.to_thread(poke, rnd, Fin.nodes)
+        Fin(rnd)
+        return None
+
+    return cb
 
 
 def make_cb(rnd):
@@ -103,14 +121,18 @@ def make_cb(rnd):
 
 # strict=False: events sent to nodes the random map2.shutdown() closed count as dropped
 @pytest.mark.map2_session(errors="default", strict=False)
-def test_threads_finalizers_and_callbacks_together():
+@pytest.mark.parametrize("callbacks", ["sync", "async"])
+def test_threads_finalizers_and_callbacks_together(callbacks):
     old = gc.get_threshold()
     gc.set_threshold(3, 2, 2)
     faulthandler.dump_traceback_later(45, exit=False)
+    ASYNC[0] = callbacks == "async"
+    CREATED.clear()
     try:
         Fin.nodes = [map2.Mapper(name=f"n{i}") for i in range(6)]
-        for n in Fin.nodes:
-            n.map("a", make_cb(random.Random(id(n))))
+        for i, n in enumerate(Fin.nodes):
+            rnd = random.Random(id(n))
+            n.map("a", make_async_cb(rnd) if ASYNC[0] and i % 2 else make_cb(rnd))
         stop = time.monotonic() + 6
         progress = [0] * 4
 
@@ -133,5 +155,6 @@ def test_threads_finalizers_and_callbacks_together():
         DEVS.clear()
         gc.collect()
     finally:
+        ASYNC[0] = False
         faulthandler.cancel_dump_traceback_later()
         gc.set_threshold(*old)
