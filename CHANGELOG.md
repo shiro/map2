@@ -174,6 +174,11 @@ These changes can break 2.x scripts:
   `wlr-foreign-toplevel-management` protocol (used when `WAYLAND_DISPLAY` is set and the session is
   neither Hyprland nor X11). `class` is the Wayland `app_id`, `instance` is empty. Compositors
   without the protocol (GNOME, KDE Plasma) still raise `BackendUnavailable`.
+- Faster event path: Python callbacks run in place on the node's thread instead of being handed to a
+  thread pool (about twice the callback throughput), nodes skip rebuilding their `state()` snapshot
+  for events that can't change it, and mapping lookups, snapshots and output flushing allocate less
+  (about 1.6× the throughput of a single Mapper, 1.8× for three chained ones). Benchmarks and numbers
+  are in `bench/`.
 
 ### Fixed
 
