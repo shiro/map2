@@ -434,11 +434,12 @@ pub fn spawn_task<C: NodeCore>(shared: &Arc<NodeShared<C::Table>>, mut rx: Recei
 pub(crate) struct NodeRunner<C> {
     pub core: C,
     seq: u64,
+    guard: crate::hops::LoopGuard,
 }
 
 impl<C: NodeCore> NodeRunner<C> {
     pub fn new(core: C) -> Self {
-        Self { core, seq: 0 }
+        Self { core, seq: 0, guard: Default::default() }
     }
 
     pub async fn process(&mut self, shared: &Arc<NodeShared<C::Table>>, msg: NodeMsg, hop: Hop) {
@@ -460,6 +461,23 @@ impl<C: NodeCore> NodeRunner<C> {
                 }
             } else {
                 crate::hops::record(name, hop);
+            }
+        }
+        // the breadth guard: only events that went around more than LOOP_HOP nodes are counted
+        let mut over_budget = false;
+        if !dropped
+            && hop > crate::hops::LOOP_HOP
+            && let Some(budget) = crate::hops::max_loop_events()
+            && let crate::hops::Verdict::Over { first } = self.guard.admit(budget)
+        {
+            let (keep, report) = over_limit(&mut msg);
+            dropped = !keep;
+            over_budget = dropped;
+            if let Some(what) = report
+                && first
+            {
+                self.guard.mark_reported();
+                crate::hops::report_budget(C::KIND, name, what, budget);
             }
         }
         core.emitter().hop = hop;
@@ -484,7 +502,8 @@ impl<C: NodeCore> NodeRunner<C> {
                     core.emitter().note(|| format!("hop {hop} of max_hops={max}"));
                 }
                 if dropped {
-                    core.emitter().note(|| "dropped: hop limit reached (map2.LoopError)".to_string());
+                    let why = if over_budget { "loop event budget exceeded" } else { "hop limit reached" };
+                    core.emitter().note(|| format!("dropped: {why} (map2.LoopError)"));
                 }
             }
             traced

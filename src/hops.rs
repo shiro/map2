@@ -43,6 +43,67 @@ const BURST_GAP: Duration = Duration::from_millis(500);
 
 static MAX_HOPS: AtomicU32 = AtomicU32::new(DEFAULT_MAX_HOPS);
 
+/// `map2.default(max_loop_events=...)` default.
+pub const DEFAULT_MAX_LOOP_EVENTS: u32 = 1000;
+
+/// Events that passed more nodes than this count as "looping" for the breadth guard. Real chains (a few mappers,
+/// a chord, a modifier) stay well below; a cycle gets past it after one round of a short loop.
+pub const LOOP_HOP: Hop = 8;
+
+/// 0 disables the breadth guard.
+static MAX_LOOP_EVENTS: AtomicU32 = AtomicU32::new(DEFAULT_MAX_LOOP_EVENTS);
+
+/// The breadth guard's budget: looping events one node accepts per burst (`None`: the guard is off).
+#[inline]
+pub fn max_loop_events() -> Option<u32> {
+    match MAX_LOOP_EVENTS.load(Ordering::Relaxed) {
+        0 => None,
+        n => Some(n),
+    }
+}
+
+/// Sets the budget (`None` disables the guard, `Some(n)` with n >= 1 sets it).
+pub fn set_max_loop_events(n: Option<u32>) {
+    MAX_LOOP_EVENTS.store(n.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Per-node state of the breadth guard (the hop limit bounds depth, this bounds fan-out: a cycle whose nodes
+/// emit several events per event doubles them at every hop).
+#[derive(Default)]
+pub struct LoopGuard {
+    count: u32,
+    last: Option<Instant>,
+    tripped: bool,
+}
+
+/// What the guard says about one looping message.
+pub enum Verdict {
+    Pass,
+    /// Over budget: drop (exempt messages still pass); `first` is set for the first drop of a burst.
+    Over {
+        first: bool,
+    },
+}
+
+impl LoopGuard {
+    /// Accounts for a message at a hop above [`LOOP_HOP`]; a burst ends after [`BURST_GAP`] without such messages.
+    pub fn admit(&mut self, budget: u32) -> Verdict {
+        let now = Instant::now();
+        if self.last.is_none_or(|t| now.duration_since(t) >= BURST_GAP) {
+            self.count = 0;
+            self.tripped = false;
+        }
+        self.last = Some(now);
+        self.count = self.count.saturating_add(1);
+        if self.count > budget { Verdict::Over { first: !self.tripped } } else { Verdict::Pass }
+    }
+
+    /// The first droppable message of the burst was reported.
+    pub fn mark_reported(&mut self) {
+        self.tripped = true;
+    }
+}
+
 /// The hop limit: a node drops (most) messages whose hop count is at least this.
 #[inline]
 pub fn max_hops() -> Hop {
@@ -135,6 +196,7 @@ pub fn reset() {
     lock(&TRAIL_LOG).clear();
     lock(&BURSTS).clear();
     set_max_hops(None);
+    set_max_loop_events(Some(DEFAULT_MAX_LOOP_EVENTS));
 }
 
 /// Whether a drop of `what` at `node` starts a new burst (and should be reported).
@@ -169,6 +231,21 @@ pub fn report_loop(node: uuid::Uuid, kind: &str, name: &str, what: String, hop: 
          is {max}. The node graph or a callback keeps sending it around in a loop. Last nodes: {path}",
         max = max_hops()
     );
+    send_report(kind, name, message);
+}
+
+/// The node `name` went over its breadth budget (see [`LoopGuard`]) and dropped `what`: reports a `map2.LoopError`
+/// (the caller reports once per burst).
+pub fn report_budget(kind: &str, name: &str, what: String, budget: u32) {
+    let message = format!(
+        "{what} was dropped at {kind} '{name}': more than {budget} events came in around a loop within one burst, \
+         the budget (map2.default(max_loop_events=...)). A loop in the node graph or a callback keeps fanning \
+         events out; all looping events at this node are dropped until it goes quiet for a moment."
+    );
+    send_report(kind, name, message);
+}
+
+fn send_report(kind: &str, name: &str, message: String) {
     let context = format!("{kind} '{name}'");
     let node_name = name.to_string();
     let token = crate::testing::Token::new();

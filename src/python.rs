@@ -27,6 +27,9 @@ struct PyKey {
 /// `max_hops` (int >= 1, default 64; `None` restores the default) is the loop limit, applied right away to every
 /// node: an event that passed through this many nodes (counting events sent by callbacks as continuing the event
 /// that triggered them) is dropped and reported as `map2.LoopError` (see [`crate::hops`]).
+///
+/// `max_loop_events` (int >= 1, default 1000; `None` turns the check off) is the breadth guard: how many events
+/// that went around a loop one node accepts per burst before it drops the rest of the burst.
 #[pyfunction]
 #[pyo3(signature = (**options))]
 fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
@@ -34,7 +37,11 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         Some(py_dict) => py_dict.extract()?,
         None => HashMap::new(),
     };
-    crate::conversions::check_kwargs(&options, &["model", "layout", "variant", "options", "max_hops"], "default")?;
+    crate::conversions::check_kwargs(
+        &options,
+        &["model", "layout", "variant", "options", "max_hops", "max_loop_events"],
+        "default",
+    )?;
     // validated first, applied once everything else succeeded
     let max_hops: Option<Option<u32>> = match options.get("max_hops") {
         None => None,
@@ -56,10 +63,37 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
             }
         }),
     };
-    if let Some(max) = max_hops
-        && options.len() == 1
-    {
-        crate::hops::set_max_hops(max);
+    let max_loop_events: Option<Option<u32>> = match options.get("max_loop_events") {
+        None => None,
+        Some(v) if v.is_none() => Some(None),
+        Some(v) => {
+            let int = if v.downcast::<pyo3::types::PyBool>().is_ok() { None } else { v.extract::<i64>().ok() };
+            match int {
+                Some(n) if (1..=i64::from(u32::MAX)).contains(&n) => Some(Some(n as u32)),
+                Some(_) => {
+                    return Err(PyValueError::new_err(
+                        "max_loop_events must be an int >= 1 (or None to turn the check off)",
+                    ));
+                }
+                None => {
+                    return Err(PyTypeError::new_err(format!(
+                        "max_loop_events must be an int, not {}",
+                        crate::conversions::get_py_type(v)
+                    )));
+                }
+            }
+        }
+    };
+    let apply_loop_options = || {
+        if let Some(max) = max_hops {
+            crate::hops::set_max_hops(max);
+        }
+        if let Some(n) = max_loop_events {
+            crate::hops::set_max_loop_events(n);
+        }
+    };
+    if options.keys().all(|k| k == "max_hops" || k == "max_loop_events") {
+        apply_loop_options();
         return Ok(());
     }
 
@@ -93,9 +127,7 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         .get(&params)
         .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
     *global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap_or_else(|e| e.into_inner()) = params;
-    if let Some(max) = max_hops {
-        crate::hops::set_max_hops(max);
-    }
+    apply_loop_options();
     Ok(())
 }
 

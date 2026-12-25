@@ -429,3 +429,142 @@ def test_trace_shows_hops_near_the_limit(caplog):
     dropped = [line for line in lines if "dropped: hop limit reached" in line]
     assert dropped and all(line.startswith("[Mapper 'm'] +") for line in dropped), dropped
     assert not any("hop 1 " in line for line in lines if "max_hops=4" not in line)
+
+
+# --- the breadth guard (map2.default(max_loop_events=...)) -------------------------------------------------------
+
+def fan_out_cycle():
+    """a -> b -> a and a -> c -> a (b, c forward): every tap a emits comes back twice, so the taps double per round."""
+    a, b, c, w = map2.Mapper(name="fa"), map2.Mapper(name="fb"), map2.Mapper(name="fc"), map2.Writer(name="fw")
+    a.link_to(b)
+    a.link_to(c)
+    b.link_to(a)
+    c.link_to(a)
+    a.link_to(w)
+    tapper(a, "a", "b")
+    tapper(a, "b", "a")
+    return a, b, c, w
+
+
+def test_fan_out_cycle_is_cut_by_the_budget():
+    """Without the guard this is 2^32 taps (the hop limit bounds depth only): it ends fast, once reported."""
+    a, b, c, w = fan_out_cycle()
+    errs = []
+    took = wall(lambda: (t.push(a, "+a -a"), errs.extend(loop_errors())))
+    assert took < 5, took
+    assert len(errs) == 1, [str(e) for e in errs]
+    msg = str(errs[0])
+    assert "max_loop_events" in msg and "1000" in msg and "Mapper 'fa'" in msg and "(press)" in msg, msg
+    assert held_after(t.drain(w)) == set()
+    for n in (a, b, c):
+        assert n.output_keys == frozenset() and n.pressed_keys == frozenset()
+
+
+def test_the_budget_applies_per_burst():
+    """A burst ends after 500 ms without looping events: the budget starts afresh, and is reported again."""
+    map2.default(max_loop_events=50)
+    a, b, c, w = fan_out_cycle()
+    t.push(a, "+a -a")
+    assert len(loop_errors()) == 1
+    time.sleep(0.7)
+    t.drain(w)
+    t.push(a, "+a -a")
+    errs = loop_errors()
+    assert len(errs) == 1 and "50" in str(errs[0])
+    assert held_after(t.drain(w)) == set()
+    assert a.pressed_keys == frozenset() and a.output_keys == frozenset()
+
+
+def test_callback_sending_two_keys_back_into_a_cycle():
+    a = map2.Mapper(name="cba")
+    calls = []
+
+    def cb(key, state):
+        if state == "down":
+            calls.append(key)
+            a.send("{f2}")
+            a.send("{f2}")
+
+    def cb2(key, state):
+        if state == "down":
+            a.send("{f1}")
+            a.send("{f1}")
+
+    a.map("f1", cb)
+    a.map("f2", cb2)
+    errs = []
+    took = wall(lambda: (t.push(a, "+f1 -f1"), errs.extend(loop_errors())))
+    assert took < 10, took
+    assert len(errs) == 1 and "max_loop_events" in str(errs[0]), [str(e) for e in errs]
+    # the calls double each round; the budget stops them long before the hop limit (2^32)
+    assert len(calls) < 20000, len(calls)
+    assert a.pressed_keys == frozenset() and a.output_keys == frozenset()
+
+
+def test_budget_change_and_off():
+    def run():
+        m, w = map2.Mapper(name="m"), map2.Writer(name="w")
+        m.link_to(m)
+        m.link_to(w)
+        tapper(m, "a", "b")
+        tapper(m, "b", "a")
+        t.push(m, "+a -a")
+        errs = loop_errors()
+        assert held_after(t.drain(w)) == set()
+        return errs, m
+
+    # a linear loop of 64 hops: the hop limit ends it, the default budget doesn't interfere
+    errs, _ = run()
+    assert len(errs) == 1 and "max_hops" in str(errs[0]) and "max_loop_events" not in str(errs[0])
+
+    map2.default(max_loop_events=20)
+    errs, m = run()
+    assert len(errs) == 1 and "max_loop_events" in str(errs[0]) and "20" in str(errs[0]), [str(e) for e in errs]
+    assert m.pressed_keys == frozenset() and m.output_keys == frozenset()
+
+    map2.default(max_loop_events=None)
+    errs, _ = run()
+    assert len(errs) == 1 and "max_hops" in str(errs[0])
+
+    # the fan-out loop is stopped by the budget only: bounded by the hop limit at 6 nodes (2^3 rounds)
+    map2.default(max_hops=6, max_loop_events=None)
+    a, b, c, w = fan_out_cycle()
+    t.push(a, "+a -a")
+    assert len(loop_errors()) >= 1
+    assert held_after(t.drain(w)) == set()
+
+    for bad, exc in ((0, ValueError), (-3, ValueError), ("8", TypeError), (True, TypeError), (1.5, TypeError)):
+        with pytest.raises(exc, match="max_loop_events"):
+            map2.default(max_loop_events=bad)
+    # a failed call changes nothing
+    map2.default(max_hops=None, max_loop_events=None)
+    with pytest.raises(ValueError):
+        map2.default(max_loop_events=5, layout="no-such-layout")
+    errs, _ = run()
+    assert len(errs) == 1 and "max_hops" in str(errs[0])
+
+
+def test_normal_deep_chain_is_unaffected():
+    nodes, w = chain_of(30, "d")
+    for _ in range(40):
+        t.push(nodes[0], "+q -q")
+    assert loop_errors() == []
+    out = str(t.drain(w)).split()
+    assert len(out) == 80 and held_after(out) == set()
+
+
+def test_legit_loop_under_budget_is_unaffected():
+    """A loop of 24 hops that ends on its own passes events beyond the guard's threshold, far below the budget."""
+    a, b, w = map2.Mapper(name="la"), map2.Mapper(name="lb"), map2.Writer(name="lw")
+    map2.link([a, b, a])
+    b.link_to(w)
+    for i in range(1, 24, 2):
+        a.map(f"f{i}", f"{{f{i + 1}}}")
+    for i in range(2, 24, 2):
+        b.map(f"f{i}", f"{{f{i + 1}}}")
+    a.nop("f24")
+    for _ in range(5):
+        t.push(a, "+f1 -f1")
+        assert loop_errors() == []
+    out = str(t.drain(w)).split()
+    assert len(out) == 5 * 2 * 12 and held_after(out) == set()

@@ -29,7 +29,7 @@ map2.wait()
 ```
 
 ```py
-def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ..., max_hops: int | None = ...) -> None
+def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ..., max_hops: int | None = ..., max_loop_events: int | None = ...) -> None
 def link(chain: Sequence[Node]) -> None
 def unlink(chain: Sequence[Node]) -> None
 def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
@@ -45,7 +45,7 @@ def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | No
 
 ## Functions
 
-### `default(*, model, layout, variant, options, max_hops)`
+### `default(*, model, layout, variant, options, max_hops, max_loop_events)`
 
 Sets global defaults. The keyboard layout options apply to nodes created afterwards without explicit
 layout options. Without them, nodes use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS`
@@ -60,11 +60,17 @@ environment variables, or `us`. Nodes that already exist keep their layout.
   [`map2.LoopError`](/map2/reference/errors/#looperror); keys sent by a callback count as continuing
   the key that called it. Applies right away to every node. See
   [Cycles](/map2/guides/routing/#cycles).
+- `max_loop_events`: the breadth limit, an `int` of at least 1 (default 1000; `None` turns it off).
+  How many events that went around a loop (through more than 8 nodes) one node accepts per burst; a
+  loop that fans out is cut by this long before the hop limit. The rest of the burst is dropped and
+  reported as [`map2.LoopError`](/map2/reference/errors/#looperror). A burst ends after 500 ms
+  without looping events. Applies right away.
 
 Raises:
 
 - `TypeError`: unknown keyword argument or a value of the wrong type.
-- `ValueError`: the resulting layout doesn't exist (checked right away), or `max_hops` is below 1.
+- `ValueError`: the resulting layout doesn't exist (checked right away), or `max_hops` or
+  `max_loop_events` is below 1.
   Nothing is changed then.
 
 ```python
@@ -75,6 +81,7 @@ map2.default(layout="de")
 mapper = map2.Mapper()
 
 map2.default(max_hops=16)   # cut loops after 16 nodes
+map2.default(max_loop_events=200)   # a node takes at most 200 looping events per burst
 ```
 
 ### `link(chain)`

@@ -204,6 +204,17 @@ map2.default(max_hops=16)    # long chains or deep loops: raise it; tight setups
 map2.default(max_hops=None)  # back to 64
 ```
 
+The hop limit bounds how deep a loop goes, not how wide: a loop whose nodes send out more events than
+come in multiplies them at every pass. So a node also accepts only `max_loop_events` (1000) events
+that went around a loop per burst, and drops the rest of it with a `LoopError`:
+
+```python
+import map2
+
+map2.default(max_loop_events=200)   # tighter budget
+map2.default(max_loop_events=None)  # no breadth check
+```
+
 What the hop count can't follow: keys sent from threads you start yourself (`threading.Thread`)
 start at 0 again, like keys sent from your main code. A loop that goes through your own thread
 (a callback starts a thread that sends a key that calls the callback again) is never cut, so

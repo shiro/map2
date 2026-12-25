@@ -212,7 +212,10 @@ An event went through as many nodes as the hop limit allows
 loop. Never raised by a call: it is reported in the background like a callback error (to
 [`map2.on_error`](/map2/reference/map2/#on_errorhandler), whose `ctx` has `context` and `node`, or to
 the log), once per burst. The message names the key, the node that dropped it and the last nodes it
-went through. See [Cycles](/map2/guides/routing/#cycles).
+went through. The same error reports a node that went over its budget of looping events
+([`map2.default(max_loop_events=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops),
+1000 per burst): the message then says so and the rest of the burst is dropped at that node. See
+[Cycles](/map2/guides/routing/#cycles).
 
 ```py
 map2.LoopError: 'a' (press) was dropped at Mapper 'm': it went through 64 nodes, the limit

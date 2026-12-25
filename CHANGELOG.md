@@ -111,7 +111,10 @@ These changes can break 2.x scripts:
   forever: every event counts the nodes it went through (keys sent from a callback, also an
   `async def` one, continue the count of the key that called it), and one that reaches
   `map2.default(max_hops=...)` (64 by default) is dropped and reported once per burst as the new
-  `map2.LoopError`. Key releases are never dropped, so no key stays stuck.
+  `map2.LoopError`. Key releases are never dropped, so no key stays stuck. Because the hop limit
+  bounds depth, not breadth, a node also caps the events that came around a loop (more than 8 nodes)
+  per burst: past `map2.default(max_loop_events=...)` (1000 by default, `None` turns it off) it drops
+  the rest of the burst and reports a `LoopError`, so a loop that fans out can't multiply events.
 - State and control on every mapper: `state()` (a consistent `NodeState` snapshot), the `modifiers`,
   `pressed_keys` and `output_keys` properties, `is_held()`, `reset()` (release what the node holds and
   clear temporary state, keep the mappings), `release_all()`, `press()`/`release()`/`tap()`,

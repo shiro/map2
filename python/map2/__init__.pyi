@@ -313,7 +313,8 @@ class NodeClosed(Error, RuntimeError):
     """
 
 class LoopError(Error):
-    """An event went around a loop until the hop limit (``map2.default(max_hops=...)``, 64) and was dropped.
+    """An event went around a loop until the hop limit (``map2.default(max_hops=...)``, 64) or a node's budget of
+    looping events (``map2.default(max_loop_events=...)``, 1000 per burst) ran out, and was dropped.
 
     Linked nodes, or callbacks sending keys, kept passing it around. Never raised by a call: reported in the
     background like a callback error (:func:`on_error` gets ``ctx`` with ``context`` and ``node``), once per
@@ -330,6 +331,7 @@ def default(
     variant: str | None = ...,
     options: str | None = ...,
     max_hops: int | None = ...,
+    max_loop_events: int | None = ...,
 ) -> None:
     """Set global defaults: the XKB keyboard layout used by nodes created afterwards without explicit
     layout options, and the loop limit.
@@ -342,10 +344,15 @@ def default(
         max_hops: Loop limit (>= 1, default 64; None restores it), applied right away: an event that went
             through this many nodes (keys sent by a callback continue the count of the key that called it)
             is dropped and reported as :class:`LoopError`.
+        max_loop_events: Breadth limit (>= 1, default 1000; None turns it off), applied right away: how many
+            events that went around a loop one node accepts in a burst. A loop that fans out (more events out
+            than in) is cut by this long before the hop limit; the rest of the burst is dropped and reported
+            as :class:`LoopError`.
 
     Raises:
         TypeError: Unknown keyword argument or a value of the wrong type.
-        ValueError: The resulting layout doesn't exist (checked right away), or ``max_hops`` < 1.
+        ValueError: The resulting layout doesn't exist (checked right away), or ``max_hops`` or
+            ``max_loop_events`` < 1.
     """
 
 def link(chain: Sequence[Node]) -> None:
