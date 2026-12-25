@@ -104,10 +104,14 @@ These changes can break 2.x scripts:
   action.
 - `Window.on("focus" | "blur", cb)`, `Window.off(subscription)`, `Window.close()`; focus callbacks
   get the current window right away.
-- Routing: `map2.link()` rejects cycles; `map2.unlink()`; `link_to`/`unlink_to`/`link_from`/
-  `unlink_from`/`insert_before`/`insert_after`/`unlink_all` on nodes, and the `next`/`prev`
-  properties. Nodes stay alive while linked, so `map2.link([map2.Reader(...), mapper, writer])` works
-  without variables.
+- Routing: `map2.unlink()`; `link_to`/`unlink_to`/`link_from`/`unlink_from`/`insert_before`/
+  `insert_after`/`unlink_all` on nodes, and the `next`/`prev` properties. Nodes stay alive while
+  linked, so `map2.link([map2.Reader(...), mapper, writer])` works without variables.
+- Links may form loops, also a node linked to itself. A hop limit keeps events from going around
+  forever: every event counts the nodes it went through (keys sent from a callback, also an
+  `async def` one, continue the count of the key that called it), and one that reaches
+  `map2.default(max_hops=...)` (64 by default) is dropped and reported once per burst as the new
+  `map2.LoopError`. Key releases are never dropped, so no key stays stuck.
 - State and control on every mapper: `state()` (a consistent `NodeState` snapshot), the `modifiers`,
   `pressed_keys` and `output_keys` properties, `is_held()`, `reset()` (release what the node holds and
   clear temporary state, keep the mappings), `release_all()`, `press()`/`release()`/`tap()`,
@@ -125,8 +129,8 @@ These changes can break 2.x scripts:
   timeout=..., raise_errors=...)`; `map2.exit(code)` works from callbacks.
 - Errors: `map2.on_error(handler)` and the exception hierarchy `map2.Error`, `ParseError`,
   `DeviceError` (`DeviceNotFound`, `DevicePermissionError`, `DeviceBusy`, `DeviceDisconnected`),
-  `BackendUnavailable`, `NodeClosed`; each also subclasses the matching builtin (`ValueError`,
-  `OSError`, `PermissionError`, `RuntimeError`).
+  `BackendUnavailable`, `NodeClosed`, `LoopError`; each also subclasses the matching builtin
+  (`ValueError`, `OSError`, `PermissionError`, `RuntimeError`).
 - `Writer`: `release_all()`, `flush()`, `close()`, `pressed_keys`, `closed`; `clone_from=` accepts a
   Device or a Reader; `capabilities={"abs": True}` works (non-multitouch axes).
 - `map2.testing`: deterministic in-memory testing of your own scripts (fake devices, fake window

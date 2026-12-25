@@ -43,6 +43,7 @@ except map2.ParseError as e:
 | [`BackendUnavailable`](#backendunavailable) | `Error`, `RuntimeError` |
 | [`NodeClosed`](#nodeclosed) | `Error`, `RuntimeError` |
 | [`Timeout`](#timeout) | `Error`, `TimeoutError` |
+| [`LoopError`](#looperror) | `Error` |
 
 ## `Error`
 
@@ -198,3 +199,23 @@ except map2.Timeout as e:
 
 In a callback these calls never wait, so they don't raise `Timeout`: `reset()` and `release_all()` are
 queued and return, and `sync()` and `flush()` raise `RuntimeError`.
+
+## `LoopError`
+
+```py
+class LoopError(Error)
+```
+
+An event went through as many nodes as the hop limit allows
+([`map2.default(max_hops=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops),
+64 by default) and was dropped: linked nodes, or callbacks sending keys, keep passing it around in a
+loop. Never raised by a call: it is reported in the background like a callback error (to
+[`map2.on_error`](/map2/reference/map2/#on_errorhandler), whose `ctx` has `context` and `node`, or to
+the log), once per burst. The message names the key, the node that dropped it and the last nodes it
+went through. See [Cycles](/map2/guides/routing/#cycles).
+
+```py
+map2.LoopError: 'a' (press) was dropped at Mapper 'm': it went through 64 nodes, the limit
+(map2.default(max_hops=...)) is 64. The node graph or a callback keeps sending it around in a loop.
+Last nodes: 'm' -> 'm' -> 'm' -> 'm' -> 'm' -> 'm'
+```

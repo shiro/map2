@@ -30,11 +30,12 @@ builtin exception, so `except ValueError` or `except OSError` catches them as we
 | `map2.DeviceDisconnected` | `DeviceError` | the device went away, e.g. unplugged while being grabbed |
 | `map2.BackendUnavailable` | `RuntimeError` | no supported backend: `Window()` on an unsupported desktop, `VirtualWriter()` without the virtual-keyboard protocol, input devices can't be listed |
 | `map2.NodeClosed` | `RuntimeError` | a node was used after `close()` or shutdown |
+| `map2.LoopError` | | reported, never raised: an event went around a loop until the hop limit, see [Cycles](/map2/guides/routing/#cycles) |
 
 Plain builtin exceptions are used for programming mistakes: `TypeError` for wrong argument types,
 unknown keyword arguments, invalid filters and links in the wrong direction (with a "did you
 mean" hint for typos); `ValueError` for invalid values such as an unknown `modifier_scope`,
-contradictory options (`grab=False, grab_immediately=True`) or a link that would create a cycle.
+contradictory options (`grab=False, grab_immediately=True`).
 The [reference](/map2/reference/errors/) lists what each function raises.
 
 ### `ParseError`
@@ -100,6 +101,10 @@ hooks. When one of them raises (or a mapping callback returns something invalid)
 1. reports the error, by default by logging the traceback through the `logging` logger `"map2"`,
 2. drops the event that caused it,
 3. keeps running.
+
+An event that goes around a loop of linked nodes (or of callbacks sending keys) until the hop limit
+is reported the same way, as a [`map2.LoopError`](/map2/reference/errors/#looperror) with `ctx`
+holding `context` and `node`; see [Cycles](/map2/guides/routing/#cycles).
 
 ### Your own handler
 

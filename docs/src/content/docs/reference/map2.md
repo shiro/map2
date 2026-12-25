@@ -29,7 +29,7 @@ map2.wait()
 ```
 
 ```py
-def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ...) -> None
+def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ..., max_hops: int | None = ...) -> None
 def link(chain: Sequence[Node]) -> None
 def unlink(chain: Sequence[Node]) -> None
 def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
@@ -45,21 +45,27 @@ def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | No
 
 ## Functions
 
-### `default(*, model, layout, variant, options)`
+### `default(*, model, layout, variant, options, max_hops)`
 
-Sets the default XKB keyboard layout used by nodes created afterwards without explicit layout options.
-Without it, nodes use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS` environment variables, or
-`us`. Nodes that already exist keep their layout.
+Sets global defaults. The keyboard layout options apply to nodes created afterwards without explicit
+layout options. Without them, nodes use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS`
+environment variables, or `us`. Nodes that already exist keep their layout.
 
 - `model`: XKB model, e.g. `"pc105"`.
 - `layout`: XKB layout, e.g. `"us"` or `"de"`.
 - `variant`: XKB variant, e.g. `"dvorak"`, or `None`.
 - `options`: XKB options, e.g. `"caps:escape"`, or `None`.
+- `max_hops`: the loop limit, an `int` of at least 1 (default 64; `None` restores the default). An
+  event that went through this many nodes is dropped and reported as
+  [`map2.LoopError`](/map2/reference/errors/#looperror); keys sent by a callback count as continuing
+  the key that called it. Applies right away to every node. See
+  [Cycles](/map2/guides/routing/#cycles).
 
 Raises:
 
-- `TypeError`: unknown keyword argument or a value that isn't a `str`.
-- `ValueError`: the resulting layout doesn't exist (checked right away).
+- `TypeError`: unknown keyword argument or a value of the wrong type.
+- `ValueError`: the resulting layout doesn't exist (checked right away), or `max_hops` is below 1.
+  Nothing is changed then.
 
 ```python
 import map2
@@ -67,6 +73,8 @@ import map2
 map2.default(layout="de")
 # nodes created from now on type and parse keys with the German layout
 mapper = map2.Mapper()
+
+map2.default(max_hops=16)   # cut loops after 16 nodes
 ```
 
 ### `link(chain)`
@@ -81,7 +89,8 @@ nothing. See [Routing](/map2/guides/routing/).
 Raises:
 
 - `TypeError`: a node can't be used at its position.
-- `ValueError`: a link would create a cycle.
+
+The chain may close a loop (`link([a, b, a])`); see [Cycles](/map2/guides/routing/#cycles).
 
 ```python
 import map2

@@ -79,7 +79,7 @@ Node name used in error messages and `ctx["node"]`.
 - Default: `None`
 
 XKB keyboard layout used to interpret characters in mappings. Unset options default to
-[`map2.default(...)`](/map2/reference/map2/#default-model-layout-variant-options), then the
+[`map2.default(...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops), then the
 `XKB_DEFAULT_*` environment variables, then `us`.
 
 ### `modifier_scope`
@@ -457,12 +457,12 @@ Shared by every mapper type. See [Routing](/map2/guides/routing/).
 
 ### `link_to(target)`
 
-Links this node's output to `target`.
+Links this node's output to `target`. Loops (also linking a node to itself) are allowed; see
+[Cycles](/map2/guides/routing/#cycles).
 
 Raises:
 
 - `TypeError`: `target` is not a destination node.
-- `ValueError`: the link would create a cycle (including a self-link).
 
 ### `unlink_to(target)`
 
@@ -483,7 +483,6 @@ Links `target`'s output to this node.
 Raises:
 
 - `TypeError`: `target` is not a source node.
-- `ValueError`: the link would create a cycle.
 
 ### `unlink_from(target)`
 
@@ -508,7 +507,6 @@ Inserts the mapper `target` between this node and the nodes linked to it (`prev 
 Raises:
 
 - `TypeError`: `target` is not a mapper.
-- `ValueError`: the insertion would create a cycle.
 
 ### `insert_after(target)`
 
@@ -517,7 +515,6 @@ Inserts the mapper `target` between this node and the nodes it is linked to (`se
 Raises:
 
 - `TypeError`: `target` is not a mapper.
-- `ValueError`: the insertion would create a cycle.
 
 ```python
 import map2

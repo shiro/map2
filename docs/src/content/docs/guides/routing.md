@@ -152,21 +152,63 @@ Order matters too. With the two mappers swapped, `shortcuts` would see capslock+
 
 ## Cycles
 
-Events must not loop. A link that would close a cycle raises `ValueError`, and the graph is left
-unchanged:
+Links may form loops: a node can be linked back to an earlier node, or to itself. A callback may
+also send keys into its own node, or into a node that leads back to it. This is useful for feedback
+setups, but an event can then go around forever. map2 stops that with a **hop limit**.
+
+Every event counts the nodes it has passed through:
+
+- Events from a device (or from `send()` in your main code) start at 0.
+- Each node that handles an event adds 1 to whatever it emits because of it: the key passed through,
+  a remapped key, a typed sequence, what a callback returns, keys released for it later.
+- Keys a callback sends (`send()`, `press()`, `tap()`, `send_after()`, `Reader.send()`,
+  `Device.send()`) continue the count of the key that called the callback, also from an
+  `async def` callback and from tasks or `asyncio.to_thread()` calls it starts. Each call starts at
+  the same value, so sending three keys in one callback doesn't count three times.
+
+When an event reaches the limit (64 nodes by default), the node that would handle it drops it and
+reports a [`map2.LoopError`](/map2/reference/errors/#looperror) through the normal error handling
+([`map2.on_error`](/map2/reference/map2/#on_errorhandler) or the log). It is reported once per burst,
+not for every dropped event, and the message names the key and the last nodes it went through.
+Key releases are never dropped, and neither are `reset()`, `release_all()` or the releases sent when
+a device goes away, so a loop that was cut leaves no key stuck. The nodes keep working.
+
+A loop that ends on its own is fine. Here `a` and `b` hand a key back and forth until `a` drops it:
 
 ```python
 import map2
 
 a, b = map2.Mapper(name="a"), map2.Mapper(name="b")
-a.link_to(b)
-try:
-    b.link_to(a)
-except ValueError as e:
-    print(e)  # linking 'b' to 'a' would create a cycle ('a' already leads to 'b')
+writer = map2.Writer(name="out")
+map2.link([a, b, a])
+b.link_to(writer)
+a.map("1", "2")
+b.map("2", "3")
+a.map("3", "4")
+b.map("4", "5")
+a.nop("5")   # the end of the loop
+# pressing 1 sends 3 and 5 to the writer: 4 hops, far below the limit
 ```
 
-Linking a node to itself is rejected the same way.
+A plain forwarding loop doesn't end: every key that comes in goes around until the limit cuts it.
+Mouse movement and other events go around such a loop too, and each pass reaches the nodes linked
+after it again. Map keys that enter a loop so they leave it, like `a.nop("5")` above.
+
+Change the limit with [`map2.default(max_hops=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops); it applies
+right away:
+
+```python
+import map2
+
+map2.default(max_hops=16)    # long chains or deep loops: raise it; tight setups: lower it
+map2.default(max_hops=None)  # back to 64
+```
+
+What the hop count can't follow: keys sent from threads you start yourself (`threading.Thread`)
+start at 0 again, like keys sent from your main code. A loop that goes through your own thread
+(a callback starts a thread that sends a key that calls the callback again) is never cut, so
+avoid it, or pass the work back through map2 instead (`asyncio.to_thread()` from an `async def`
+callback keeps the count).
 
 ## Nodes stay alive while linked
 

@@ -119,7 +119,7 @@ Node name used in error messages.
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options) values
+- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options-max_hops) values
 
 XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
 
@@ -206,7 +206,6 @@ Links `target`'s output to this writer.
 Raises:
 
 - `TypeError`: `target` is not a source node.
-- `ValueError`: the link would create a cycle.
 
 ### `unlink_from(target)`
 

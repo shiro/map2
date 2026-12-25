@@ -145,7 +145,7 @@ grab_immediately=True` raises `ValueError`.
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options) values
+- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options-max_hops) values
 
 XKB keyboard layout used to parse [`send()`](#sendval) sequences.
 
@@ -243,7 +243,6 @@ devices.
 Raises:
 
 - `TypeError`: `target` is not a destination node.
-- `ValueError`: the link would create a cycle.
 
 ### `unlink_to(target)`
 
@@ -268,7 +267,6 @@ Inserts the mapper `target` between this reader and the nodes it is linked to.
 Raises:
 
 - `TypeError`: `target` is not a mapper.
-- `ValueError`: the insertion would create a cycle.
 
 ```python
 import map2

@@ -56,8 +56,8 @@ map2.link([mouse, writer])  # mouse events go straight to the writer
 map2.wait()
 ```
 
-Links can be changed while the script runs (`unlink`, `insert_after`, ...), and cycles are
-rejected. Linked nodes stay alive even without a variable. See
+Links can be changed while the script runs (`unlink`, `insert_after`, ...), and may form loops
+(a hop limit stops events that would go around forever). Linked nodes stay alive even without a variable. See
 [Routing](/map2/guides/routing/).
 
 ## Grabbing

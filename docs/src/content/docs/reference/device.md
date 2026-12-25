@@ -251,7 +251,6 @@ nodes linked to its Reader still get them too. See
 Raises:
 
 - `TypeError`: `target` is not a destination node.
-- `ValueError`: the link would create a cycle.
 
 #### `unlink_to(target)`
 
