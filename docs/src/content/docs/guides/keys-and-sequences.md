@@ -179,7 +179,7 @@ try:
     mapper.map("a", "{pagedwn}")
 except map2.ParseError as e:
     print(e.input, e.position, e.hint)
-    # {pagedwn} 1 did you mean: pagedown, page_down, pgdn?
+    # {pagedwn} 1 did you mean: pagedown, pageup?
 ```
 
 `str(e)` shows the input with a marker under the problem. Common mistakes: `"shift+a"` (write

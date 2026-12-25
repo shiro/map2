@@ -26,7 +26,7 @@ mapper = map2.Mapper()
 try:
     mapper.map("lefmeta", "a")
 except map2.ParseError as e:
-    print(e.input, e.position, e.hint)   # lefmeta 0 did you mean: left_meta, lmeta, left?
+    print(e.input, e.position, e.hint)   # lefmeta 0 did you mean: left_meta, left, right_meta?
 ```
 
 ## Hierarchy

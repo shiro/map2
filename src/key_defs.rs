@@ -705,27 +705,29 @@ pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
     if norm.is_empty() {
         return vec![];
     }
-    let mut candidates: Vec<(usize, String)> = vec![];
-    let mut push = |display: String| {
-        let d = levenshtein(&norm, &normalize_name(&display));
+    // One entry per key (shown under its canonical name), ranked by its closest spelling.
+    let mut best: Vec<(usize, String)> = vec![];
+    let mut push = |spelling: &str, key: Key| {
+        let d = levenshtein(&norm, &normalize_name(spelling));
         let max = (norm.chars().count() / 3).max(1) + 1;
-        if d <= max && !candidates.iter().any(|(_, c)| c == &display) {
-            candidates.push((d, display));
+        if d > max {
+            return;
+        }
+        let canonical = key.canonical_name();
+        match best.iter_mut().find(|(_, c)| *c == canonical) {
+            Some(entry) => entry.0 = entry.0.min(d),
+            None => best.push((d, canonical)),
         }
     };
     for (alias, key) in key_alias_list() {
-        // `leftctrl` is just `left_ctrl` without the underscore: suggest the canonical spelling only.
-        let canonical = key.canonical_name();
-        if alias != canonical && normalize_name(alias) == normalize_name(&canonical) && key.as_modifier().is_some() {
-            continue;
-        }
-        push(alias.to_string());
+        push(alias, key);
     }
     for (key, _) in all_ev_keys() {
-        push(Key::from(key).canonical_name());
+        let key = Key::from(key);
+        push(&key.canonical_name(), key);
     }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
-    candidates.into_iter().take(n).map(|(_, s)| s).collect()
+    best.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
+    best.into_iter().take(n).map(|(_, s)| s).collect()
 }
 
 fn levenshtein(a: &str, b: &str) -> usize {

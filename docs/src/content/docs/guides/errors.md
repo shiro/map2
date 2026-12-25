@@ -45,7 +45,7 @@ Raised by everything that takes keys or key sequences. Its attributes point at t
 |---|---|
 | `input` | the full string that failed to parse |
 | `position` | 0-based character offset of the problem |
-| `hint` | a suggestion, e.g. `"did you mean: pagedown, page_down, pgdn?"` |
+| `hint` | a suggestion, e.g. `"did you mean: pagedown, pageup?"` |
 
 Each of them can be `None`.
 
@@ -57,7 +57,7 @@ try:
     mapper.map("lft_ctrl", "a")
 except map2.ParseError as e:
     print(e.input, e.position, e.hint)
-    # lft_ctrl 0 did you mean: left_ctrl, lctrl, ctrl?
+    # lft_ctrl 0 did you mean: left_ctrl, right_ctrl?
 ```
 
 ### `DeviceError`
