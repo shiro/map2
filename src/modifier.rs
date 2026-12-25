@@ -628,6 +628,12 @@ impl ModifierSet {
         })
     }
 
+    /// Keeps the hardware modifiers and the virtual modifiers in `known` (those a node's mappings mention): virtual
+    /// modifiers a node doesn't know about don't affect its matching.
+    pub fn masked_virtual(self, known: ModifierSet) -> Self {
+        self.hardware() | (self & known)
+    }
+
     /// Updates the set from a key event. Repeats (value 2) and non-modifier keys are ignored.
     /// Returns true if the set changed.
     pub fn update(&mut self, key: &Key, value: i32) -> bool {
@@ -837,7 +843,8 @@ impl ModifierPattern {
         out
     }
 
-    /// Exact-match semantics: every held kind must be accounted for.
+    /// Exact-match semantics: every held kind must be accounted for, and the held virtual modifiers must equal the
+    /// required ones. Callers first drop virtual modifiers the node doesn't know ([`ModifierSet::masked_virtual`]).
     pub fn matches(self, held: ModifierSet) -> bool {
         for k in ModifierKind::ALL {
             let held_k = held.of_kind(k);
@@ -1089,6 +1096,7 @@ mod tests {
         assert_eq!(s.hardware(), set(&[Modifier::RightShift]));
         assert_eq!(s.virtual_only(), set(&[nav, sym]));
         assert_eq!(s.names(), vec!["right_shift", "&mod_test_set_a", "&mod_test_set_b"]);
+        assert_eq!(s.masked_virtual(set(&[sym])), set(&[Modifier::RightShift, sym]));
         assert_eq!(format!("{s:?}"), "{right_shift, &mod_test_set_a, &mod_test_set_b}");
         assert!(s.contains_all(set(&[nav])) && !set(&[nav]).contains_all(s));
         // the highest bit works like any other

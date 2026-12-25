@@ -11,7 +11,8 @@
 //!
 //! Single key actions (mapping sources, `map_key`):
 //! - an optional modifier prefix: sigils `^` ctrl, `+` shift, `!` alt, `#` meta (either side), and/or braced
-//!   modifier names `{left_ctrl}`, `{right_alt}`, `{ctrl}` (a sided name matches that side only)
+//!   modifier names `{left_ctrl}`, `{right_alt}`, `{ctrl}` (a sided name matches that side only), and virtual
+//!   modifiers `{&nav}`
 //! - then exactly one key: `a`, `tab`, `{tab}`, `a down`, `{a down}`, `\^`, `%launch`, `&nav`, or a motion action
 //!   (no prefix allowed)
 
@@ -308,6 +309,20 @@ impl<'a> Parser<'a> {
                 // a braced modifier name followed by more input is a prefix
                 if close + 1 < input.len() {
                     let name = input[pos + 1..close].trim();
+                    let name_pos = pos + 1 + input[pos + 1..close].find(name).unwrap_or(0);
+                    if let Some((kind, vname)) = virtual_token(name)
+                        && !vname.contains(char::is_whitespace)
+                    {
+                        if kind == VirtualKind::Key {
+                            return self
+                                .fail(name_pos, KeyParseError::VirtualKeyAsModifier { name: vname.to_string() });
+                        }
+                        let id = self.resolve_virtual(kind, vname, name_pos)?;
+                        prefix.add_exact(Modifier::Virtual(id));
+                        has_prefix = true;
+                        pos = close + 1;
+                        continue;
+                    }
                     if let Some(m) = Modifier::from_name(name) {
                         prefix.add_exact(m);
                         has_prefix = true;
@@ -598,8 +613,14 @@ mod tests {
     #[test]
     fn virtual_names() {
         let nav = vid(VirtualKind::Modifier, "p_nav");
+        let sym = vid(VirtualKind::Modifier, "p_sym");
         let launch = vid(VirtualKind::Key, "p_launch");
         let e = ModifierPattern::EMPTY;
+        let p_nav = ModifierPattern::from_set(ModifierSet::single(Modifier::Virtual(nav)));
+        let mut p_nav_shift = p_nav;
+        p_nav_shift.add_any(ModifierKind::Shift);
+        let p_nav_sym =
+            ModifierPattern::from_set([Modifier::Virtual(nav), Modifier::Virtual(sym)].into_iter().collect());
 
         // sequences: braced only
         assert_eq!(seq("{&p_nav}"), vec![vclick(nav, e)]);
@@ -618,6 +639,14 @@ mod tests {
             ("{ %p_launch }", vclick(launch, e)),
             ("&p_nav down", vact(nav, 1)),
             ("{%p_launch up}", vact(launch, 0)),
+            // virtual modifier prefixes
+            ("{&p_nav}h", click_m(KEY_H, p_nav)),
+            ("{ &p_nav }{h down}", act(KEY_H, 1, p_nav)),
+            ("{&p_nav}+h", click_m(KEY_H, p_nav_shift)),
+            ("+{&p_nav}H", click_m(KEY_H, p_nav_shift)),
+            ("{&p_nav}{&p_sym}h", click_m(KEY_H, p_nav_sym)),
+            ("{&p_nav}%p_launch", vclick(launch, p_nav)),
+            ("{&p_nav}{&p_sym}", vclick(sym, p_nav)),
         ] {
             assert_eq!(single(input), want, "{input}");
         }
@@ -658,12 +687,18 @@ mod tests {
             );
         }
         assert!(invalid(VirtualKind::Key)(single_err("%Launch")));
+        assert!(invalid(VirtualKind::Modifier)(single_err("{&Nav}h")));
         // longest valid name
         assert!(parse_sequence(&format!("{{&{}}}", "b".repeat(MAX_VIRTUAL_NAME_LEN)), None).is_ok());
         // one name, one kind
         for bad in ["{%p_err_nav}", "{&p_err_launch}"] {
             assert!(matches!(seq_err(bad), KeyParseError::Virtual(VirtualNameError::Clash { .. })), "{bad}");
         }
+        assert!(matches!(single_err("{&p_err_launch}h"), KeyParseError::Virtual(VirtualNameError::Clash { .. })));
+        // a virtual key isn't a modifier prefix
+        assert_eq!(single_err("{%p_err_launch}h"), KeyParseError::VirtualKeyAsModifier { name: "p_err_launch".into() });
+        // a held state can't be a prefix
+        assert_eq!(single_err("{&p_err_nav down}h"), KeyParseError::ExpectedSingleKeyAction);
         assert!(matches!(seq_err("{& nav}"), KeyParseError::InvalidState { .. }));
 
         // messages and positions
@@ -674,13 +709,15 @@ mod tests {
             err.to_string().starts_with("invalid virtual modifier name '&Bad'\n  ab{&Bad}\n     ^\nnames use"),
             "{err}"
         );
-        let err = parse_single("{ &Bad }", Some(&t)).unwrap_err();
+        let err = parse_single("{ &Bad }h", Some(&t)).unwrap_err();
         assert_eq!(err.position(), 2);
         assert!(err.to_string().contains("e.g. '{&nav}'"), "{err}");
         let err = parse_single("%Bad", Some(&t)).unwrap_err();
         assert!(err.to_string().contains("e.g. '{%nav}'"), "{err}");
         let err = parse_sequence("{%p_err_nav}", Some(&t)).unwrap_err();
         assert!(err.to_string().starts_with("'%p_err_nav' can't be a virtual key"), "{err}");
+        let err = parse_single("{%p_err_launch}h", Some(&t)).unwrap_err();
+        assert!(err.to_string().contains("'{&p_err_launch}h'"), "{err}");
     }
 
     #[test]

@@ -37,6 +37,8 @@ pub enum KeyParseError {
     Syntax { message: String },
     /// A bad virtual name (`{&Nav}`), a name used as both kinds, or too many names.
     Virtual(crate::modifier::VirtualNameError),
+    /// A virtual key used as a modifier prefix (`{%launch}h`).
+    VirtualKeyAsModifier { name: String },
 }
 
 impl KeyParseError {
@@ -64,6 +66,7 @@ impl KeyParseError {
             Empty => "empty input".to_string(),
             Syntax { message } => message.clone(),
             Virtual(e) => e.message(),
+            VirtualKeyAsModifier { name } => format!("'%{name}' is a virtual key, not a modifier"),
         }
     }
 
@@ -89,6 +92,7 @@ impl KeyParseError {
             UnknownAxis { kind, .. } => Some(format!("use an evdev axis name, e.g. '{} X 10'", kind)),
             InvalidState { .. } => Some("e.g. '{a down}'".to_string()),
             Virtual(e) => Some(e.hint()),
+            VirtualKeyAsModifier { name } => Some(format!("a virtual modifier prefix uses '&': '{{&{name}}}h'")),
             ExpectedSingleKeyAction => {
                 Some("a mapping source is a single key, optionally with modifiers, e.g. '^a' or '{a down}'".to_string())
             }

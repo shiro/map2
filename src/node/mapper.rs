@@ -171,12 +171,12 @@ impl Mapper {
         Ok(obj)
     }
 
-    /// Map `src` (a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"%launch"`,
-    /// `"a down"`) to `dst`: a key sequence string, or a callable. A key without state mapped to a single key holds
-    /// that key while the source is held (`"{&nav}"` holds a virtual modifier); mapped to a longer sequence, the
-    /// sequence is typed on press. Callables are called on every state as `callback(key, state)` (see the module
-    /// docs for return values); `async def` callables run on map2's asyncio loop and the node waits for them before
-    /// handling its next event.
+    /// Map `src` (a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"{&nav}h"`,
+    /// `"%launch"`, `"a down"`) to `dst`: a key sequence string, or a callable. A key without state mapped to a
+    /// single key holds that key while the source is held (`"{&nav}"` holds a virtual modifier); mapped to a longer
+    /// sequence, the sequence is typed on press. Callables are called on every state as `callback(key, state)` (see
+    /// the module docs for return values); `async def` callables run on map2's asyncio loop and the node waits for
+    /// them before handling its next event.
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         let dst = parse_destination(dst, &self.link.transformer)?;

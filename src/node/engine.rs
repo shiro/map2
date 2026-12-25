@@ -173,8 +173,23 @@ impl Plan {
     }
 }
 
-/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up). Only hardware modifiers
-/// take part in matching: callers pass `held.hardware()`.
+/// The virtual modifiers the mapping patterns mention (`{&nav}h` → `&nav`). Others are ignored for matching, so a
+/// node that knows nothing about `&nav` behaves the same whether or not `&nav` is held.
+pub fn known_virtual(mappings: &Mappings) -> ModifierSet {
+    let mut known = ModifierSet::EMPTY;
+    for k in mappings.keys() {
+        known |= k.modifiers.exact.virtual_only();
+    }
+    known
+}
+
+/// `held` as the node's matching sees it: unknown virtual modifiers dropped (see [`known_virtual`]).
+pub fn matching_view(mappings: &Mappings, held: ModifierSet) -> ModifierSet {
+    if held.virtual_only().is_empty() { held } else { held.masked_virtual(known_virtual(mappings)) }
+}
+
+/// Finds the most specific pattern for which `key` has any mapping (down, repeat or up). `held` must already be the
+/// [`matching_view`].
 pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<Plan> {
     if mappings.is_empty() {
         return None;
@@ -243,6 +258,15 @@ impl KeyEngine {
             .filter(|a| a.counts_as_modifier() && (scope == 0 || a.scope == scope))
             .filter_map(|a| Modifier::from_key(&a.key))
             .collect()
+    }
+
+    /// Effective modifiers within `scope` as this node's matching sees them (see [`matching_view`]).
+    fn matching_mods_in<M: KeyTable>(&self, shared: &Arc<NodeShared<M>>, scope: u64) -> ModifierSet {
+        let eff = self.effective_mods_in(scope);
+        if eff.virtual_only().is_empty() {
+            return eff;
+        }
+        matching_view(lock(&shared.table).mappings(), eff)
     }
 
     /// Calls a callback for `key`/`value` (flushing pending output first so ordering is kept).
@@ -380,25 +404,31 @@ impl KeyEngine {
         }
         let is_mod = key.is_modifier();
         let scope = self.scope.key(src);
-        // virtual modifiers don't take part in matching: only the hardware modifiers count
-        let eff = self.effective_mods_in(scope).hardware();
-        let (plan, fallback) = if mappings_enabled {
+        let (eff, eff_with_key, plan, fallback) = {
             let table = lock(&shared.table);
-            let plan = lookup_plan(table.mappings(), key, eff);
-            // virtual modifiers never go to the fallback handler: they keep flowing to later nodes
-            let is_virtual_mod = is_mod && key.is_virtual();
-            let wants_fallback = !is_virtual_mod && (!is_mod || self.fallback_for_modifiers);
-            let fallback = if plan.is_none() && wants_fallback { table.fallback() } else { None };
-            (plan, fallback)
-        } else {
-            (None, None)
+            let eff = matching_view(table.mappings(), self.effective_mods_in(scope));
+            let eff_with_key = match Modifier::from_key(&key) {
+                Some(m) => matching_view(table.mappings(), eff.with(m)),
+                None => eff,
+            };
+            let (plan, fallback) = if mappings_enabled {
+                let plan = lookup_plan(table.mappings(), key, eff);
+                // virtual modifiers never go to the fallback handler: they keep flowing to later nodes
+                let is_virtual_mod = is_mod && key.is_virtual();
+                let wants_fallback = !is_virtual_mod && (!is_mod || self.fallback_for_modifiers);
+                let fallback = if plan.is_none() && wants_fallback { table.fallback() } else { None };
+                (plan, fallback)
+            } else {
+                (None, None)
+            };
+            (eff, eff_with_key, plan, fallback)
         };
 
         if is_mod {
             // an unmapped modifier changes the effective modifiers
             let mapped_down = plan.as_ref().map(|p| p.down.is_some()).unwrap_or(false);
-            if !mapped_down && let Some(m) = Modifier::from_key(&key) {
-                self.break_out_mismatched(shared, eff.with(m).hardware(), scope).await;
+            if !mapped_down {
+                self.break_out_mismatched(shared, eff_with_key, scope).await;
             }
         } else {
             self.break_out_masked(shared).await;
@@ -532,7 +562,7 @@ impl KeyEngine {
         self.emitter.release_holder(holder);
         self.emitter.clear_mask_of(act.id);
         if was_effective {
-            let eff = self.effective_mods_in(act.scope).hardware();
+            let eff = self.matching_mods_in(shared, act.scope);
             self.break_out_mismatched(shared, eff, act.scope).await;
         }
     }
@@ -838,6 +868,20 @@ mod tests {
     }
 
     #[test]
+    fn virtual_modifier_layer_and_lifting() {
+        let (s, mut e) = setup(&[("{&eng_nav}h", "=left"), ("x", "y")]);
+        // the mapping consumes &eng_nav like ^h -> left consumes ctrl: lifted downstream while left is held
+        assert_eq!(
+            run(&s, &mut e, "+&eng_nav +h =h -h -&eng_nav"),
+            "+&eng_nav -&eng_nav +left =left -left +&eng_nav -&eng_nav"
+        );
+        // exact semantics: x -> y doesn't fire while &eng_nav is held, x passes through unchanged
+        assert_eq!(run(&s, &mut e, "+&eng_nav +x -x -&eng_nav"), "+&eng_nav +x -x -&eng_nav");
+        assert_eq!(run(&s, &mut e, "+x -x"), "+y -y");
+        assert_eq!(e.effective_mods(), ModifierSet::EMPTY);
+    }
+
+    #[test]
     fn unknown_virtual_modifiers_are_ignored_for_matching() {
         let (s, mut e) = setup(&[("x", "y"), ("^a", "b")]);
         crate::modifier::VirtualId::register(crate::modifier::VirtualKind::Modifier, "eng_other").unwrap();
@@ -860,6 +904,16 @@ mod tests {
     }
 
     #[test]
+    fn break_out_on_virtual_modifier_release() {
+        let (s, mut e) = setup(&[("{&eng_brk}h", "=left")]);
+        assert_eq!(run(&s, &mut e, "+&eng_brk +h"), "+&eng_brk -&eng_brk +left");
+        // releasing &eng_brk while h is held releases left right away; h's later events are ignored
+        assert_eq!(run(&s, &mut e, "-&eng_brk"), "-left");
+        assert_eq!(run(&s, &mut e, "=h -h"), "");
+        assert!(e.emitter.down().is_empty());
+    }
+
+    #[test]
     fn release_all_and_source_gone_release_virtual_modifiers() {
         let (s, mut e) = setup(&[("capslock", "={&eng_rel}")]);
         assert_eq!(run(&s, &mut e, "+capslock +&eng_rel2"), "+&eng_rel +&eng_rel2");
@@ -877,8 +931,12 @@ mod tests {
 
     #[test]
     fn virtual_keys_are_keys() {
-        let (s, mut e) = setup(&[("%eng_key", "=b"), ("^%eng_key", "d")]);
+        let (s, mut e) = setup(&[("%eng_key", "=b"), ("{&eng_vk_nav}%eng_key", "c"), ("^%eng_key", "d")]);
         assert_eq!(run(&s, &mut e, "+%eng_key =%eng_key -%eng_key"), "+b =b -b");
+        assert_eq!(
+            run(&s, &mut e, "+&eng_vk_nav +%eng_key -%eng_key -&eng_vk_nav"),
+            "+&eng_vk_nav -&eng_vk_nav +c -c +&eng_vk_nav -&eng_vk_nav"
+        );
         assert_eq!(
             run(&s, &mut e, "+leftctrl +%eng_key -%eng_key -leftctrl"),
             "+left_ctrl -left_ctrl +d -d +left_ctrl -left_ctrl"
