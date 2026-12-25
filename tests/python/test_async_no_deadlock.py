@@ -7,6 +7,7 @@ code, died, shut down) finishes every job it had. Every test has a hard timeout 
 """
 
 import asyncio
+import contextlib
 import gc
 import random
 import subprocess
@@ -583,7 +584,7 @@ def test_loop_stopped_or_killed_by_user_code(io, body, message):
     [
         ("asyncio.get_event_loop().close()", RuntimeError),
         ("asyncio.run(asyncio.sleep(0))", RuntimeError),
-        ("asyncio.new_event_loop().run_until_complete(asyncio.sleep(0))", RuntimeError),
+        ("with contextlib.closing(asyncio.new_event_loop()) as lp: lp.run_until_complete(asyncio.sleep(0))", RuntimeError),
         ("raise KeyboardInterrupt", KeyboardInterrupt),
         ("raise SystemExit(4)", SystemExit),
     ],
@@ -592,7 +593,7 @@ def test_loop_stopped_or_killed_by_user_code(io, body, message):
 def test_hostile_loop_calls_are_reported_and_the_loop_survives(io, body, exc):
     t._set_async_timeout(30)
     x = io(map2.Mapper())
-    ns = {"asyncio": asyncio}
+    ns = {"asyncio": asyncio, "contextlib": contextlib}
     exec(f"async def bad(key, state):\n    if state == 'down':\n        {body}\n", ns)
     x.nodes[0].map("a", ns["bad"])
     t.push(x.r, "+a -a")

@@ -8,6 +8,7 @@ wall times: a loop the limit didn't stop would hang or take long.
 
 import asyncio
 import logging
+import re
 import threading
 import time
 
@@ -461,16 +462,26 @@ def test_fan_out_cycle_is_cut_by_the_budget():
 
 
 def test_the_budget_applies_per_burst():
-    """A burst ends after 500 ms without looping events: the budget starts afresh, and is reported again."""
+    """A burst ends after 500 ms without looping events: the budget starts afresh, and is reported again.
+
+    The guard is per node and the three nodes of the cycle run concurrently, so how many of them go over the budget
+    (1 to 3) varies: what's fixed is that each node reports at most once per burst, and that every burst reports.
+    """
+
+    def reported_nodes(errs):
+        nodes = [re.search(r"Mapper '(\w+)'", str(e)).group(1) for e in errs]
+        assert len(nodes) == len(set(nodes)), [str(e) for e in errs]  # once per node and burst
+        assert all("50" in str(e) for e in errs)
+        return nodes
+
     map2.default(max_loop_events=50)
     a, b, c, w = fan_out_cycle()
     t.push(a, "+a -a")
-    assert len(loop_errors()) == 1
+    assert reported_nodes(loop_errors())
     time.sleep(0.7)
     t.drain(w)
     t.push(a, "+a -a")
-    errs = loop_errors()
-    assert len(errs) == 1 and "50" in str(errs[0])
+    assert reported_nodes(loop_errors()), "the second burst is reported again"
     assert held_after(t.drain(w)) == set()
     assert a.pressed_keys == frozenset() and a.output_keys == frozenset()
 

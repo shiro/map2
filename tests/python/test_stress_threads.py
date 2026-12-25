@@ -52,6 +52,18 @@ def poke(rnd, nodes, nested=False):
         stack.pop()
 
 
+def take(items, rnd):
+    """Removes a random item (the oldest without `rnd`) of a list shared between threads; None if it's empty.
+
+    A lock alone doesn't do: a GC finalizer running between the length check and the pop, on this very thread
+    (the lock is reentrant for that), may empty the list, so the IndexError is what says "nothing to take"."""
+    with SHARED:
+        try:
+            return items.pop(rnd.randrange(len(items)) if rnd else 0)
+        except (IndexError, ValueError):  # empty (randrange(0) is a ValueError)
+            return None
+
+
 def _poke(rnd, nodes, a, b, op):
     try:
         if op == 0:
@@ -86,21 +98,29 @@ def _poke(rnd, nodes, a, b, op):
             a.send("b")
         elif op == 13:
             dev = t.add_device(f"Stress {rnd.randrange(3)}")
-            DEVS.append(dev)
-        elif op == 14 and DEVS:
-            DEVS.pop(rnd.randrange(len(DEVS))).unplug()
+            with SHARED:
+                DEVS.append(dev)
+        elif op == 14:
+            dev = take(DEVS, rnd)
+            if dev:
+                dev.unplug()
         elif op == 15 and CREATED.append(1) is None and len(CREATED) < 40:
             r = map2.Reader(filter=lambda info: (Fin(rnd), poke(rnd, nodes), True)[2])
             r.on_connect(lambda dev: (poke(rnd, nodes), Fin(rnd))[1])
             r.link_to(a)
-            READERS.append(r)
-            if len(READERS) > 4:
-                READERS.pop(0).close()
+            with SHARED:
+                READERS.append(r)
+            old = take(READERS, None) if len(READERS) > 4 else None
+            if old:
+                old.close()
         elif op == 16:
             map2.shutdown(timeout=0.3)
         else:
-            if DEVS:
-                t.push(rnd.choice(READERS) if READERS else a, "+a -a")
+            with SHARED:
+                target = rnd.choice(READERS) if READERS else a
+                have_devs = bool(DEVS)
+            if have_devs:
+                t.push(target, "+a -a")
     except (ValueError, TypeError, map2.Error, RuntimeError):
         pass
 
@@ -146,6 +166,7 @@ def hang_report():
     return "\n".join(out)
 
 
+SHARED = threading.RLock()  # guards DEVS and READERS (every worker and finalizer touches them; reentrant: a GC finalizer can run inside the block)
 DEVS = []
 CREATED = []  # caps Readers: a filter that creates Readers would fork-bomb threads
 READERS = []
