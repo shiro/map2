@@ -394,9 +394,16 @@ def resume():
         _stopped = False
 "#;
 
+static MODULE: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+
+/// The helper module if an async callback ever loaded it. Loading it imports asyncio and concurrent.futures, which
+/// fails during interpreter shutdown ("can't register atexit after shutdown"): stop/resume must not load it.
+fn loaded_module(py: Python<'_>) -> Option<&Bound<'_, PyModule>> {
+    MODULE.get(py).map(|m| m.bind(py))
+}
+
 /// The embedded helper module (once per interpreter).
 fn module(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
-    static MODULE: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
     MODULE
         .get_or_try_init(py, || -> PyResult<Py<PyModule>> {
             let code = std::ffi::CString::new(LOOP_PY).expect("no NUL in source");
@@ -500,7 +507,9 @@ pub async fn await_result(pending: Pending) -> CallbackReturn {
 /// map2's shutdown and at the end of a testing session; coroutines are refused until [`resume`]. A
 /// `KeyboardInterrupt` while waiting is returned.
 pub fn stop(py: Python, timeout: Duration) -> PyResult<()> {
-    match module(py).and_then(|m| m.call_method1("stop", (timeout.as_secs_f64(),))) {
+    // no async callback ever ran: there is no loop to stop (and loading the module now would fail at exit)
+    let Some(m) = loaded_module(py) else { return Ok(()) };
+    match m.call_method1("stop", (timeout.as_secs_f64(),)) {
         Ok(_) => Ok(()),
         Err(err) if err.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py) => Err(err),
         Err(err) => {
@@ -512,7 +521,9 @@ pub fn stop(py: Python, timeout: Duration) -> PyResult<()> {
 
 /// Lets the next coroutine start a new loop.
 pub fn resume(py: Python) {
-    let _ = module(py).and_then(|m| m.call_method0("resume"));
+    if let Some(m) = loaded_module(py) {
+        let _ = m.call_method0("resume");
+    }
 }
 
 /// One scheduled coroutine: hands its parsed return value to the waiting node and releases its in-flight token.
