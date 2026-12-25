@@ -16,6 +16,12 @@ A script builds a graph of nodes: a :class:`Reader` (input devices) linked throu
 
 Errors raised by map2 calls derive from :class:`Error`; errors raised by your callbacks in the
 background are reported through :func:`on_error` / logging (see :func:`wait` ``raise_errors``).
+
+In a callback (any function map2 calls: mapping, hotplug and window callbacks, device filters,
+``on_shutdown`` hooks, the ``on_error`` handler), map2 calls never wait: calls such as ``sync()``,
+``reset()``, ``Writer.flush()``, ``Device.grab()`` or :func:`shutdown` queue their work in order and
+return at once, so a callback can't deadlock map2. :func:`wait` and ``map2.testing.settle()``
+raise ``RuntimeError`` there.
 """
 
 import re
@@ -349,6 +355,7 @@ def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, 
 
     Raises:
         SystemExit: After ``map2.exit(code)`` from a callback (map2 is shut down first).
+        RuntimeError: Called from a callback.
         ValueError: Unknown signal name.
         BaseException: With ``raise_errors=True``, the first unhandled background exception.
     """
@@ -357,7 +364,7 @@ def exit(code: int | None = None) -> None:
     """Exits the script cleanly with ``code`` (default 0).
 
     From the main thread, shuts down and raises ``SystemExit(code)``; from a callback, makes
-    ``wait()`` (or the main thread) do that. Inside ``map2.testing.session()`` the exit is only
+    ``wait()`` (or the main thread) do that once the callback returned. Inside ``map2.testing.session()`` the exit is only
     recorded.
 
     Raises:
@@ -369,7 +376,7 @@ def shutdown(timeout: float = 1.0) -> None:
 
     Runs the :func:`on_shutdown` hooks, closes every Reader (held keys are released through the
     graph), waits for the mappers, then closes every Writer. Idempotent. Runs automatically at
-    interpreter exit.
+    interpreter exit. In a callback it starts the shutdown and returns at once.
 
     Args:
         timeout: Upper bound in seconds for the whole sequence.
@@ -411,6 +418,8 @@ def on_error(handler: ErrorHandler | None) -> ErrorHandler | None:
 
 def reset_all(timeout: float = 1.0) -> bool:
     """``reset()`` on every live node (mappers first, writers last) and wait for them.
+
+    In a callback the resets are queued in order and it returns True at once.
 
     Returns:
         False if some node didn't finish within ``timeout``.
@@ -585,7 +594,8 @@ class Device:
 
         By default the grab waits until no key is held on the device (at most 2 s; events keep being
         forwarded meanwhile, so keys held now still release correctly); ``immediately=True`` grabs
-        right away. Does nothing if the device is already grabbed.
+        right away. Does nothing if the device is already grabbed. In a callback it returns at once;
+        a failure is then reported like other background errors.
 
         Raises:
             DeviceError: Grabbing failed, e.g. :class:`DeviceBusy`.
@@ -599,7 +609,10 @@ class Device:
             DeviceError: Ungrabbing failed.
         """
     def close(self) -> None:
-        """Stops reading: releases held keys, ungrabs and closes the device. Idempotent."""
+        """Stops reading: releases held keys, ungrabs and closes the device. Idempotent.
+
+        Waits (at most 1 s) until that is done, except in a callback.
+        """
     def on_disconnect(self, callback: Callable[[Device], object] | None) -> None:
         """Calls ``callback(device)`` once the device disconnects (after its keys were released). None removes it.
 
@@ -747,7 +760,8 @@ class Reader:
     def grab(self, *, immediately: bool = False) -> None:
         """Grabs every device, once no key is held on it (or right away with ``immediately=True``).
 
-        Devices connecting later are grabbed the same way.
+        Devices connecting later are grabbed the same way. In a callback it returns at once; failures
+        are then reported like other background errors.
 
         Raises:
             DeviceError: Grabbing a device failed, e.g. :class:`DeviceBusy`.
@@ -763,7 +777,7 @@ class Reader:
     def close(self) -> None:
         """Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching for new devices.
 
-        Idempotent.
+        Idempotent. In a callback it returns at once; the links are removed once the releases went out.
         """
 
 @final
@@ -964,7 +978,7 @@ class _MapperBase:
 
         Keys currently held on the input are ignored until they are pressed again, and the text
         buffer, pending chord and pending tap are cleared. Mappings are kept (see
-        ``clear_mappings()``). Doesn't wait when called from this node's own callback.
+        ``clear_mappings()``). Never waits in a callback: the reset is queued in order.
 
         Returns:
             False if ``wait`` timed out.
@@ -975,7 +989,7 @@ class _MapperBase:
     def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> bool:
         """Release every key this node holds downstream and ignore keys currently held on the input until they are pressed again.
 
-        Mappings and buffers are kept.
+        Mappings and buffers are kept. Never waits in a callback.
 
         Returns:
             False if ``wait`` timed out.
@@ -1008,6 +1022,8 @@ class _MapperBase:
         """
     def sync(self, timeout: float = 1.0) -> bool:
         """Block until every event queued to this node before the call has been processed.
+
+        In a callback it returns True at once.
 
         Returns:
             False on timeout.
@@ -1384,13 +1400,14 @@ class Writer:
     def release_all(self, timeout: float = 1.0) -> bool:
         """Releases every key this writer holds (after the events already queued).
 
-        Returns once the releases are written (True), or False after ``timeout`` seconds.
+        Returns once the releases are written (True), or False after ``timeout`` seconds. In a callback
+        it returns True at once.
 
         Raises:
             NodeClosed: The writer was closed.
         """
     def flush(self, timeout: float = 1.0) -> bool:
-        """Waits until every event queued so far is written.
+        """Waits until every event queued so far is written. In a callback it returns True at once.
 
         Returns:
             False on timeout.
@@ -1401,7 +1418,7 @@ class Writer:
     def close(self, timeout: float = 1.0) -> None:
         """Writes what is queued, releases every held key and destroys the virtual device.
 
-        Idempotent; afterwards ``send()`` raises :class:`NodeClosed`.
+        Idempotent; afterwards ``send()`` raises :class:`NodeClosed`. In a callback it returns at once.
         """
 
 @final

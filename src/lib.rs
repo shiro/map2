@@ -45,6 +45,7 @@ pub mod xkb_transformer_registry;
 
 pub mod shutdown;
 pub mod testing;
+pub mod user_code;
 
 pub mod node;
 pub mod python;

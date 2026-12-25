@@ -9,7 +9,7 @@ use super::callback::{self, CallInfo, CallbackReturn};
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task};
 use super::state::*;
 use super::suffix_tree::SuffixTree;
 use crate::event::InputEvent;
@@ -32,11 +32,7 @@ pub struct TextTable {
     pub mappings: SuffixTree<TextMapping>,
 }
 
-impl MappingTable for TextTable {
-    fn clear(&mut self) {
-        self.mappings.clear();
-    }
-}
+impl MappingTable for TextTable {}
 
 pub type TextMapperLink = NodeShared<TextTable>;
 
@@ -195,7 +191,6 @@ impl TextCore {
         for (_, cb, text) in due {
             shared.flush(self.emitter.take_output());
             let info = CallInfo {
-                node_id: shared.id,
                 node_name: shared.name.clone(),
                 key: text.clone(),
                 state: "down".to_string(),
@@ -347,19 +342,18 @@ impl TextMapper {
             Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
-        lock(&self.link.table).mappings.insert(&chars, TextMapping { action, text: from.to_string() });
+        drop(edit(&self.link.table, |t| t.mappings.insert(&chars, TextMapping { action, text: from.to_string() })));
         Ok(())
     }
 
     /// Mapping snapshot (see `Mapper.snapshot`).
     #[pyo3(signature = (existing = None))]
     pub fn snapshot(&self, existing: Option<&TextMapperSnapshot>) -> Option<TextMapperSnapshot> {
-        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            *table = existing.table.clone();
+            drop(edit(&self.link.table, |t| std::mem::replace(t, existing.table.clone())));
             return None;
         }
-        Some(TextMapperSnapshot { table: table.clone() })
+        Some(TextMapperSnapshot { table: lock(&self.link.table).clone() })
     }
 }
 }

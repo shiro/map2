@@ -155,8 +155,9 @@ by itself, and its later release doesn't send anything. That keeps keys from get
 you switch modes while typing.
 
 `reset()` and `release_all()` wait until the node is done (at most `timeout=1.0` seconds) and
-return `False` on timeout; `wait=False` returns at once. `reset()` called from the node's own
-callback doesn't wait. `map2.reset_all(timeout=1.0)` works the same way.
+return `False` on timeout; `wait=False` returns at once. In a callback they never wait: the work is
+queued in order (see [Callbacks](/map2/guides/callbacks/#in-a-callback-map2-calls-never-wait)).
+`map2.reset_all(timeout=1.0)` works the same way.
 
 `clear_mappings()` deletes the mappings and handlers; keys held at that moment still release
 correctly.
@@ -177,7 +178,7 @@ writer.release_all()         # release everything it holds
 
 `send()` only queues the events. `flush(timeout=1.0)` blocks until everything queued so far is
 written, and `release_all(timeout=1.0)` releases every held key after the events already queued.
-Both return `False` on timeout.
+Both return `False` on timeout. In a callback they return at once.
 
 ## Threads
 

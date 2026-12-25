@@ -375,7 +375,8 @@ impl Writer {
         self.shared.tx.send(msg).map_err(|_| crate::error::node_closed(format!("Writer '{}'", self.shared.name)))
     }
 
-    /// Enqueues `msg` (which carries the ack sender) and waits for the ack.
+    /// Enqueues `msg` (which carries the ack sender) and waits for the ack. From user code (callbacks) it doesn't
+    /// wait and returns true (see [`crate::user_code`]).
     fn request(
         &self,
         py: Python,
@@ -384,6 +385,9 @@ impl Writer {
     ) -> PyResult<bool> {
         let (ack_tx, ack_rx) = std_mpsc::channel();
         self.enqueue(make(ack_tx))?;
+        if !crate::user_code::may_wait() {
+            return Ok(true);
+        }
         let timeout = Duration::from_secs_f64(timeout.max(0.0));
         Ok(py.allow_threads(move || ack_rx.recv_timeout(timeout).is_ok()))
     }
@@ -506,11 +510,9 @@ impl Writer {
     /// The nodes linked to this writer.
     #[getter]
     pub fn prev(&self, py: Python) -> Vec<PyObject> {
-        lock(&self.shared.prev)
-            .values()
-            .filter_map(|v| v.upgrade())
-            .map(|v| v.py_object().clone_ref(py).into_any())
-            .collect()
+        // collected first: no lock held while the handles are looked up (Python code)
+        let prev: Vec<Arc<dyn LinkSrc>> = lock(&self.shared.prev).values().filter_map(|v| v.upgrade()).collect();
+        prev.into_iter().map(|v| v.py_object().clone_ref(py).into_any()).collect()
     }
 
     /// Writes a key sequence. Raises `map2.ParseError` for an invalid sequence and `map2.NodeClosed`
@@ -540,21 +542,22 @@ impl Writer {
     }
 
     /// Releases every key this writer holds (after the events already queued). Returns once
-    /// the releases are written, or after `timeout` seconds.
+    /// the releases are written, or after `timeout` seconds. In a callback it returns at once.
     #[pyo3(signature = (timeout=1.0))]
     pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<bool> {
         self.enqueue(WriterMsg::ReleaseAll)?;
         self.request(py, timeout, WriterMsg::Flush)
     }
 
-    /// Waits until every event queued so far is written. Returns `False` on timeout.
+    /// Waits until every event queued so far is written. Returns `False` on timeout. In a
+    /// callback it returns `True` at once.
     #[pyo3(signature = (timeout=1.0))]
     pub fn flush(&self, py: Python, timeout: f64) -> PyResult<bool> {
         self.request(py, timeout, WriterMsg::Flush)
     }
 
     /// Writes what is queued, releases every held key and destroys the virtual device.
-    /// Idempotent; afterwards `send()` raises.
+    /// Idempotent; afterwards `send()` raises. In a callback it returns at once.
     #[pyo3(signature = (timeout=1.0))]
     pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
         if self.shared.closed.load(Ordering::SeqCst) {

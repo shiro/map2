@@ -9,7 +9,7 @@ use super::engine::{KeyEngine, KeyTable, ModifierScope, callback_key_name, state
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task, start_timer};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task, start_timer};
 use super::state::*;
 use crate::event::InputEvent;
 use crate::*;
@@ -26,11 +26,7 @@ pub struct ModifierMapperTable {
     pub fallback_handler: Option<Arc<Callback>>,
 }
 
-impl MappingTable for ModifierMapperTable {
-    fn clear(&mut self) {
-        *self = ModifierMapperTable::default();
-    }
-}
+impl MappingTable for ModifierMapperTable {}
 
 impl KeyTable for ModifierMapperTable {
     fn mappings(&self) -> &Mappings {
@@ -83,7 +79,6 @@ impl ModifierMapperCore {
             RuntimeAction::PythonCallback(cb) => {
                 shared.flush(self.engine.emitter.take_output());
                 let info = CallInfo {
-                    node_id: shared.id,
                     node_name: shared.name.clone(),
                     key: callback_key_name(&self.trigger, self.engine.input.held_modifiers(), &shared.transformer),
                     state: state_name(value).to_string(),
@@ -269,14 +264,14 @@ impl ModifierMapper {
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         let dst = parse_destination(dst, &self.link.transformer)?;
-        insert_mapping(&mut lock(&self.link.table).mappings, src, dst)
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
     }
 
     /// Map a key to a single key action while the trigger is held (see `Mapper.map_key`).
     pub fn map_key(&self, src: &str, dst: &str) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         let dst = parse_key_action_with_mods(dst, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
-        insert_mapping(&mut lock(&self.link.table).mappings, src, Destination::Seq(vec![dst]))
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, Destination::Seq(vec![dst]))).map(drop)
     }
 
     /// What tapping the trigger alone does: a key sequence string or a callable `callback(key, state)` (called
@@ -286,31 +281,31 @@ impl ModifierMapper {
             Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
-        lock(&self.link.table).click_action = Some(action);
+        drop(edit(&self.link.table, |t| t.click_action.replace(action)));
         Ok(())
     }
 
     /// Call `handler(key, state)` for keys pressed while the trigger is held that have no mapping.
     pub fn map_fallback(&self, handler: &Bound<PyAny>) -> PyResult<()> {
-        lock(&self.link.table).fallback_handler = Some(Callback::new(handler)?);
+        let cb = Callback::new(handler)?;
+        drop(edit(&self.link.table, |t| t.fallback_handler.replace(cb)));
         Ok(())
     }
 
     /// Make `src` do nothing while the trigger is held.
     pub fn nop(&self, src: &str) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
-        insert_nop(&mut lock(&self.link.table).mappings, src)
+        edit(&self.link.table, |t| insert_nop(&mut t.mappings, src)).map(drop)
     }
 
     /// Mapping snapshot (see `Mapper.snapshot`).
     #[pyo3(signature = (existing = None))]
     pub fn snapshot(&self, existing: Option<&ModifierMapperSnapshot>) -> Option<ModifierMapperSnapshot> {
-        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            *table = existing.table.clone();
+            drop(edit(&self.link.table, |t| std::mem::replace(t, existing.table.clone())));
             return None;
         }
-        Some(ModifierMapperSnapshot { table: table.clone() })
+        Some(ModifierMapperSnapshot { table: lock(&self.link.table).clone() })
     }
 }
 }

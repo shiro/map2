@@ -13,12 +13,10 @@
 //!
 //! The callable is classified once, when it is mapped; `async def` callbacks are rejected with `TypeError`.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use uuid::Uuid;
 
 use crate::key_primitives::KeyActionWithMods;
 use crate::parsing::{ParseFailure, ParsedKeyActionVecExt, parse_key_sequence};
@@ -104,7 +102,6 @@ pub enum CallbackReturn {
 /// Arguments and context of one callback invocation.
 #[derive(Debug, Clone)]
 pub struct CallInfo {
-    pub node_id: Uuid,
     pub node_name: String,
     pub key: String,
     pub state: String,
@@ -128,30 +125,6 @@ impl CallInfo {
             d.set_item(*k, v)?;
         }
         Ok(d)
-    }
-}
-
-thread_local! {
-    static CURRENT_NODE: Cell<Option<Uuid>> = const { Cell::new(None) };
-}
-
-/// The node whose callback is running on this thread, if any. Control calls made from a node's own callback don't
-/// wait for the node (it is busy running the callback).
-pub fn current_node() -> Option<Uuid> {
-    CURRENT_NODE.with(|c| c.get())
-}
-
-struct CurrentNodeGuard(Option<Uuid>);
-
-impl CurrentNodeGuard {
-    fn set(id: Uuid) -> Self {
-        Self(CURRENT_NODE.with(|c| c.replace(Some(id))))
-    }
-}
-
-impl Drop for CurrentNodeGuard {
-    fn drop(&mut self) {
-        CURRENT_NODE.with(|c| c.set(self.0));
     }
 }
 
@@ -191,9 +164,9 @@ fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransformer) -> PyRe
 }
 
 /// Calls the callback synchronously (the caller must not hold locks). Errors are reported, never propagated.
+/// Runs as user code: map2 calls made by the callback don't wait (see [`crate::user_code`]).
 pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &XKBTransformer) -> CallbackReturn {
-    let _scope = crate::testing::errors::callback_scope();
-    let _current = CurrentNodeGuard::set(info.node_id);
+    let _scope = crate::user_code::enter();
     Python::with_gil(|py| {
         let result = (|| -> PyResult<CallbackReturn> {
             let all: [PyObject; 2] = [

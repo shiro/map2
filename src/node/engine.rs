@@ -256,7 +256,6 @@ impl KeyEngine {
     ) -> CallbackReturn {
         shared.flush(self.emitter.take_output());
         let info = CallInfo {
-            node_id: shared.id,
             node_name: shared.name.clone(),
             key: callback_key_name(&key, self.input.held_modifiers(), &shared.transformer),
             state: state_name(value).to_string(),

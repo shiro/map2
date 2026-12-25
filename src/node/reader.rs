@@ -3,7 +3,9 @@
 //!
 //! Threading model:
 //! - one control thread per Reader handles hotplug, matching and the Python hotplug callbacks,
-//!   in order, with no Rust lock held while Python runs;
+//!   in order, with no Rust lock held while Python runs or while it takes the GIL;
+//! - Reader methods called from callbacks never wait for the control thread or a device task
+//!   (see [`crate::user_code`]): `close()`, `grab()` and `ungrab()` queue their work and return;
 //! - one tokio task per device reads events (see `device::reading`);
 //! - the per-event path takes no mutex (`next` is an `ArcSwap`).
 
@@ -11,7 +13,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::thread::ThreadId;
 
 use arc_swap::ArcSwap;
 use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
@@ -47,8 +48,17 @@ struct DeviceEntry {
 enum Ctl {
     Hotplug(HotplugEvent, crate::testing::Token),
     InitialScanDone(std_mpsc::Sender<ScanResult>),
-    Ended { sys_path: PathBuf, conn: u64, reason: EndReason, _token: crate::testing::Token },
-    Close(std_mpsc::Sender<()>),
+    Ended {
+        sys_path: PathBuf,
+        conn: u64,
+        reason: EndReason,
+        _token: crate::testing::Token,
+    },
+    /// With `unlink`, the reader's links are removed once the synthetic releases went out.
+    Close {
+        ack: std_mpsc::Sender<()>,
+        unlink: bool,
+    },
 }
 
 /// Outcome of opening the devices present when the Reader was created.
@@ -59,6 +69,8 @@ struct ScanResult {
 }
 
 pub(crate) struct ReaderInner {
+    /// Link id (`Reader.id`).
+    id: Uuid,
     name: String,
     /// Grab mode for devices opened from now on (`grab()`/`ungrab()` change it).
     mode: Mutex<GrabMode>,
@@ -70,7 +82,6 @@ pub(crate) struct ReaderInner {
     /// replaying on_connect for present devices never calls it twice or misses one.
     connect_lock: Mutex<()>,
     ctl: Mutex<Option<std_mpsc::Sender<Ctl>>>,
-    ctl_thread: Mutex<Option<ThreadId>>,
     closed: AtomicBool,
     py_weak: std::sync::OnceLock<Py<PyWeakrefReference>>,
 }
@@ -81,7 +92,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Calls a hotplug callback with a Device; returns its result (None on error, reported).
 fn call_handler(py: Python, handler: &Arc<PyObject>, device: &Py<DevicePy>, context: &str) -> Option<PyObject> {
-    let _scope = crate::testing::errors::callback_scope();
+    let _scope = crate::user_code::enter();
     match handler.call1(py, (device.clone_ref(py),)) {
         Ok(ret) => Some(ret),
         Err(err) => {
@@ -104,22 +115,21 @@ impl ReaderInner {
         lock(&self.devices).values().map(|e| e.shared.clone()).collect()
     }
 
-    /// Stops all devices (synthetic releases, ungrab) and the control thread. Waits up to
-    /// `timeout` for the releases to be sent, unless called from the control thread itself.
-    /// Returns whether everything finished in time.
-    fn close(self: &Arc<Self>, wait: Option<std::time::Duration>) -> bool {
+    /// Stops all devices (synthetic releases, ungrab) and the control thread; with `unlink`, the
+    /// control thread then removes the links. Waits up to `timeout` for that, unless called from
+    /// user code (callbacks, see [`crate::user_code`]). Returns whether everything finished in time.
+    fn close(self: &Arc<Self>, wait: Option<std::time::Duration>, unlink: bool) -> bool {
         if self.closed.swap(true, Ordering::SeqCst) {
             return true;
         }
         let ctl = lock(&self.ctl).take();
         let Some(ctl) = ctl else { return true };
         let (ack_tx, ack_rx) = std_mpsc::channel();
-        if ctl.send(Ctl::Close(ack_tx)).is_err() {
+        if ctl.send(Ctl::Close { ack: ack_tx, unlink }).is_err() {
             return true;
         }
-        let on_ctl_thread = *lock(&self.ctl_thread) == Some(std::thread::current().id());
         match wait {
-            Some(timeout) if !on_ctl_thread => ack_rx.recv_timeout(timeout).is_ok(),
+            Some(timeout) if crate::user_code::may_wait() => ack_rx.recv_timeout(timeout).is_ok(),
             _ => false,
         }
     }
@@ -143,6 +153,7 @@ fn control_loop(
 ) {
     let mut watch = Some(watch);
     let mut close_ack: Option<std_mpsc::Sender<()>> = None;
+    let mut unlink_on_close = false;
     // devices present at construction: errors are raised from the constructor
     let mut scan: Option<ScanResult> = Some(ScanResult::default());
     let mut rejected_conns: std::collections::HashSet<u64> = Default::default();
@@ -189,9 +200,10 @@ fn control_loop(
                         }
                     };
 
+                    // the GIL is never taken with a lock held: `on_connect()` takes `connect_lock` with the GIL
+                    let py_ref = Python::with_gil(|py| py_device.clone_ref(py));
                     let handler = {
                         let _g = lock(&inner.connect_lock);
-                        let py_ref = Python::with_gil(|py| py_device.clone_ref(py));
                         lock(&inner.devices)
                             .insert(info.sys_path.clone(), DeviceEntry { conn, shared, task, py: py_ref });
                         lock(&inner.on_connect).clone()
@@ -231,7 +243,12 @@ fn control_loop(
                     }
                 }
                 Ctl::InitialScanDone(ack) => {
-                    let _ = ack.send(scan.take().unwrap_or_default());
+                    // nobody waits for the result when the Reader was created in a callback
+                    if let Err(unsent) = ack.send(scan.take().unwrap_or_default()) {
+                        for err in unsent.0.errors {
+                            crate::logging::warn(format!("Reader '{}': {err}", inner.name));
+                        }
+                    }
                 }
                 Ctl::Ended { sys_path, conn, reason, _token } => {
                     let removed = {
@@ -263,7 +280,8 @@ fn control_loop(
                     });
                     drop(entry);
                 }
-                Ctl::Close(ack) => {
+                Ctl::Close { ack, unlink } => {
+                    unlink_on_close = unlink;
                     watch = None;
                     for entry in lock(&inner.devices).values() {
                         entry.task.stop();
@@ -278,6 +296,10 @@ fn control_loop(
     }
     drop(watch);
     if let Some(ack) = close_ack {
+        if unlink_on_close {
+            // the synthetic releases went out; links are no longer needed
+            (Arc::new(ReaderLink { id: inner.id, inner: inner.clone() }) as Arc<dyn LinkSrc>).py_unlink_to_all();
+        }
         let _ = ack.send(());
     }
 }
@@ -289,7 +311,7 @@ pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
     let readers: Vec<_> = std::mem::take(&mut *lock(&OPEN_READERS));
     for (inner, _) in &readers {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        inner.close(Some(left));
+        inner.close(Some(left), false);
     }
     readers.into_iter().map(|(_, obj)| obj).collect()
 }
@@ -297,7 +319,7 @@ pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
 /// Emergency path: stop every reader without waiting.
 pub fn emergency_close_all() {
     for (inner, _) in lock(&OPEN_READERS).iter() {
-        inner.close(None);
+        inner.close(None, false);
     }
 }
 
@@ -341,6 +363,7 @@ impl Reader {
 
         let id = Uuid::new_v4();
         let inner = Arc::new(ReaderInner {
+            id,
             name,
             mode: Mutex::new(mode),
             next: Arc::new(ArcSwap::from_pointee(HashMap::new())),
@@ -349,7 +372,6 @@ impl Reader {
             on_disconnect: Mutex::new(None),
             connect_lock: Mutex::new(()),
             ctl: Mutex::new(None),
-            ctl_thread: Mutex::new(None),
             closed: AtomicBool::new(false),
             py_weak: std::sync::OnceLock::new(),
         });
@@ -371,24 +393,26 @@ impl Reader {
             });
             let watch = backend.watch(sink).map_err(err_to_py)?;
 
+            // devices present now are open (and grabbed, unless keys are held) when the
+            // constructor returns; not in a callback, which never waits for map2 threads: there the
+            // devices open in the background and errors are logged (the receiver is dropped)
             let (scan_tx, scan_rx) = std_mpsc::channel();
+            let scan_rx = crate::user_code::may_wait().then_some(scan_rx);
             let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx));
             *lock(&inner.ctl) = Some(ctl_tx.clone());
 
             let thread_inner = inner.clone();
-            let handle = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name("map2-reader".into())
                 .spawn(move || control_loop(thread_inner, ctl_rx, ctl_tx, filter, backend, watch))
                 .map_err(|err| PyRuntimeError::new_err(format!("failed to start reader thread: {err}")))?;
-            *lock(&inner.ctl_thread) = Some(handle.thread().id());
 
-            // devices present now are open (and grabbed, unless keys are held) when the
-            // constructor returns
-            let scan = py.allow_threads(move || scan_rx.recv_timeout(std::time::Duration::from_secs(10)).ok());
-            let scan = scan.unwrap_or_default();
+            let scan = scan_rx
+                .and_then(|rx| py.allow_threads(move || rx.recv_timeout(std::time::Duration::from_secs(10)).ok()))
+                .unwrap_or_default();
             if scan.opened == 0 && !scan.errors.is_empty() {
                 // nothing usable: raise the first error instead of silently waiting for hotplug
-                inner.close(None);
+                inner.close(None, false);
                 let mut err = scan.errors[0].to_py();
                 if scan.errors.len() > 1 {
                     let others: Vec<String> = scan.errors[1..].iter().map(|e| e.to_string()).collect();
@@ -409,18 +433,20 @@ impl Reader {
     /// already connected). Device events are held back until it returns. `None` removes it.
     pub fn on_connect(&self, py: Python, handler: PyObject) -> PyResult<()> {
         if handler.bind(py).is_none() {
-            *lock(&self.inner.on_connect) = None;
+            let old = lock(&self.inner.on_connect).take();
+            drop(old);
             return Ok(());
         }
         if !handler.bind(py).is_callable() {
             return Err(ApplicationError::NotCallable.into());
         }
         let handler = Arc::new(handler);
-        let present = {
+        let (present, old) = {
             let _g = lock(&self.inner.connect_lock);
-            *lock(&self.inner.on_connect) = Some(handler.clone());
-            self.inner.device_objects(py)
+            let old = lock(&self.inner.on_connect).replace(handler.clone());
+            (self.inner.device_objects(py), old)
         };
+        drop(old);
         for device in present {
             call_handler(py, &handler, &device, &format!("Reader '{}' on_connect", self.inner.name));
         }
@@ -430,14 +456,15 @@ impl Reader {
     /// Sets the callback for devices that disconnect. Releases for keys held on the device have
     /// already been sent when it runs. `None` removes it.
     pub fn on_disconnect(&self, py: Python, handler: PyObject) -> PyResult<()> {
-        if handler.bind(py).is_none() {
-            *lock(&self.inner.on_disconnect) = None;
-            return Ok(());
-        }
-        if !handler.bind(py).is_callable() {
+        let handler = if handler.bind(py).is_none() {
+            None
+        } else if handler.bind(py).is_callable() {
+            Some(Arc::new(handler))
+        } else {
             return Err(ApplicationError::NotCallable.into());
-        }
-        *lock(&self.inner.on_disconnect) = Some(Arc::new(handler));
+        };
+        let old = std::mem::replace(&mut *lock(&self.inner.on_disconnect), handler);
+        drop(old);
         Ok(())
     }
 
@@ -517,7 +544,8 @@ impl Reader {
     }
 
     /// Grabs every device (once no key is held on it, or right away with `immediately=True`);
-    /// devices connecting later are grabbed the same way.
+    /// devices connecting later are grabbed the same way. In a callback it returns at once
+    /// (errors are reported in the background).
     #[pyo3(signature = (*, immediately=false))]
     pub fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = if immediately { GrabMode::Immediate } else { GrabMode::WhenIdle };
@@ -526,7 +554,8 @@ impl Reader {
     }
 
     /// Ungrabs every device (with `release=True`, held keys are released first); devices
-    /// connecting later are not grabbed. Events keep flowing (read-only).
+    /// connecting later are not grabbed. Events keep flowing (read-only). In a callback it
+    /// returns at once.
     #[pyo3(signature = (release=true))]
     pub fn ungrab(&self, py: Python, release: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = GrabMode::ReadOnly;
@@ -541,11 +570,12 @@ impl Reader {
     }
 
     /// Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching
-    /// for new devices. Idempotent.
+    /// for new devices. Idempotent. In a callback it returns at once; the links are removed once
+    /// the releases went out.
     pub fn close(&self, py: Python) {
         let finished = {
             let inner = self.inner.clone();
-            py.allow_threads(move || inner.close(Some(std::time::Duration::from_secs(1))))
+            py.allow_threads(move || inner.close(Some(std::time::Duration::from_secs(1)), true))
         };
         let removed = {
             let mut open = lock(&OPEN_READERS);
@@ -563,7 +593,7 @@ impl Drop for Reader {
     fn drop(&mut self) {
         // only reached for send-only readers or after close(): open readers are kept alive by
         // OPEN_READERS
-        self.inner.close(None);
+        self.inner.close(None, false);
         self.unlink_all();
     }
 }

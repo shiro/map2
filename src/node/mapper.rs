@@ -7,7 +7,7 @@ use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_
 use super::engine::{KeyEngine, KeyTable, ModifierScope};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task};
 use super::state::*;
 use crate::event::InputEvent;
 use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
@@ -23,11 +23,7 @@ pub struct MapperTable {
     pub absolute_handler: Option<Arc<Callback>>,
 }
 
-impl MappingTable for MapperTable {
-    fn clear(&mut self) {
-        *self = MapperTable::default();
-    }
-}
+impl MappingTable for MapperTable {}
 
 impl KeyTable for MapperTable {
     fn mappings(&self) -> &Mappings {
@@ -78,7 +74,6 @@ impl MapperCore {
                 };
                 shared.flush(self.engine.emitter.take_output());
                 let info = CallInfo {
-                    node_id: shared.id,
                     node_name: shared.name.clone(),
                     key: format!("{:?}", ev.event_code)
                         .to_lowercase()
@@ -183,39 +178,42 @@ impl Mapper {
     pub fn map(&self, src: &str, dst: &Bound<PyAny>) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         let dst = parse_destination(dst, &self.link.transformer)?;
-        insert_mapping(&mut lock(&self.link.table).mappings, src, dst)
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, dst)).map(drop)
     }
 
     /// Map a key to a single key action (`map_key("a", "b")`, `map_key("a down", "{b down}")`).
     pub fn map_key(&self, src: &str, dst: &str) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
         let dst = parse_key_action_with_mods(dst, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
-        insert_mapping(&mut lock(&self.link.table).mappings, src, Destination::Seq(vec![dst]))
+        edit(&self.link.table, |t| insert_mapping(&mut t.mappings, src, Destination::Seq(vec![dst]))).map(drop)
     }
 
     /// Call `handler(key, state)` for every key event that has no mapping. Return values as for `map()`
     /// (`True` forwards the event).
     pub fn map_fallback(&self, handler: &Bound<PyAny>) -> PyResult<()> {
-        lock(&self.link.table).fallback_handler = Some(Callback::new(handler)?);
+        let cb = Callback::new(handler)?;
+        drop(edit(&self.link.table, |t| t.fallback_handler.replace(cb)));
         Ok(())
     }
 
     /// Call `handler(axis, value)` for relative events (`"rel_x"`, 5). Return `True` to forward the event.
     pub fn map_relative(&self, handler: &Bound<PyAny>) -> PyResult<()> {
-        lock(&self.link.table).relative_handler = Some(Callback::new(handler)?);
+        let cb = Callback::new(handler)?;
+        drop(edit(&self.link.table, |t| t.relative_handler.replace(cb)));
         Ok(())
     }
 
     /// Call `handler(axis, value)` for absolute events. Return `True` to forward the event.
     pub fn map_absolute(&self, handler: &Bound<PyAny>) -> PyResult<()> {
-        lock(&self.link.table).absolute_handler = Some(Callback::new(handler)?);
+        let cb = Callback::new(handler)?;
+        drop(edit(&self.link.table, |t| t.absolute_handler.replace(cb)));
         Ok(())
     }
 
     /// Make `src` do nothing.
     pub fn nop(&self, src: &str) -> PyResult<()> {
         let src = parse_key_action_with_mods(src, Some(&self.link.transformer)).map_err(parse_anyhow_to_py)?;
-        insert_nop(&mut lock(&self.link.table).mappings, src)
+        edit(&self.link.table, |t| insert_nop(&mut t.mappings, src)).map(drop)
     }
 
     /// Without arguments: return a snapshot of the mappings and handlers. With a snapshot: restore it. This is a
@@ -223,12 +221,11 @@ impl Mapper {
     /// you want everything released.
     #[pyo3(signature = (existing = None))]
     pub fn snapshot(&self, existing: Option<&KeyMapperSnapshot>) -> Option<KeyMapperSnapshot> {
-        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            *table = existing.table.clone();
+            drop(edit(&self.link.table, |t| std::mem::replace(t, existing.table.clone())));
             return None;
         }
-        Some(KeyMapperSnapshot { table: table.clone() })
+        Some(KeyMapperSnapshot { table: lock(&self.link.table).clone() })
     }
 }
 }

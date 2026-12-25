@@ -105,7 +105,7 @@ struct Subscription {
 }
 
 fn call(py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str) {
-    let _scope = crate::testing::errors::callback_scope();
+    let _scope = crate::user_code::enter();
     let res = info.to_py(py).and_then(|arg| sub.callback.call1(py, (arg,)));
     if let Err(err) = res {
         crate::error::report_callback_error(py, err, &format!("Window {what} callback"));

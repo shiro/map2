@@ -43,4 +43,7 @@ python-source = "python"
 module-name = "map2.map2"
 
 [tool.pytest.ini_options]
-markers = ["uinput: needs a real /dev/uinput (CI only)"]
+markers = [
+    "uinput: needs a real /dev/uinput (CI only)",
+    "map2_session: arguments for the test's map2.testing.session()",
+]

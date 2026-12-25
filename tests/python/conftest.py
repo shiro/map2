@@ -14,6 +14,7 @@ from map2 import testing as t
 def pytest_configure(config):
     # (also registered in pyproject.toml; repeated so the suite works from any rootdir)
     config.addinivalue_line("markers", "uinput: needs /dev/uinput and root-ish permissions (CI smoke job only)")
+    config.addinivalue_line("markers", "map2_session(**kwargs): arguments for the test's map2.testing.session()")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -41,7 +42,8 @@ def session(request):
         # real-device smoke tests run outside a testing session
         yield None
         return
-    s = t.session(clock="virtual", errors="collect")
+    marker = request.node.get_closest_marker("map2_session")
+    s = t.session(**{"clock": "virtual", "errors": "collect", **(marker.kwargs if marker else {})})
     s.__enter__()
     try:
         yield s

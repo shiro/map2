@@ -38,7 +38,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn call_handler(handler: &Arc<PyObject>, info: &DeviceInfo, context: &str) {
     Python::with_gil(|py| {
-        let _scope = crate::testing::errors::callback_scope();
+        let _scope = crate::user_code::enter();
         let res = DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| handler.call1(py, (arg,)));
         if let Err(err) = res {
             crate::error::report_callback_error(py, err, context);
@@ -143,9 +143,13 @@ impl Watcher {
                 .name("map2-watcher".into())
                 .spawn(move || control_loop(thread_inner, ctl_rx, filter, watch))
                 .map_err(|err| PyRuntimeError::new_err(format!("failed to start watcher thread: {err}")))?;
-            py.allow_threads(move || {
-                let _ = scan_rx.recv_timeout(std::time::Duration::from_secs(10));
-            });
+            // devices present now are known when the constructor returns; not in a callback, which
+            // never waits for map2 threads (see `crate::user_code`)
+            if crate::user_code::may_wait() {
+                py.allow_threads(move || {
+                    let _ = scan_rx.recv_timeout(std::time::Duration::from_secs(10));
+                });
+            }
         }
 
         Ok(Self { id: Uuid::new_v4(), inner })
@@ -155,18 +159,20 @@ impl Watcher {
     /// present). `None` removes it.
     pub fn on_connect(&self, py: Python, handler: PyObject) -> PyResult<()> {
         if handler.bind(py).is_none() {
-            *lock(&self.inner.on_connect) = None;
+            let old = lock(&self.inner.on_connect).take();
+            drop(old);
             return Ok(());
         }
         if !handler.bind(py).is_callable() {
             return Err(ApplicationError::NotCallable.into());
         }
         let handler = Arc::new(handler);
-        let present: Vec<DeviceInfo> = {
+        let (present, old): (Vec<DeviceInfo>, _) = {
             let _g = lock(&self.inner.connect_lock);
-            *lock(&self.inner.on_connect) = Some(handler.clone());
-            lock(&self.inner.devices).values().cloned().collect()
+            let old = lock(&self.inner.on_connect).replace(handler.clone());
+            (lock(&self.inner.devices).values().cloned().collect(), old)
         };
+        drop(old);
         for info in present {
             call_handler(&handler, &info, &format!("Watcher '{}' on_connect", self.inner.name));
         }
@@ -175,14 +181,15 @@ impl Watcher {
 
     /// Sets the callback for devices that go away (`callback(info)`); `None` removes it.
     pub fn on_disconnect(&self, py: Python, handler: PyObject) -> PyResult<()> {
-        if handler.bind(py).is_none() {
-            *lock(&self.inner.on_disconnect) = None;
-            return Ok(());
-        }
-        if !handler.bind(py).is_callable() {
+        let handler = if handler.bind(py).is_none() {
+            None
+        } else if handler.bind(py).is_callable() {
+            Some(Arc::new(handler))
+        } else {
             return Err(ApplicationError::NotCallable.into());
-        }
-        *lock(&self.inner.on_disconnect) = Some(Arc::new(handler));
+        };
+        let old = std::mem::replace(&mut *lock(&self.inner.on_disconnect), handler);
+        drop(old);
         Ok(())
     }
 

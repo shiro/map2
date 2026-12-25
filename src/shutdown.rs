@@ -9,6 +9,10 @@
 //!
 //! A second Ctrl+C while shutting down skips the waiting: releases are queued without waiting
 //! and the process exits with status 130.
+//!
+//! From user code (callbacks, see [`crate::user_code`]) nothing here waits: `map2.shutdown()` starts the
+//! sequence on its own thread and returns, `map2.exit()` takes effect once the callback returned, and
+//! `map2.wait()` raises.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -79,23 +83,54 @@ fn emergency_exit() -> ! {
 }
 
 /// The shutdown sequence (see module docs). Idempotent; returns once done or after ~`timeout`.
+/// From user code it only starts the sequence on a separate thread (see [`shutdown_in_background`]).
 pub fn shutdown_impl(py: Python, timeout: Duration) -> PyResult<()> {
+    if !crate::user_code::may_wait() {
+        shutdown_in_background(timeout);
+        return Ok(());
+    }
+    run_shutdown(py, timeout, 0)
+}
+
+/// `held`: in-flight tokens held by the caller itself (not waited for in step 3).
+fn run_shutdown(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
     if STATE.compare_exchange(RUNNING, SHUTTING_DOWN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return Ok(());
     }
-    let result = shutdown_steps(py, timeout);
+    let result = shutdown_steps(py, timeout, held);
     STATE.store(RUNNING, Ordering::SeqCst);
     result
 }
 
-fn shutdown_steps(py: Python, timeout: Duration) -> PyResult<()> {
+/// Runs the shutdown sequence on its own thread, for `map2.shutdown()` called from user code: the sequence waits
+/// for the nodes, and the calling thread may be what they wait for. Holds an in-flight token, so
+/// `map2.testing.settle()` returns once the shutdown finished.
+fn shutdown_in_background(timeout: Duration) {
+    if STATE.load(Ordering::SeqCst) != RUNNING {
+        return;
+    }
+    let token = crate::testing::Token::new();
+    let spawned = std::thread::Builder::new().name("map2-shutdown".into()).spawn(move || {
+        Python::with_gil(|py| {
+            if let Err(err) = run_shutdown(py, timeout, 1) {
+                crate::error::report_callback_error(py, err, "map2.shutdown()");
+            }
+        });
+        drop(token);
+    });
+    if let Err(err) = spawned {
+        crate::logging::warn(format!("failed to start the shutdown thread: {err}"));
+    }
+}
+
+fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
     {
         let deadline = Instant::now() + timeout;
 
-        // 1. user hooks (registration order)
+        // 1. user hooks (registration order), as user code: map2 calls in them don't wait
         let hooks: Vec<Py<PyAny>> = lock(&HOOKS).iter().map(|h| h.clone_ref(py)).collect();
         for hook in hooks {
-            if let Err(err) = hook.call0(py) {
+            if let Err(err) = crate::user_code::run(|| hook.call0(py)) {
                 if err.is_instance_of::<PyKeyboardInterrupt>(py) {
                     emergency_exit();
                 }
@@ -113,7 +148,7 @@ fn shutdown_steps(py: Python, timeout: Duration) -> PyResult<()> {
 
         // 3. let the graph process the releases (bounded)
         let settle_deadline = deadline.min(Instant::now() + timeout / 4);
-        if wait_interruptible(py, settle_deadline, || crate::testing::inflight::count() <= 0).is_err() {
+        if wait_interruptible(py, settle_deadline, || crate::testing::inflight::count() <= held).is_err() {
             emergency_exit();
         }
 
@@ -134,7 +169,8 @@ fn shutdown_steps(py: Python, timeout: Duration) -> PyResult<()> {
 }
 
 /// Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
-/// Idempotent. Runs automatically at interpreter exit.
+/// Idempotent. Runs automatically at interpreter exit. In a callback it starts the shutdown and
+/// returns at once.
 #[pyfunction]
 #[pyo3(signature = (timeout=1.0))]
 pub fn shutdown(py: Python, timeout: f64) -> PyResult<()> {
@@ -216,6 +252,9 @@ pub fn wait(
     timeout: Option<f64>,
     raise_errors: bool,
 ) -> PyResult<Option<String>> {
+    if !crate::user_code::may_wait() {
+        return Err(crate::user_code::cannot_wait("map2.wait()"));
+    }
     // [T] testing hook: returns immediately inside map2.testing.session()
     if crate::testing::session_active() {
         return Ok(None);
@@ -280,7 +319,8 @@ pub fn wait(
 }
 
 /// Exits the script cleanly with `code`: from the main thread, shuts down and raises
-/// `SystemExit(code)`; from a callback, makes `wait()` (or the main thread) do that.
+/// `SystemExit(code)`; from a callback, makes `wait()` (or the main thread) do that once the
+/// callback returned.
 #[pyfunction]
 #[pyo3(signature = (code=None))]
 pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
@@ -290,7 +330,8 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
         crate::testing::memory::record_exit(code);
         return Ok(());
     }
-    if is_main_thread(py) {
+    let main = is_main_thread(py);
+    if main && crate::user_code::may_wait() {
         shutdown_impl(py, Duration::from_secs(1))?;
         return Err(PySystemExit::new_err(code));
     }
@@ -299,7 +340,33 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
         wake(Wake::Exit(code));
         return Ok(());
     }
-    // the main thread is running Python code: raise SystemExit(code) there asynchronously
+    if main {
+        // a callback running on the main thread (e.g. `Reader.on_connect()` calling it for the devices
+        // already open): raising here would only end the callback
+        EXIT_AFTER_USER_CODE.with(|c| c.set(true));
+        return Ok(());
+    }
+    raise_exit_in_main_thread(py)
+}
+
+thread_local! {
+    static EXIT_AFTER_USER_CODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Called by [`crate::user_code`] when a thread leaves user code: performs a `map2.exit()` deferred by a
+/// callback that ran on the main thread.
+pub fn after_user_code() {
+    if EXIT_AFTER_USER_CODE.with(|c| c.replace(false)) {
+        Python::with_gil(|py| {
+            if let Err(err) = raise_exit_in_main_thread(py) {
+                crate::error::report_callback_error(py, err, "map2.exit()");
+            }
+        });
+    }
+}
+
+/// Raises `SystemExit(EXIT_CODE)` in the main thread asynchronously (at its next Python instruction).
+fn raise_exit_in_main_thread(py: Python) -> PyResult<()> {
     let main_ident: std::os::raw::c_ulong =
         py.import("threading")?.call_method0("main_thread")?.getattr("ident")?.extract()?;
     let exc_type = exit_exception_type(py)?;

@@ -1,7 +1,6 @@
-//! Callback error capture for `map2.testing` (policy "collect") and the "inside a callback" marker.
+//! Callback error capture for `map2.testing` (policy "collect").
 
 use pyo3::prelude::*;
-use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -62,26 +61,4 @@ pub fn take() -> Vec<CapturedError> {
 
 pub fn pending() -> usize {
     INBOX.lock().unwrap_or_else(|e| e.into_inner()).len()
-}
-
-thread_local! {
-    static IN_CALLBACK: Cell<u32> = const { Cell::new(0) };
-}
-
-/// Guard marking "this thread is running a map2 user callback". `settle()` refuses to run inside one.
-pub struct CallbackScope(());
-
-pub fn callback_scope() -> CallbackScope {
-    IN_CALLBACK.with(|c| c.set(c.get() + 1));
-    CallbackScope(())
-}
-
-impl Drop for CallbackScope {
-    fn drop(&mut self) {
-        IN_CALLBACK.with(|c| c.set(c.get().saturating_sub(1)));
-    }
-}
-
-pub fn in_callback() -> bool {
-    IN_CALLBACK.with(|c| c.get() > 0)
 }

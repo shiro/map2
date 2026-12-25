@@ -181,6 +181,34 @@ def gaming_mode(key, state):
 mapper.map("f9", gaming_mode)
 ```
 
+### In a callback, map2 calls never wait
+
+Calls that normally wait for map2 to finish something (`sync()`, `reset()`, `release_all()`,
+`writer.flush()`, `device.grab()`, `reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...)
+don't wait when you make them in a callback. They are applied in order and return right away.
+Waiting there could freeze map2: the thing you would wait for may be busy running your callback.
+
+```python
+import map2
+
+reader = map2.Reader()
+mapper = map2.Mapper()
+writer = map2.Writer()
+map2.link([reader, mapper, writer])
+
+def on_connect(device):
+    device.grab()          # returns at once; the device is grabbed before its first event
+    mapper.reset()         # queued, runs before the next event that reaches the mapper
+    writer.send("{f13}")
+    writer.flush()         # returns at once; f13 is still written in order
+
+reader.on_connect(on_connect)
+```
+
+This holds for every function map2 calls: key, axis, chord and text callbacks, `on_connect` and
+`on_disconnect`, window callbacks, device filters, `on_shutdown` hooks and the `on_error` handler.
+`map2.wait()` and `map2.testing.settle()` make no sense there and raise `RuntimeError`.
+
 Inside a callback, the node's [state](/map2/guides/state-and-control/) describes things as they
 were before the current event: `mapper.pressed_keys` doesn't contain the key that is being pressed
 yet. Use the callback's own `key` and `state` for the current event.

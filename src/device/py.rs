@@ -295,7 +295,7 @@ pub fn close_all_standalone(deadline: std::time::Instant) {
 pub fn call_on_disconnect(py: Python, device: &Py<DevicePy>) {
     let cb = lock(&device.borrow(py).link.shared.on_disconnect).clone();
     if let Some(cb) = cb {
-        let _scope = crate::testing::errors::callback_scope();
+        let _scope = crate::user_code::enter();
         if let Err(err) = cb.call1(py, (device.clone_ref(py),)) {
             crate::error::report_callback_error(py, err, "Device on_disconnect");
         }
@@ -520,7 +520,8 @@ impl DevicePy {
         py.allow_threads(move || shared.ungrab(release))
     }
 
-    /// Stops reading: releases held keys, ungrabs and closes the device. Idempotent.
+    /// Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits (at
+    /// most 1 s) until that is done, except in a callback, where it returns at once.
     fn close(&self, py: Python) {
         let shared = self.shared().clone();
         let standalone: Vec<_> = {
@@ -531,6 +532,10 @@ impl DevicePy {
             mine
         };
         shared.stop();
+        if !crate::user_code::may_wait() {
+            drop(standalone);
+            return;
+        }
         py.allow_threads(|| {
             let deadline = std::time::Instant::now() + Duration::from_secs(1);
             while shared.connected.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
@@ -542,14 +547,16 @@ impl DevicePy {
 
     /// Calls `callback(device)` once the device disconnects (after its keys were released).
     fn on_disconnect(&self, py: Python, callback: PyObject) -> PyResult<()> {
-        if callback.bind(py).is_none() {
-            *lock(&self.shared().on_disconnect) = None;
-            return Ok(());
-        }
-        if !callback.bind(py).is_callable() {
+        let callback = if callback.bind(py).is_none() {
+            None
+        } else if callback.bind(py).is_callable() {
+            Some(Arc::new(callback))
+        } else {
             return Err(PyTypeError::new_err("on_disconnect expects a callable(device) or None"));
-        }
-        *lock(&self.shared().on_disconnect) = Some(Arc::new(callback));
+        };
+        // the old callback is dropped without the lock held
+        let old = std::mem::replace(&mut *lock(&self.shared().on_disconnect), callback);
+        drop(old);
         Ok(())
     }
 

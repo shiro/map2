@@ -223,8 +223,8 @@ fn raise_collected(py: Python) -> PyResult<()> {
 }
 
 fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
-    if errors::in_callback() {
-        return Err(PyRuntimeError::new_err("settle()/advance() called from a map2 callback"));
+    if !crate::user_code::may_wait() {
+        return Err(crate::user_code::cannot_wait("settle()/advance()/run_timers()"));
     }
     let timeout = Duration::from_secs_f64(timeout.max(0.0));
     let ok = py.allow_threads(|| inflight::wait_zero(timeout));

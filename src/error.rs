@@ -356,7 +356,8 @@ const MAX_BACKGROUND_ERRORS: usize = 100;
 /// callbacks, device filters, window callbacks, mapping callbacks). Never exits the process: the
 /// error is reported and processing continues.
 ///
-/// Must be called with the GIL held and no map2 lock held. Policy (X1):
+/// Must be called with the GIL held and no map2 lock held. The handler runs as user code (see
+/// [`crate::user_code`]). Policy (X1):
 /// 1. inside `map2.testing.session()`: captured and re-raised from `settle()`;
 /// 2. if `map2.on_error(handler)` is installed: `handler(exc, ctx)` (`ctx` is a dict with at least `context`);
 ///    if the handler returns normally the error is handled;
@@ -381,7 +382,7 @@ pub fn report_callback_error_ctx(py: Python, err: PyErr, context: &str, ctx: Opt
     }
     let handler = ERROR_HANDLER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|h| h.clone_ref(py));
     let err = match handler {
-        Some(handler) => match handler.call1(py, (err.value(py), ctx.bind(py))) {
+        Some(handler) => match crate::user_code::run(|| handler.call1(py, (err.value(py), ctx.bind(py)))) {
             Ok(_) => return,
             Err(handler_err) => {
                 crate::logging::log_exception(
@@ -445,8 +446,8 @@ pub fn on_error(py: Python, handler: Option<PyObject>) -> PyResult<Option<PyObje
     {
         return Err(pyo3::exceptions::PyTypeError::new_err("on_error expects a callable handler(exc, ctx) or None"));
     }
-    let mut slot = ERROR_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(std::mem::replace(&mut *slot, handler))
+    let previous = std::mem::replace(&mut *ERROR_HANDLER.lock().unwrap_or_else(|e| e.into_inner()), handler);
+    Ok(previous)
 }
 
 #[cfg(test)]

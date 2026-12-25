@@ -7,7 +7,7 @@
 //! - [`sleep`] / [`now`]: the clock seam (virtual in sessions). `sleep` parks the caller's token.
 //! - [`spawn`]: spawn a background task that holds a token for its lifetime (e.g. a timer task).
 //! - [`Token`]: manual in-flight token for work that isn't driven by a tracked channel.
-//! - [`errors::report_callback_error`] / [`errors::callback_scope`]: callback error capture.
+//! - [`errors::report_callback_error`]: callback error capture.
 //! - [`memory::memory_backend`] / [`memory::record`]: runtime backend selection for I/O nodes.
 
 pub mod channel;

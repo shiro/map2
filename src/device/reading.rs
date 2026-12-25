@@ -212,9 +212,43 @@ fn source_gone(dst: &Arc<dyn crate::node::LinkDst>, source: SourceId) {
     dst.source_gone(source);
 }
 
+/// Where the result of a grab/ungrab goes: back to a waiting caller, or (requested from user code, which doesn't
+/// wait) to the background error policy if it failed.
+enum Reply {
+    Wait(std::sync::mpsc::Sender<io::Result<()>>),
+    /// The token keeps `map2.testing.settle()` waiting until the request was handled.
+    Report(&'static str, crate::testing::Token),
+}
+
+impl Reply {
+    fn send(self, info: &DeviceInfo, res: io::Result<()>) {
+        match self {
+            Reply::Wait(tx) => {
+                let _ = tx.send(res);
+            }
+            Reply::Report(what, _token) => {
+                if let Err(err) = res {
+                    report_in_background(what, info.path.clone(), err);
+                }
+            }
+        }
+    }
+}
+
+/// Reports a failed grab/ungrab nobody waited for, from a blocking-pool thread (no Python on runtime workers).
+/// Holds an in-flight token until reported, so `map2.testing.settle()` raises it.
+fn report_in_background(what: &'static str, path: std::path::PathBuf, err: io::Error) {
+    let token = crate::testing::Token::new();
+    crate::python::get_runtime().spawn_blocking(move || {
+        let py_err = crate::error::device_err_from_io(what, &path, &err);
+        Python::with_gil(|py| crate::error::report_callback_error(py, py_err, &format!("Device '{}'", path.display())));
+        drop(token);
+    });
+}
+
 enum DevCtl {
-    Grab { immediately: bool, reply: std::sync::mpsc::Sender<io::Result<()>> },
-    Ungrab { release: bool, reply: std::sync::mpsc::Sender<io::Result<()>> },
+    Grab { immediately: bool, reply: Reply },
+    Ungrab { release: bool, reply: Reply },
     Inject(Vec<EvdevInputEvent>),
 }
 
@@ -293,15 +327,20 @@ impl DeviceShared {
         )
     }
 
-    fn request(
-        &self,
-        make: impl FnOnce(std::sync::mpsc::Sender<io::Result<()>>) -> DevCtl,
-        what: &'static str,
-    ) -> PyResult<()> {
+    /// Sends a grab/ungrab request to the device task and waits for the result. From user code (callbacks) it
+    /// returns once the request is queued; a failure is then reported in the background (see
+    /// [`crate::user_code`]). The device task handles requests before delivering events, also those queued while
+    /// `on_connect` holds the events back.
+    fn request(&self, make: impl FnOnce(Reply) -> DevCtl, what: &'static str) -> PyResult<()> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let sent = lock(&self.ctl).as_ref().map(|c| c.send(make(tx)).is_ok()).unwrap_or(false);
+        let wait = crate::user_code::may_wait();
+        let reply = if wait { Reply::Wait(tx) } else { Reply::Report(what, crate::testing::Token::new()) };
+        let sent = lock(&self.ctl).as_ref().map(|c| c.send(make(reply)).is_ok()).unwrap_or(false);
         if !sent {
             return Err(self.not_connected());
+        }
+        if !wait {
+            return Ok(());
         }
         match rx.recv_timeout(Duration::from_secs(2)) {
             Ok(Ok(())) => Ok(()),
@@ -454,7 +493,7 @@ pub fn spawn_device_task(
                     Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
                     Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
                         if grabbed {
-                            let _ = reply.send(Ok(()));
+                            reply.send(&info, Ok(()));
                             continue;
                         }
                         if !immediately && !dev.pressed_keys().is_empty() {
@@ -463,7 +502,7 @@ pub fn spawn_device_task(
                                 forward_while_waiting = true;
                                 idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
                             }
-                            let _ = reply.send(Ok(()));
+                            reply.send(&info, Ok(()));
                             continue;
                         }
                         let res = dev.grab();
@@ -472,7 +511,7 @@ pub fn spawn_device_task(
                             waiting_idle = false;
                             shared.grabbed.store(true, Ordering::SeqCst);
                         }
-                        let _ = reply.send(res);
+                        reply.send(&info, res);
                     }
                     Step::Ctl(Some(DevCtl::Ungrab { release, reply })) => {
                         if release {
@@ -486,7 +525,7 @@ pub fn spawn_device_task(
                             waiting_idle = false;
                             shared.grabbed.store(false, Ordering::SeqCst);
                         }
-                        let _ = reply.send(res);
+                        reply.send(&info, res);
                     }
                     Step::Ctl(Some(DevCtl::Inject(events))) => {
                         for ev in events {

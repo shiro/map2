@@ -9,7 +9,7 @@ use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, lock, spawn_task, start_timer};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task, start_timer};
 use super::state::*;
 use crate::event::InputEvent;
 use crate::*;
@@ -43,11 +43,7 @@ impl ChordTable {
     }
 }
 
-impl MappingTable for ChordTable {
-    fn clear(&mut self) {
-        self.mappings.clear();
-    }
-}
+impl MappingTable for ChordTable {}
 
 pub type ChordMapperLink = NodeShared<ChordTable>;
 
@@ -143,7 +139,6 @@ impl ChordCore {
     async fn call(&mut self, shared: &Arc<ChordMapperLink>, cb: &Arc<Callback>, name: &str, state: &str) {
         shared.flush(self.emitter.take_output());
         let info = CallInfo {
-            node_id: shared.id,
             node_name: shared.name.clone(),
             key: name.to_string(),
             state: state.to_string(),
@@ -427,19 +422,18 @@ impl ChordMapper {
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
         let name = keys.iter().map(|k| k.canonical_name()).collect::<Vec<_>>().join("+");
-        lock(&self.link.table).mappings.insert(set, Chord { action, name });
+        drop(edit(&self.link.table, |t| t.mappings.insert(set, Chord { action, name })));
         Ok(())
     }
 
     /// Mapping snapshot (see `Mapper.snapshot`).
     #[pyo3(signature = (existing = None))]
     pub fn snapshot(&self, existing: Option<&ChordMapperSnapshot>) -> Option<ChordMapperSnapshot> {
-        let mut table = lock(&self.link.table);
         if let Some(existing) = existing {
-            *table = existing.table.clone();
+            drop(edit(&self.link.table, |t| std::mem::replace(t, existing.table.clone())));
             return None;
         }
-        Some(ChordMapperSnapshot { table: table.clone() })
+        Some(ChordMapperSnapshot { table: lock(&self.link.table).clone() })
     }
 }
 }

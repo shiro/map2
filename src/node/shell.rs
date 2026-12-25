@@ -5,6 +5,8 @@
 //!   the node's input queue.
 //! - The runtime state (input tracking, emitter, activations) is owned by the node task alone ([`NodeCore`]);
 //!   Python talks to it with in-band control messages, so every Python method is safe from any thread.
+//! - Methods that wait for the node (`sync()`, `reset()`, ...) never wait from user code (callbacks): they queue
+//!   the control message in order and return (see [`crate::user_code`] for the rule).
 //! - Ownership: links keep their targets alive; a node never references its own Python handle strongly (it keeps a
 //!   weak reference and can re-create a handle); `prev` links are weak.
 
@@ -30,10 +32,20 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A node's mapping table (mappings and handlers). `clear()` backs `clear_mappings()`.
-pub trait MappingTable: Default + Send + 'static {
-    fn clear(&mut self);
+/// Runs `f` on the locked value and returns its result after the lock is released. Edits return what they
+/// replaced, so old Python objects are dropped without the lock held (dropping one can run Python code).
+pub fn edit<T, R>(m: &Mutex<T>, f: impl FnOnce(&mut T) -> R) -> R {
+    let mut guard = lock(m);
+    let r = f(&mut guard);
+    drop(guard);
+    r
 }
+
+/// A node's mapping table (mappings and handlers). `Default` is the empty table (`clear_mappings()`).
+///
+/// Edits made from Python must drop replaced values (callbacks) after the lock is released: dropping a Python
+/// object can run Python code, which may call back into map2.
+pub trait MappingTable: Default + Send + 'static {}
 
 #[derive(Default)]
 pub struct Links {
@@ -86,12 +98,15 @@ impl<M: MappingTable> NodeShared<M> {
     /// Remembers the Python handle (weakly) so `next()`/`prev()` of other nodes return the same object.
     pub fn set_handle(&self, py: Python, obj: &Bound<PyAny>) {
         if let Ok(r) = py.import("weakref").and_then(|w| w.getattr("ref")).and_then(|r| r.call1((obj,))) {
-            *lock(&self.py_self) = Some(r.unbind());
+            let old = lock(&self.py_self).replace(r.unbind());
+            drop(old);
         }
     }
 
     pub fn handle(&self, py: Python) -> PyObject {
-        if let Some(r) = lock(&self.py_self).as_ref()
+        // no lock held while Python runs
+        let weak = lock(&self.py_self).as_ref().map(|r| r.clone_ref(py));
+        if let Some(r) = weak
             && let Ok(obj) = r.call0(py)
             && !obj.is_none(py)
         {
@@ -134,12 +149,10 @@ impl<M: MappingTable> NodeShared<M> {
     }
 
     /// Sends a control message in-band. With `wait`, blocks (GIL released) until the node processed it or `timeout`
-    /// expired; returns false on timeout. Doesn't wait when called from this node's own callback or from inside the
-    /// async runtime.
+    /// expired; returns false on timeout. Never waits from user code (callbacks) or the async runtime: the message
+    /// is queued in order and true is returned (see [`crate::user_code`]).
     pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64) -> PyResult<bool> {
-        let can_wait =
-            wait && super::callback::current_node() != Some(self.id) && tokio::runtime::Handle::try_current().is_err();
-        let (reply, rx) = if can_wait {
+        let (reply, rx) = if wait && crate::user_code::may_wait() {
             let (tx, rx) = std::sync::mpsc::channel();
             (Some(tx), Some(rx))
         } else {
@@ -249,13 +262,15 @@ pub fn register_node(target: Weak<dyn ControlTarget>) {
 }
 
 /// `map2.reset_all(timeout=1.0)`: `reset()` on every live node (mappers first, writers last) and wait for them.
-/// Returns False if some node didn't finish within `timeout`.
+/// Returns False if some node didn't finish within `timeout`. From user code (callbacks) every reset is queued in
+/// order without waiting and True is returned: a node gets the releases of the nodes before it after its own reset,
+/// which ignores them (the keys were held on its input when it reset), so the end state is the same.
 #[pyfunction]
 #[pyo3(signature = (timeout = 1.0))]
 pub fn reset_all(py: Python, timeout: f64) -> bool {
     let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
     targets.sort_by_key(|t| t.order());
-    let can_wait = tokio::runtime::Handle::try_current().is_err();
+    let can_wait = crate::user_code::may_wait();
     let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
     let mut ok = true;
     // nodes are reset in order; each one is waited for before the next so writers see the releases first
@@ -514,15 +529,15 @@ macro_rules! node_pymethods {
 
             /// Release every key this node holds downstream, ignore keys currently held on the input until they
             /// are pressed again, and clear transient state (text buffer, pending chord, pending tap). Mappings are
-            /// kept (see `clear_mappings()`). Returns False if `wait` timed out. Doesn't wait when called from this
-            /// node's own callback.
+            /// kept (see `clear_mappings()`). Returns False if `wait` timed out. Never waits in a callback: the reset
+            /// is queued in order.
             #[pyo3(signature = (*, wait = true, timeout = 1.0))]
             pub fn reset(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
                 self.link.control(py, $crate::node::state::Control::Reset, wait, timeout)
             }
 
             /// Release every key this node holds downstream and ignore keys currently held on the input until they
-            /// are pressed again. Mappings and buffers are kept.
+            /// are pressed again. Mappings and buffers are kept. Never waits in a callback.
             #[pyo3(signature = (*, wait = true, timeout = 1.0))]
             pub fn release_all(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
                 self.link.control(py, $crate::node::state::Control::ReleaseAll, wait, timeout)
@@ -551,7 +566,7 @@ macro_rules! node_pymethods {
             }
 
             /// Block until every event queued to this node before the call has been processed. Returns False on
-            /// timeout.
+            /// timeout. In a callback it returns True at once (waiting there could deadlock).
             #[pyo3(signature = (timeout = 1.0))]
             pub fn sync(&self, py: Python, timeout: f64) -> PyResult<bool> {
                 self.link.control(py, $crate::node::state::Control::Sync, true, timeout)
@@ -559,7 +574,9 @@ macro_rules! node_pymethods {
 
             /// Remove all mappings and handlers. Keys held right now still release correctly.
             pub fn clear_mappings(&self) {
-                $crate::node::shell::lock(&self.link.table).clear();
+                // the old callbacks are dropped after the lock is released (dropping can run Python code)
+                let old = std::mem::take(&mut *$crate::node::shell::lock(&self.link.table));
+                drop(old);
             }
 
             fn __repr__(&self) -> String {

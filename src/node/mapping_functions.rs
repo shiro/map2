@@ -19,6 +19,9 @@ pub enum RuntimeAction {
 
 pub type Mappings = HashMap<KeyActionWithMods, RuntimeAction>;
 
+/// Actions displaced by an edit of a mapping table.
+pub type Replaced = Vec<RuntimeAction>;
+
 /// What a mapping source maps to.
 pub enum Destination {
     Seq(Vec<ParsedKeyAction>),
@@ -35,7 +38,10 @@ fn non_button() -> PyErr {
 /// - to a single key (`"b"`): `b` is held while `a` is held (repeat repeats `b`);
 /// - to a sequence or a key state: the sequence runs on down, repeat/up do nothing;
 /// - to a callback: the callback runs on every state.
-pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destination) -> PyResult<()> {
+///
+/// Returns the replaced actions: drop them after releasing the table lock (see [`super::shell::edit`]).
+pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destination) -> PyResult<Replaced> {
+    let mut replaced = Replaced::new();
     match src {
         ParsedKeyAction::Action(_) => return Err(non_button()),
         ParsedKeyAction::KeyAction(src) => {
@@ -43,14 +49,14 @@ pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destin
                 Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
                 Destination::Seq(dst) => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
             };
-            mappings.insert(src, action);
+            replaced.extend(mappings.insert(src, action));
         }
         ParsedKeyAction::KeyClickAction(src) => {
             let at = |value| KeyActionWithMods::new(src.key, value, src.modifiers);
             match dst {
                 Destination::Callback(cb) => {
                     for value in [TYPE_DOWN, TYPE_REPEAT, TYPE_UP] {
-                        mappings.insert(at(value), RuntimeAction::PythonCallback(cb.clone()));
+                        replaced.extend(mappings.insert(at(value), RuntimeAction::PythonCallback(cb.clone())));
                     }
                 }
                 Destination::Seq(dst) => {
@@ -58,30 +64,32 @@ pub fn insert_mapping(mappings: &mut Mappings, src: ParsedKeyAction, dst: Destin
                         [ParsedKeyAction::KeyClickAction(d)] => RuntimeAction::Hold(*d),
                         _ => RuntimeAction::ActionSequence(dst.to_key_actions_with_mods()),
                     };
-                    mappings.insert(at(TYPE_DOWN), down);
-                    mappings.insert(at(TYPE_REPEAT), RuntimeAction::NOP);
-                    mappings.insert(at(TYPE_UP), RuntimeAction::NOP);
+                    replaced.extend(mappings.insert(at(TYPE_DOWN), down));
+                    replaced.extend(mappings.insert(at(TYPE_REPEAT), RuntimeAction::NOP));
+                    replaced.extend(mappings.insert(at(TYPE_UP), RuntimeAction::NOP));
                 }
             }
         }
     }
-    Ok(())
+    Ok(replaced)
 }
 
-/// `nop(src)`: the key (or key state) does nothing.
-pub fn insert_nop(mappings: &mut Mappings, src: ParsedKeyAction) -> PyResult<()> {
+/// `nop(src)`: the key (or key state) does nothing. Returns the replaced actions, like [`insert_mapping`].
+pub fn insert_nop(mappings: &mut Mappings, src: ParsedKeyAction) -> PyResult<Replaced> {
+    let mut replaced = Replaced::new();
     match src {
         ParsedKeyAction::Action(_) => return Err(non_button()),
         ParsedKeyAction::KeyAction(src) => {
-            mappings.insert(src, RuntimeAction::NOP);
+            replaced.extend(mappings.insert(src, RuntimeAction::NOP));
         }
         ParsedKeyAction::KeyClickAction(src) => {
             for value in [TYPE_DOWN, TYPE_REPEAT, TYPE_UP] {
-                mappings.insert(KeyActionWithMods::new(src.key, value, src.modifiers), RuntimeAction::NOP);
+                replaced
+                    .extend(mappings.insert(KeyActionWithMods::new(src.key, value, src.modifiers), RuntimeAction::NOP));
             }
         }
     }
-    Ok(())
+    Ok(replaced)
 }
 
 /// Parses the destination of `map()`: a key sequence string or a callable.

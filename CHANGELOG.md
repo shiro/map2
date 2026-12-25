@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Calling map2 from a callback can no longer freeze map2. In any function map2 calls (key, axis,
+  chord and text callbacks, hotplug and window callbacks, device filters, `on_shutdown` hooks, the
+  `on_error` handler), calls that normally wait (`sync()`, `reset()`, `release_all()`,
+  `Writer.flush()`, `Device.grab()`, `Reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...)
+  are queued in order and return at once. For example, `device.grab()` in `Reader.on_connect` used
+  to block for 2 s and then fail. `map2.wait()` and `map2.testing.settle()` raise `RuntimeError` in
+  a callback.
+
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.

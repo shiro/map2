@@ -26,12 +26,13 @@ impl<V> Default for SuffixTree<V> {
 }
 
 impl<V> SuffixTree<V> {
-    pub fn insert(&mut self, key: &[char], value: V) {
+    /// Inserts `value` under `key`; returns the value it replaced.
+    pub fn insert(&mut self, key: &[char], value: V) -> Option<V> {
         let mut node = &mut self.root;
         for c in key.iter().rev() {
             node = node.children.entry(*c).or_default();
         }
-        node.value = Some(value);
+        node.value.replace(value)
     }
 
     /// The longest key that is a suffix of `text`, as (length in chars, value).
@@ -48,10 +49,6 @@ impl<V> SuffixTree<V> {
             }
         }
         best
-    }
-
-    pub fn clear(&mut self) {
-        self.root = Node::default();
     }
 }
 
@@ -73,7 +70,6 @@ mod tests {
         assert_eq!(t.longest_suffix(&chars("yolo")), Some((2, &1)));
         assert_eq!(t.longest_suffix(&chars("hell")), None);
         assert_eq!(t.longest_suffix(&chars("un café")), Some((4, &3)));
-        t.clear();
-        assert_eq!(t.longest_suffix(&chars("hello")), None);
+        assert_eq!(t.insert(&chars("lo"), 4), Some(1));
     }
 }
