@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use evdev_rs::enums::{EV_KEY, EventCode, EventType};
 use pyo3::types::{PyFrozenSet, PyList};
@@ -11,7 +10,7 @@ use pyo3::types::{PyFrozenSet, PyList};
 use crate::ParsedKeyActionVecExt;
 use crate::device::backend::{self, DeviceInfo};
 use crate::device::matcher::{self, DeviceFilter};
-use crate::device::reading::{self, DeviceShared, DeviceTask, EndReason, GrabMode};
+use crate::device::reading::{self, DeviceShared, DeviceTask, DeviceTimeouts, EndReason, GrabMode};
 use crate::error::{Map2Exc, device_err};
 use crate::node::routing::LinkSrcExt;
 use crate::node::{LinkDst, LinkSrc};
@@ -317,18 +316,22 @@ fn filter_arg(
     filter: Option<Bound<PyAny>>,
     kwargs: Option<Bound<PyDict>>,
     ctor: &str,
-) -> PyResult<(Option<DeviceFilter>, GrabMode)> {
+) -> PyResult<(Option<DeviceFilter>, GrabMode, DeviceTimeouts)> {
     let mut options: HashMap<String, Bound<PyAny>> = match kwargs {
         Some(d) => d.extract()?,
         None => HashMap::new(),
     };
-    crate::conversions::check_kwargs(&options, &["grab", "grab_immediately"], ctor)?;
+    crate::conversions::check_kwargs(&options, &["grab", "grab_immediately", "grab_timeout"], ctor)?;
     if let Some(f) = filter {
         options.insert("filter".into(), f);
     }
     let parsed = matcher::filter_from_kwargs(&options)?;
     let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), ctor)?;
-    Ok((parsed, mode))
+    let timeouts = DeviceTimeouts {
+        grab: crate::conversions::ms_kwarg(&options, "grab_timeout", ctor, true, DeviceTimeouts::DEFAULT_GRAB)?,
+        ..Default::default()
+    };
+    Ok((parsed, mode, timeouts))
 }
 
 /// Lists input devices (without opening them), optionally filtered like `Reader(filter=...)`.
@@ -413,7 +416,7 @@ impl DevicePy {
     #[staticmethod]
     #[pyo3(signature = (filter=None, **kwargs))]
     fn open(py: Python, filter: Option<Bound<PyAny>>, kwargs: Option<Bound<PyDict>>) -> PyResult<Py<DevicePy>> {
-        let (filter, mode) = filter_arg(filter, kwargs, "Device.open")?;
+        let (filter, mode, timeouts) = filter_arg(filter, kwargs, "Device.open")?;
         let Some(filter) = filter else {
             return Err(PyTypeError::new_err("Device.open() needs a filter, e.g. Device.open(\"/dev/input/event3\")"));
         };
@@ -465,7 +468,7 @@ impl DevicePy {
                 crate::logging::warn(format!("failed to start a device thread: {err}"));
             }
         });
-        let mut task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, on_end);
+        let mut task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, timeouts, on_end);
         task.open_gate();
         lock(&STANDALONE).push((shared, task, device.clone_ref(py).into_any()));
         Ok(device)
@@ -513,8 +516,9 @@ impl DevicePy {
         Ok(lock(&self.shared().abs).get(&(axis as u16)).copied())
     }
 
-    /// Grabs the device (other programs stop receiving its events): once no key is held (at most 2 s
-    /// later; events keep being forwarded meanwhile), or right away with `immediately=True`.
+    /// Grabs the device (other programs stop receiving its events): once no key is held (at most
+    /// `grab_timeout` later, 2000 ms by default; events keep being forwarded meanwhile), or right away with
+    /// `immediately=True`.
     #[pyo3(signature = (*, immediately=false))]
     fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         let shared = self.shared().clone();
@@ -530,8 +534,9 @@ impl DevicePy {
     }
 
     /// Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits (at
-    /// most 1 s) until that is done, except in a callback, where it returns at once.
-    fn close(&self, py: Python) -> PyResult<()> {
+    /// most `timeout` milliseconds) until that is done, except in a callback, where it returns at once.
+    #[pyo3(signature = (timeout=1000.0))]
+    fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
         let shared = self.shared().clone();
         let standalone: Vec<_> = {
             let mut list = lock(&STANDALONE);
@@ -542,7 +547,7 @@ impl DevicePy {
         };
         shared.stop();
         if crate::user_code::may_wait() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            let deadline = std::time::Instant::now() + crate::conversions::duration_ms(timeout);
             crate::user_code::wait_until(py, deadline, || !shared.connected.load(Ordering::SeqCst))?;
         }
         drop(standalone);

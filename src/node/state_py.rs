@@ -84,7 +84,7 @@ impl NodeState {
                 d.set_item("trigger", a.trigger())?;
                 d.set_item("kind", a.kind)?;
                 d.set_item("outputs", names(py, &self.inner.outputs_of(a))?)?;
-                d.set_item("held_for", now.saturating_duration_since(a.since).as_secs_f64())?;
+                d.set_item("held_for", now.saturating_duration_since(a.since).as_secs_f64() * 1000.0)?;
                 Ok(d.into_any())
             })
             .collect::<PyResult<Vec<_>>>()?;

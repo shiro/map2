@@ -16,7 +16,7 @@ import pytest
 import map2
 from map2 import testing as t
 
-BIG = 30.0  # timeouts passed to the calls: a call that waits for it fails the test by a mile
+BIG = 30_000  # timeouts passed to the calls (ms): a call that waits for it fails the test by a mile
 PROMPT = 0.5  # every call must return within this (seconds)
 
 RETURNS_NONE = {
@@ -374,7 +374,7 @@ def test_on_shutdown_hook(g):
             run()
 
     try:
-        map2.shutdown(timeout=5)
+        map2.shutdown(timeout=5000)
     finally:
         active[0] = False
     t.settle()

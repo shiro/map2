@@ -8,7 +8,7 @@ sidebar:
 `map2.testing` runs map2 scripts without hardware. Inside `with map2.testing.session():` every Reader,
 Writer, Device and Watcher uses in-memory backends (no devices are opened or grabbed, no uinput devices
 are created), time is virtual, and errors raised in the background (callbacks, timers, device tasks) are
-collected and re-raised from [`settle()`](#settletimeout50)/[`advance()`](#advancems--timeout50).
+collected and re-raised from [`settle()`](#settletimeout5000)/[`advance()`](#advancems--timeout5000).
 `settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time). Untracked
 concurrency (threads or asyncio tasks started by your code) is not covered by `settle()`. See
 [Testing](/map2/guides/testing/).
@@ -143,7 +143,7 @@ assert t.drain(writer) == "+b -b"
 assert t.drain(writer) == ""
 ```
 
-### `settle(timeout=5.0)`
+### `settle(timeout=5000)`
 
 Blocks until every event pushed or sent so far has been fully processed, including transitive effects
 and Python callbacks, but not work parked on the virtual clock (use `advance()`/`run_timers()` for that).
@@ -153,7 +153,7 @@ Raises:
 - `Exception`: the first background error (e.g. the exception a callback raised), re-raised as-is with a
   note saying where it happened; all collected errors (that one first) are in its `errors` attribute.
 - `CallbackError`: the first background error wasn't a Python exception.
-- `SettleTimeout`: quiescence wasn't reached within `timeout` seconds.
+- `SettleTimeout`: quiescence wasn't reached within `timeout` milliseconds.
 - `RuntimeError`: called from inside a map2 callback.
 
 ```python
@@ -177,7 +177,7 @@ except RuntimeError as e:
 
 ## Virtual time
 
-### `advance(ms, *, timeout=5.0)`
+### `advance(ms, *, timeout=5000)`
 
 Advances the virtual clock by `ms` milliseconds, firing due timers in time order and settling after each
 one.
@@ -188,7 +188,7 @@ Raises:
 - `ValueError`: `ms` is negative.
 - `Exception`: like `settle()`.
 
-### `run_timers(*, timeout=5.0)`
+### `run_timers(*, timeout=5000)`
 
 Advances the virtual clock until no timers are pending.
 

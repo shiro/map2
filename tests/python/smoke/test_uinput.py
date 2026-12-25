@@ -39,7 +39,7 @@ def unique(prefix):
 @pytest.fixture(autouse=True)
 def cleanup():
     yield
-    map2.shutdown(timeout=1.0)
+    map2.shutdown(timeout=1000)
 
 
 class Recorder:

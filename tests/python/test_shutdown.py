@@ -248,3 +248,11 @@ def test_nodes_created_after_shutdown_are_open():
     t.settle()
     assert not m.closed and not r.closed and not w.closed
     assert t.drain(w) == "+a -a +a -a"
+
+
+def test_shutdown_and_session_default_to_the_shutdown_timeout():
+    map2.default(shutdown_timeout=2500)
+    with map2.session():
+        map2.Writer()
+    map2.shutdown()
+    map2.shutdown(timeout=200)

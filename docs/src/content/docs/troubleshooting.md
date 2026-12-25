@@ -60,7 +60,7 @@ The script runs without errors but your mappings have no effect:
   `map2.link([reader, mapper, writer])`. Check `reader.next` and `mapper.next`.
 - **Wrong device.** Print `reader.devices`: is your keyboard in it? Laptops often have an internal
   keyboard and external ones.
-- **Not grabbed yet.** The grab waits until no key is held on the device (at most 2 seconds).
+- **Not grabbed yet.** The grab waits until no key is held on the device (at most 2000 ms, see `grab_timeout`).
   `reader.devices[0].grabbed` tells you whether it happened.
 - **Mapping doesn't match.** Matching is exact: `map("a", ...)` doesn't fire while shift is held,
   use `map("+a", ...)` for that. A callback that returns `None` drops the key.

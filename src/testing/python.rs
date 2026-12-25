@@ -277,7 +277,7 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
     if !crate::user_code::may_wait() {
         return Err(crate::user_code::cannot_wait("settle()/advance()/run_timers()"));
     }
-    let timeout = crate::conversions::timeout_secs(timeout);
+    let timeout = crate::conversions::duration_ms(timeout);
     let deadline = std::time::Instant::now() + timeout;
     let ok = loop {
         let slice = deadline.saturating_duration_since(std::time::Instant::now()).min(Duration::from_millis(50));
@@ -301,10 +301,10 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
         return Err(PyErr::from_type(
             settle_timeout_type(py),
             format!(
-                "settle() timed out after {:.1}s: {} unit(s) of work still in flight; nodes with queued events: \
+                "settle() timed out after {}: {} unit(s) of work still in flight; nodes with queued events: \
              [{}]; pending virtual timers: {}. A node blocked on a virtual-clock sleep blocks its queue: call \
              advance()/run_timers(), or a callback may be blocked.",
-                timeout.as_secs_f64(),
+                crate::conversions::fmt_ms(timeout),
                 inflight::count(),
                 busy.join(", "),
                 pending.len()
@@ -316,9 +316,9 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
 
 /// Block until every event pushed or sent so far has been fully processed (including transitive effects and
 /// Python callbacks), except work parked on the virtual clock. Re-raises the first background error (e.g. the
-/// exception a callback raised; further ones in its ``.errors``) and raises SettleTimeout if quiescence isn't reached within ``timeout`` seconds.
+/// exception a callback raised; further ones in its ``.errors``) and raises SettleTimeout if quiescence isn't reached within ``timeout`` milliseconds.
 #[pyfunction]
-#[pyo3(signature = (timeout=5.0))]
+#[pyo3(signature = (timeout=5000.0))]
 fn settle(py: Python, timeout: f64) -> PyResult<()> {
     settle_inner(py, timeout)
 }
@@ -334,7 +334,7 @@ fn require_virtual() -> PyResult<()> {
 
 /// Advance the virtual clock by ``ms`` milliseconds, firing due timers in time order and settling after each.
 #[pyfunction]
-#[pyo3(signature = (ms, *, timeout=5.0))]
+#[pyo3(signature = (ms, *, timeout=5000.0))]
 fn advance(py: Python, ms: f64, timeout: f64) -> PyResult<()> {
     require_virtual()?;
     if ms.is_nan() || ms < 0.0 {
@@ -351,7 +351,7 @@ fn advance(py: Python, ms: f64, timeout: f64) -> PyResult<()> {
 
 /// Advance the virtual clock until no timers are pending.
 #[pyfunction]
-#[pyo3(signature = (*, timeout=5.0))]
+#[pyo3(signature = (*, timeout=5000.0))]
 fn run_timers(py: Python, timeout: f64) -> PyResult<()> {
     require_virtual()?;
     settle_inner(py, timeout)?;
@@ -444,6 +444,8 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
     inflight::new_epoch();
     errors::set_policy(policy);
     crate::node::async_loop::set_timeout(None);
+    crate::user_code::set_slow_threshold(None);
+    crate::shutdown::set_default_timeout(None);
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
     crate::hops::reset();
     devices::install();
@@ -460,6 +462,8 @@ fn _session_exit(py: Python) {
     }
     crate::node::async_loop::resume(py);
     crate::node::async_loop::set_timeout(None);
+    crate::user_code::set_slow_threshold(None);
+    crate::shutdown::set_default_timeout(None);
     crate::shutdown::drop_session_hooks(py);
     memory::set_active(false);
     devices::uninstall();
@@ -472,12 +476,12 @@ fn _session_exit(py: Python) {
     crate::hops::reset();
 }
 
-/// How long a node waits for an ``async def`` callback before cancelling it (seconds; None: the default, 5 s).
-/// Reset at the start and end of every session.
+/// How long a node waits for an ``async def`` callback before cancelling it (milliseconds; None: the default,
+/// 5000). Reset at the start and end of every session. Same as ``map2.default(async_timeout=...)``.
 #[pyfunction]
-#[pyo3(signature = (seconds))]
-fn _set_async_timeout(seconds: Option<f64>) {
-    crate::node::async_loop::set_timeout(seconds.map(crate::conversions::timeout_secs));
+#[pyo3(signature = (ms))]
+fn _set_async_timeout(ms: Option<f64>) {
+    crate::node::async_loop::set_timeout(ms.map(crate::conversions::duration_ms));
 }
 
 /// Whether a testing session is active.

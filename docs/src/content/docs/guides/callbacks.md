@@ -158,8 +158,16 @@ mapper.map("#enter", open_terminal)
 `subprocess.Popen(["kitty"])` also works: it returns without waiting for the program.
 
 A callback that never returns (for example one that waits for something only its own node would
-do) freezes its node for good. If a callback runs longer than 2 seconds, map2 reports it as an
-[error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running.
+do) freezes its node for good. If a callback runs longer than 2000 ms, map2 reports it as an
+[error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
+script whose callbacks are slow on purpose can move that threshold with
+[`map2.default(slow_callback=...)`](/map2/reference/map2/#defaultoptions):
+
+```python
+import map2
+
+map2.default(slow_callback=10_000)  # only report callbacks that take more than 10 seconds
+```
 
 ### `async def` callbacks
 
@@ -190,10 +198,12 @@ mapper.map("f5", lookup)
   every key behind it by 100 ms, like a slow regular callback. Other nodes keep running. For
   long work, start a task with `asyncio.create_task(...)` and return right away (the task isn't
   awaited by the node; keep a reference to it).
-- **At most 5 seconds.** A coroutine still running after 5 seconds is cancelled, its event is
+- **At most 5000 ms.** A coroutine still running after 5000 ms is cancelled, its event is
   dropped and an [error is reported](#errors-in-callbacks); the node goes on with its next event.
   So a coroutine can't freeze a node for good, even one that waits for something only the same
-  node could deliver (its next key).
+  node could deliver (its next key). Change the limit with
+  [`map2.default(async_timeout=...)`](/map2/reference/map2/#defaultoptions), e.g.
+  `async_timeout=15_000` for a coroutine that asks a slow web service.
 - All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)
   holds up every coroutine. Use `await asyncio.to_thread(...)` for those. While the loop is
   blocked, async callbacks of other keys are dropped with an error instead of waiting; nodes
@@ -203,8 +213,8 @@ mapper.map("f5", lookup)
 - A coroutine is a callback too: map2 calls made from it
   [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)`
   (calls that only wait, such as `sync()` and `writer.flush()`, raise `RuntimeError` there).
-- The 2-second report for slow callbacks doesn't apply to coroutines: the 5-second limit above
-  covers them. The code before the coroutine is handed over (a regular function that returns a
+- The report for slow callbacks (`slow_callback`) doesn't apply to coroutines: the
+  `async_timeout` limit above covers them. The code before the coroutine is handed over (a regular function that returns a
   coroutine) is reported like any callback.
 - `asyncio.to_thread(...)` and `run_in_executor(None, ...)` run on map2's own daemon threads:
   work still running there doesn't delay the end of your script or map2's cleanup.

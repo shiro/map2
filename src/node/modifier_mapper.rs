@@ -17,9 +17,6 @@ use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// How long the trigger key's own tap is held when it is released without another key in between.
-const TAP_HOLD: Duration = Duration::from_millis(50);
-
 #[derive(Default, Clone)]
 pub struct ModifierMapperTable {
     pub mappings: Mappings,
@@ -48,12 +45,13 @@ pub type ModifierMapperLink = NodeShared<ModifierMapperTable>;
 /// trigger is held, the trigger starts acting as `hold` (pressed downstream until the trigger is released) and the
 /// key is forwarded, so `ModifierMapper("capslock", hold="left_ctrl")` is escape-or-ctrl with `map_click("{esc}")`.
 /// Explicit mappings still win and run without `hold`; with a fallback handler set, `hold` is never engaged by a key
-/// (only by `hold_after_ms`).
+/// (only by `hold_after`).
 ///
-/// `ModifierMapper(key, *, hold=None, hold_after_ms=None, name=None, model=None, layout=None, variant=None,
-/// options=None, modifier_scope="shared")`: `key` is the trigger key (a plain key such as `"tab"`, `"capslock"` or
-/// `"%layer"`); `hold` a single key (also a virtual modifier such as `"&nav"`); `hold_after_ms` makes the trigger act as `hold` after being held that long on its own; see
-/// `Mapper` for the other arguments.
+/// `ModifierMapper(key, *, hold=None, hold_after=None, tap_duration=50, name=None, model=None, layout=None,
+/// variant=None, options=None, modifier_scope="shared")`: `key` is the trigger key (a plain key such as `"tab"`,
+/// `"capslock"` or `"%layer"`); `hold` a single key (also a virtual modifier such as `"&nav"`); `hold_after` makes
+/// the trigger act as `hold` after being held that long on its own; `tap_duration` is how long the default click
+/// holds the trigger key down; see `Mapper` for the other arguments.
 #[pyclass(weakref, module = "map2")]
 pub struct ModifierMapper {
     pub link: Arc<ModifierMapperLink>,
@@ -70,12 +68,14 @@ struct ModifierMapperCore {
     closing: Vec<SourceId>,
     /// `hold=`: the key the trigger acts as once another (unmapped) key is pressed while it is held
     hold: Option<Key>,
-    /// `hold_after_ms=`: the trigger also becomes `hold` after being held this long on its own
+    /// `hold_after=`: the trigger also becomes `hold` after being held this long on its own
     hold_after: Option<Duration>,
     /// `hold` is pressed downstream (by [`HolderId::DualRole`])
     holding: bool,
     /// id of the pending `hold_after` timer
     hold_timer: Option<u64>,
+    /// `tap_duration=`: how long the default click holds the trigger key down
+    tap_duration: Duration,
 }
 
 impl ModifierMapperCore {
@@ -206,7 +206,7 @@ impl ModifierMapperCore {
                             self.engine.emitter.press(HolderId::Detached, self.trigger);
                             self.tap_key_held = true;
                             self.timer_id += 1;
-                            start_timer(&shared.tx, TAP_HOLD, self.timer_id, self.engine.emitter.hop);
+                            start_timer(&shared.tx, self.tap_duration, self.timer_id, self.engine.emitter.hop);
                         }
                     }
                 }
@@ -331,19 +331,21 @@ fn make_handle(py: Python, link: Arc<ModifierMapperLink>) -> PyResult<PyObject> 
 crate::node_pymethods! {
 #[pymethods]
 impl ModifierMapper {
-    /// `ModifierMapper(key, *, hold=None, hold_after_ms=None, name=None, model=None, layout=None, variant=None,
-    /// options=None, modifier_scope="shared")`: `key` is the trigger key (a plain key such as `"tab"` or
-    /// `"capslock"`). `hold` makes it a dual-role key: pressing an unmapped key while the trigger is held presses
-    /// `hold` (e.g. `"left_ctrl"`) until the trigger is released; `hold_after_ms` also does so after the trigger was
-    /// held that long on its own.
+    /// `ModifierMapper(key, *, hold=None, hold_after=None, tap_duration=50, name=None, model=None,
+    /// layout=None, variant=None, options=None, modifier_scope="shared")`: `key` is the trigger key (a plain key
+    /// such as `"tab"` or `"capslock"`). `hold` makes it a dual-role key: pressing an unmapped key while the trigger
+    /// is held presses `hold` (e.g. `"left_ctrl"`) until the trigger is released; `hold_after` also does so after
+    /// the trigger was held that long on its own. `tap_duration` is how long the default click holds the trigger
+    /// key down.
     #[new]
-    #[pyo3(signature = (key, *, hold = None, hold_after_ms = None, name = None, model = None, layout = None, variant = None, options = None, modifier_scope = "shared"))]
+    #[pyo3(signature = (key, *, hold = None, hold_after = None, tap_duration = 50, name = None, model = None, layout = None, variant = None, options = None, modifier_scope = "shared"))]
     #[allow(clippy::too_many_arguments)] // Python keyword arguments
     pub fn new(
         py: Python,
         key: &str,
         hold: Option<&str>,
-        hold_after_ms: Option<i64>,
+        hold_after: Option<i64>,
+        tap_duration: i64,
         name: Option<String>,
         model: Option<String>,
         layout: Option<String>,
@@ -356,18 +358,19 @@ impl ModifierMapper {
         let transformer = transformer_from(model, layout, variant, options)?;
         let trigger = parse_key(key, Some(&transformer)).map_err(parse_anyhow_to_py)?;
         let hold = hold.map(|h| parse_key(h, Some(&transformer))).transpose().map_err(parse_anyhow_to_py)?;
-        let hold_after = match hold_after_ms {
+        let hold_after = match hold_after {
             None => None,
             Some(_) if hold.is_none() => {
-                return Err(pyo3::exceptions::PyValueError::new_err("hold_after_ms requires hold"));
+                return Err(pyo3::exceptions::PyValueError::new_err("hold_after requires hold"));
             }
             Some(ms) if ms <= 0 => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "hold_after_ms must be positive, got {ms}"
+                    "hold_after must be positive, got {ms}"
                 )));
             }
             Some(ms) => Some(Duration::from_millis(ms as u64)),
         };
+        let tap_duration = crate::conversions::ms_value(tap_duration, "tap_duration", "ModifierMapper", 1)?;
         let (link, rx) = ModifierMapperLink::new(name, transformer, make_handle);
         let core = ModifierMapperCore {
             engine: KeyEngine::new(false, scope),
@@ -381,6 +384,7 @@ impl ModifierMapper {
             hold_after,
             holding: false,
             hold_timer: None,
+            tap_duration,
         };
         spawn_task(&link, rx, core);
         super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);

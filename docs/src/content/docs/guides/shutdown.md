@@ -27,7 +27,7 @@ print("stopped by", signal)
 `map2.wait()` blocks until one of these happens:
 
 - one of the signals arrives: it returns the signal name, e.g. `"SIGINT"`;
-- `timeout` seconds pass: it returns `None`;
+- `timeout` milliseconds pass: it returns `None`;
 - a callback calls [`map2.exit()`](#exiting-from-a-callback): it shuts down and raises
   `SystemExit`;
 - with `raise_errors=True`, a callback raises: the exception is re-raised, see
@@ -36,7 +36,7 @@ print("stopped by", signal)
 | Argument | Default | Meaning |
 |---|---|---|
 | `signals` | `("SIGINT", "SIGTERM", "SIGHUP")` | signal names to wait for; an unknown name raises `ValueError` |
-| `timeout` | `None` | seconds to wait, `None` for no limit |
+| `timeout` | `None` | milliseconds to wait, `None` for no limit |
 | `raise_errors` | `False` | re-raise the first unhandled background error |
 
 While `wait()` runs it replaces the handlers of those signals (in the main thread) and restores
@@ -52,7 +52,7 @@ import map2
 
 writer = map2.Writer()
 writer.send("hello")
-map2.wait(timeout=5)  # run for 5 seconds, then exit (and clean up)
+map2.wait(timeout=5000)  # run for 5 seconds, then exit (and clean up)
 ```
 
 ## What cleanup does
@@ -68,8 +68,16 @@ Cleanup runs at interpreter exit: after the last line, on an unhandled exception
 4. every Writer writes what is queued, releases any key it still holds and destroys its virtual
    device.
 
-The whole sequence is bounded by a timeout (1 second by default), so a stuck callback can't keep
-the process alive.
+The whole sequence is bounded by a timeout, 1000 ms by default, so a stuck callback can't keep
+the process alive. A script with many devices, or `on_shutdown` hooks that need longer, can raise it
+with [`map2.default(shutdown_timeout=...)`](/map2/reference/map2/#defaultoptions); it applies to
+every shutdown that isn't given its own timeout:
+
+```python
+import map2
+
+map2.default(shutdown_timeout=3000)
+```
 
 :::tip[Second Ctrl+C]
 Pressing Ctrl+C again while cleanup runs skips the waiting: map2 queues the releases without
@@ -141,14 +149,17 @@ Register a hook again if you want it to run again. Hooks registered inside a
 
 ## Shutting down early
 
-`map2.shutdown(timeout=1.0)` runs the cleanup now, for example before the script goes on to do
+`map2.shutdown()` runs the cleanup now, for example before the script goes on to do
 something else. Calling it again does no harm. Afterwards every node that existed is closed:
 Readers and Writers report `closed`, and `send()`, `press()` and the other methods that feed or
 drive a Reader, Writer or mapper raise `map2.NodeClosed`. Configuring a mapper (`map()`) and reading
 state still work. Nodes you create after a shutdown are open again.
 
+Pass `timeout=` (milliseconds) to bound this one shutdown differently; without it the
+`shutdown_timeout` default applies.
+
 For short scripts, `with map2.session():` does the same at the end of the block, however the block
-ends:
+ends (it takes the same `timeout=`):
 
 ```python
 import map2

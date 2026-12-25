@@ -85,7 +85,7 @@ class DeviceError(Error, OSError):
 ```
 
 A device could not be opened, grabbed, created or used. Raised by `Reader(...)` (when devices match but
-none could be opened), [`Device.open`](/map2/reference/device/#deviceopenfilter--grabtrue-grab_immediatelyfalse),
+none could be opened), [`Device.open`](/map2/reference/device/#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000),
 and `grab()`/`ungrab()` of [Reader](/map2/reference/reader/) and [Device](/map2/reference/device/). The
 subclass is chosen from the OS error (errno); the original `OSError` is chained as `__cause__`.
 
@@ -161,7 +161,7 @@ class NodeClosed(Error, RuntimeError)
 ```
 
 The node was used after `close()` or map2 shutdown. Raised e.g. by `Writer.send()`/`flush()`/
-`release_all()` after [`Writer.close`](/map2/reference/writer/#closetimeout10), by mapper methods that
+`release_all()` after [`Writer.close`](/map2/reference/writer/#closetimeout1000), by mapper methods that
 queue work once the node's queue is gone, and by `Window.on()`/`off()` after
 [`Window.close`](/map2/reference/window/#close).
 
@@ -183,7 +183,7 @@ class Timeout(Error, TimeoutError)
 ```
 
 A call that waits for map2 didn't finish within its `timeout`. Raised by `reset()`, `release_all()`
-and `sync()` of the nodes, [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout10), and
+and `sync()` of the nodes, [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000), and
 `Writer.flush()` / `Writer.release_all()`. The message names the node and the call. The work is still
 queued, so it may finish a moment later. `map2.testing.SettleTimeout` is a subclass.
 
@@ -192,9 +192,9 @@ import map2
 
 mapper = map2.Mapper(name="nav")
 try:
-    mapper.sync(timeout=0.5)
+    mapper.sync(timeout=500)
 except map2.Timeout as e:
-    print(e)   # Mapper 'nav' didn't finish sync() within 0.5 s
+    print(e)   # Mapper 'nav' didn't finish sync() within 500 ms
 ```
 
 In a callback these calls never wait, so they don't raise `Timeout`: `reset()` and `release_all()` are
@@ -207,13 +207,13 @@ class LoopError(Error)
 ```
 
 An event went through as many nodes as the hop limit allows
-([`map2.default(max_hops=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops),
+([`map2.default(max_hops=...)`](/map2/reference/map2/#defaultoptions),
 64 by default) and was dropped: linked nodes, or callbacks sending keys, keep passing it around in a
 loop. Never raised by a call: it is reported in the background like a callback error (to
 [`map2.on_error`](/map2/reference/map2/#on_errorhandler), whose `ctx` has `context` and `node`, or to
 the log), once per burst. The message names the key, the node that dropped it and the last nodes it
 went through. The same error reports a node that went over its budget of looping events
-([`map2.default(max_loop_events=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops),
+([`map2.default(max_loop_events=...)`](/map2/reference/map2/#defaultoptions),
 1000 per burst): the message then says so and the rest of the burst is dropped at that node. See
 [Cycles](/map2/guides/routing/#cycles).
 

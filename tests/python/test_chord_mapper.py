@@ -197,8 +197,8 @@ def test_reset_drops_pending_chord_key(io):
 
 
 @pytest.mark.parametrize("timeout", [20, 200])
-def test_custom_timeout_ms(io, timeout):
-    x = io(map2.ChordMapper(timeout_ms=timeout))
+def test_custom_timeout(io, timeout):
+    x = io(map2.ChordMapper(timeout=timeout))
     x.nodes[0].map(["a", "b"], "c")
     # within the window: chord
     assert x("+a", advance=timeout - 1) == ""
@@ -209,7 +209,7 @@ def test_custom_timeout_ms(io, timeout):
     assert x("+b -a -b") == "+b -a -b"
 
 
-@pytest.mark.parametrize("bad, exc", [(0, ValueError), (1001, ValueError), (-5, OverflowError), ("50", TypeError)])
-def test_invalid_timeout_ms(bad, exc):
+@pytest.mark.parametrize("bad, exc", [(0, ValueError), (1001, ValueError), (-5, ValueError), ("50", TypeError)])
+def test_invalid_timeout(bad, exc):
     with pytest.raises(exc):
-        map2.ChordMapper(timeout_ms=bad)
+        map2.ChordMapper(timeout=bad)

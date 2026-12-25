@@ -194,7 +194,7 @@ A plain forwarding loop doesn't end: every key that comes in goes around until t
 Mouse movement and other events go around such a loop too, and each pass reaches the nodes linked
 after it again. Map keys that enter a loop so they leave it, like `a.nop("5")` above.
 
-Change the limit with [`map2.default(max_hops=...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops); it applies
+Change the limit with [`map2.default(max_hops=...)`](/map2/reference/map2/#defaultoptions); it applies
 right away:
 
 ```python

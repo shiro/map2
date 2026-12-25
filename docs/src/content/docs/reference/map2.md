@@ -29,48 +29,65 @@ map2.wait()
 ```
 
 ```py
-def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ..., max_hops: int | None = ..., max_loop_events: int | None = ...) -> None
+def default(*, model: str = ..., layout: str = ..., variant: str | None = ..., options: str | None = ..., max_hops: int | None = ..., max_loop_events: int | None = ..., async_timeout: float | None = ..., slow_callback: float | None = ..., shutdown_timeout: float | None = ...) -> None
 def link(chain: Sequence[Node]) -> None
 def unlink(chain: Sequence[Node]) -> None
 def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
 def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, raise_errors: bool = False) -> str | None
 def exit(code: int | None = None) -> None
-def shutdown(timeout: float = 1.0) -> None
+def shutdown(timeout: float | None = None) -> None
 def on_shutdown(callback: F) -> F
-def session(*, timeout: float = 1.0) -> Session
+def session(*, timeout: float | None = None) -> Session
 def on_error(handler: ErrorHandler | None) -> ErrorHandler | None
-def reset_all(timeout: float = 1.0) -> None
+def reset_all(timeout: float = 1000) -> None
 def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None
 ```
 
 ## Functions
 
-### `default(*, model, layout, variant, options, max_hops, max_loop_events)`
+### `default(**options)`
 
-Sets global defaults. The keyboard layout options apply to nodes created afterwards without explicit
-layout options. Without them, nodes use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS`
-environment variables, or `us`. Nodes that already exist keep their layout.
+Sets process-wide defaults. Only the options you pass change; each call can set any mix of them.
+Settings that belong to one node (a chord window, a grab timeout, ...) are constructor arguments of
+that node instead.
+
+**Keyboard layout**, for nodes created afterwards without explicit layout options. Without them, nodes
+use the `XKB_DEFAULT_MODEL`/`_LAYOUT`/`_VARIANT`/`_OPTIONS` environment variables, or `us`. Nodes that
+already exist keep their layout.
 
 - `model`: XKB model, e.g. `"pc105"`.
 - `layout`: XKB layout, e.g. `"us"` or `"de"`.
 - `variant`: XKB variant, e.g. `"dvorak"`, or `None`.
 - `options`: XKB options, e.g. `"caps:escape"`, or `None`.
+
+**Loop limits**, applied right away to every node. See [Cycles](/map2/guides/routing/#cycles).
+
 - `max_hops`: the loop limit, an `int` of at least 1 (default 64; `None` restores the default). An
   event that went through this many nodes is dropped and reported as
   [`map2.LoopError`](/map2/reference/errors/#looperror); keys sent by a callback count as continuing
-  the key that called it. Applies right away to every node. See
-  [Cycles](/map2/guides/routing/#cycles).
+  the key that called it.
 - `max_loop_events`: the breadth limit, an `int` of at least 1 (default 1000; `None` turns it off).
   How many events that went around a loop (through more than 8 nodes) one node accepts per burst; a
   loop that fans out is cut by this long before the hop limit. The rest of the burst is dropped and
   reported as [`map2.LoopError`](/map2/reference/errors/#looperror). A burst ends after 500 ms
-  without looping events. Applies right away.
+  without looping events.
+
+**Timeouts**, in milliseconds (a number greater than 0; `None` restores the default), applied right away.
+
+- `async_timeout`: how long a node waits for an `async def` callback before cancelling it (default 5000).
+  See [`async def` callbacks](/map2/guides/callbacks/#async-def-callbacks).
+- `slow_callback`: how long any callback may run before it is reported as slow, once per call
+  (default 2000). The callback keeps running; the report only tells you its node is stuck behind it. See
+  [Slow work and `async`](/map2/guides/callbacks/#slow-work-and-async).
+- `shutdown_timeout`: the upper bound of a shutdown that isn't given a `timeout`: at interpreter exit,
+  after [`exit()`](#exitcodenone), and for [`shutdown()`](#shutdowntimeoutnone) and
+  [`session()`](#session-timeoutnone) without one (default 1000).
 
 Raises:
 
 - `TypeError`: unknown keyword argument or a value of the wrong type.
-- `ValueError`: the resulting layout doesn't exist (checked right away), or `max_hops` or
-  `max_loop_events` is below 1.
+- `ValueError`: the resulting layout doesn't exist (checked right away), `max_hops` or
+  `max_loop_events` is below 1, or a timeout isn't a finite number greater than 0.
   Nothing is changed then.
 
 ```python
@@ -82,6 +99,9 @@ mapper = map2.Mapper()
 
 map2.default(max_hops=16)   # cut loops after 16 nodes
 map2.default(max_loop_events=200)   # a node takes at most 200 looping events per burst
+
+# a script whose async callbacks call a slow web API, and that releases a lot on exit
+map2.default(async_timeout=15_000, slow_callback=5000, shutdown_timeout=3000)
 ```
 
 ### `link(chain)`
@@ -150,12 +170,12 @@ for info in map2.list_devices({"kind": "keyboard"}):
 ### `wait(*, signals=None, timeout=None, raise_errors=False)`
 
 Blocks until one of `signals` arrives, [`map2.exit()`](#exitcodenone) is called from a callback, or
-`timeout` seconds pass. Code after `wait()` runs normally; cleanup (see [`shutdown`](#shutdowntimeout10))
+`timeout` milliseconds pass. Code after `wait()` runs normally; cleanup (see [`shutdown`](#shutdowntimeoutnone))
 happens when the script ends. Inside `map2.testing.session()` it returns `None` immediately.
 
 - `signals`: signal names to wait for; default `("SIGINT", "SIGTERM", "SIGHUP")`. Their handlers are
   replaced while waiting (main thread only) and restored afterwards.
-- `timeout`: seconds to wait, or `None` for no limit.
+- `timeout`: milliseconds to wait, or `None` for no limit.
 - `raise_errors`: re-raise the first error raised by a callback in the background (the others are in its
   `errors` attribute). See [Errors](/map2/guides/errors/).
 
@@ -203,7 +223,7 @@ mapper.map("^!q", lambda: map2.exit())
 map2.wait()
 ```
 
-### `shutdown(timeout=1.0)`
+### `shutdown(timeout=None)`
 
 Releases every key map2 pressed, ungrabs all devices and destroys all virtual devices. Runs the
 [`on_shutdown`](#on_shutdowncallback) hooks, closes every Reader (held keys are released through the
@@ -213,7 +233,9 @@ methods that feed or drive them (configuring them with `map()` still works). Nod
 are open. Idempotent. Runs automatically at interpreter exit, so you rarely call it yourself. See
 [Running and stopping](/map2/guides/shutdown/).
 
-- `timeout`: upper bound in seconds for the whole sequence.
+- `timeout`: upper bound in milliseconds for the whole sequence. `None` uses
+  [`map2.default(shutdown_timeout=...)`](#defaultoptions), 1000 unless changed; the shutdowns map2 runs
+  on its own (at interpreter exit, after `exit()`) use that too.
 
 ### `on_shutdown(callback)`
 
@@ -238,12 +260,12 @@ def bye():
     print("map2 stopping")
 ```
 
-### `session(*, timeout=1.0)`
+### `session(*, timeout=None)`
 
 Returns a [`Session`](#session): `with map2.session(): ...` shuts map2 down (see
-[`shutdown`](#shutdowntimeout10)) when the block ends, whatever the cause.
+[`shutdown`](#shutdowntimeoutnone)) when the block ends, whatever the cause.
 
-- `timeout`: passed to `shutdown()`.
+- `timeout`: passed to `shutdown()` (`None`: the `shutdown_timeout` default).
 
 ```python
 import map2
@@ -281,9 +303,9 @@ def report(exc, ctx):
 map2.on_error(report)
 ```
 
-### `reset_all(timeout=1.0)`
+### `reset_all(timeout=1000)`
 
-Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout10) on every live node (mappers first,
+Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout1000) on every live node (mappers first,
 writers last) and waits for them. Returns `None`. In a callback the resets are queued in order and the call returns
 at once.
 
@@ -356,7 +378,7 @@ class Session:
     def __exit__(self, exc_type, exc, tb, /) -> Literal[False]
 ```
 
-The context manager returned by [`map2.session()`](#session-timeout10). Leaving the block runs
+The context manager returned by [`map2.session()`](#session-timeoutnone). Leaving the block runs
 `shutdown()`, whatever the cause (normal end, exception, `SystemExit`). `__exit__` never suppresses the
 exception. Create it with `map2.session()`, not directly.
 

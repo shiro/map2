@@ -140,7 +140,7 @@ def drain(writer: Any, *, frames: bool = False) -> Events:
 def peek(writer: Any, *, frames: bool = False) -> Events:
     """Like drain() without consuming the events."""
 
-def settle(timeout: float = 5.0) -> None:
+def settle(timeout: float = 5000.0) -> None:
     """Block until every event pushed or sent so far has been fully processed.
 
     That includes transitive effects and Python callbacks (also the coroutines of ``async def`` callbacks,
@@ -151,11 +151,11 @@ def settle(timeout: float = 5.0) -> None:
             note saying where it happened; all collected errors (that one first) are in its ``errors``
             attribute.
         CallbackError: the first background error wasn't a Python exception.
-        SettleTimeout: quiescence wasn't reached within ``timeout`` seconds.
+        SettleTimeout: quiescence wasn't reached within ``timeout`` milliseconds.
         RuntimeError: called from inside a map2 callback or on a map2 thread.
     """
 
-def advance(ms: float, *, timeout: float = 5.0) -> None:
+def advance(ms: float, *, timeout: float = 5000.0) -> None:
     """Advance the virtual clock by ``ms`` milliseconds, firing due timers in time order and settling after
     each one.
 
@@ -165,7 +165,7 @@ def advance(ms: float, *, timeout: float = 5.0) -> None:
         Exception: like settle().
     """
 
-def run_timers(*, timeout: float = 5.0) -> None:
+def run_timers(*, timeout: float = 5000.0) -> None:
     """Advance the virtual clock until no timers are pending.
 
     Raises:

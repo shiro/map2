@@ -30,6 +30,11 @@ struct PyKey {
 ///
 /// `max_loop_events` (int >= 1, default 1000; `None` turns the check off) is the breadth guard: how many events
 /// that went around a loop one node accepts per burst before it drops the rest of the burst.
+///
+/// The timing defaults (milliseconds > 0; `None` restores the default), applied right away:
+/// `async_timeout` (5000) is how long a node waits for an `async def` callback before cancelling it,
+/// `slow_callback` (2000) how long any callback may run before it is reported as slow, and `shutdown_timeout` (1000)
+/// the timeout of shutdowns that don't pass one (interpreter exit, `map2.exit()`, `map2.shutdown()`).
 #[pyfunction]
 #[pyo3(signature = (**options))]
 fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
@@ -39,9 +44,29 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
     };
     crate::conversions::check_kwargs(
         &options,
-        &["model", "layout", "variant", "options", "max_hops", "max_loop_events"],
+        &[
+            "model",
+            "layout",
+            "variant",
+            "options",
+            "max_hops",
+            "max_loop_events",
+            "async_timeout",
+            "slow_callback",
+            "shutdown_timeout",
+        ],
         "default",
     )?;
+    // a number of milliseconds > 0, or None for the default
+    let duration = |key: &str| -> PyResult<Option<Option<std::time::Duration>>> {
+        match options.get(key) {
+            None => Ok(None),
+            Some(v) if v.is_none() => Ok(Some(None)),
+            Some(v) => crate::conversions::ms_number(v, key, "default", false).map(|d| Some(Some(d))),
+        }
+    };
+    let (async_timeout, slow_callback, shutdown_timeout) =
+        (duration("async_timeout")?, duration("slow_callback")?, duration("shutdown_timeout")?);
     // validated first, applied once everything else succeeded
     let max_hops: Option<Option<u32>> = match options.get("max_hops") {
         None => None,
@@ -84,16 +109,27 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
             }
         }
     };
-    let apply_loop_options = || {
+    // everything but the keyboard layout applies right away to every node
+    let apply_runtime_options = || {
         if let Some(max) = max_hops {
             crate::hops::set_max_hops(max);
         }
         if let Some(n) = max_loop_events {
             crate::hops::set_max_loop_events(n);
         }
+        if let Some(t) = async_timeout {
+            crate::node::async_loop::set_timeout(t);
+        }
+        if let Some(t) = slow_callback {
+            crate::user_code::set_slow_threshold(t);
+        }
+        if let Some(t) = shutdown_timeout {
+            crate::shutdown::set_default_timeout(t);
+        }
     };
-    if options.keys().all(|k| k == "max_hops" || k == "max_loop_events") {
-        apply_loop_options();
+    const LAYOUT_KEYS: [&str; 4] = ["model", "layout", "variant", "options"];
+    if !options.keys().any(|k| LAYOUT_KEYS.contains(&k.as_str())) {
+        apply_runtime_options();
         return Ok(());
     }
 
@@ -127,7 +163,7 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
         .get(&params)
         .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
     *global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap_or_else(|e| e.into_inner()) = params;
-    apply_loop_options();
+    apply_runtime_options();
     Ok(())
 }
 

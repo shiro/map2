@@ -7,7 +7,7 @@ import pytest
 import map2
 from map2 import testing as t
 
-TINY = 0.05
+TINY = 50  # ms
 
 
 @pytest.fixture
@@ -34,13 +34,13 @@ def blocked():
         yield nav, out
     finally:
         release.set()
-        t.settle(timeout=10)
+        t.settle(timeout=10000)
 
 
 @pytest.mark.parametrize("call", ["reset", "release_all", "sync"])
 def test_node_call_raises_timeout(blocked, call):
     nav, _ = blocked
-    with pytest.raises(map2.Timeout, match=rf"Mapper 'nav' didn't finish {call}\(\) within 0\.05 s"):
+    with pytest.raises(map2.Timeout, match=rf"Mapper 'nav' didn't finish {call}\(\) within 50 ms"):
         getattr(nav, call)(timeout=TINY)
 
 
@@ -61,7 +61,7 @@ def test_wait_false_does_not_raise(blocked):
 
 
 def test_reset_all_raises_timeout(blocked):
-    with pytest.raises(map2.Timeout, match=r"'nav' didn't finish reset\(\) \(map2\.reset_all\(\)\) within 0\.05 s"):
+    with pytest.raises(map2.Timeout, match=r"'nav' didn't finish reset\(\) \(map2\.reset_all\(\)\) within 50 ms"):
         map2.reset_all(timeout=TINY)
 
 
@@ -70,9 +70,9 @@ def test_writer_call_raises_timeout(call):
     """A timeout of 0 with a long queue in front: the writer can't have written it all by the time it is checked."""
     w = map2.Writer(name="slowout")
     w.send("{a down}{a up}" * 20000)
-    with pytest.raises(map2.Timeout, match=rf"Writer 'slowout' didn't finish {call}\(\) within 0\.0 s"):
+    with pytest.raises(map2.Timeout, match=rf"Writer 'slowout' didn't finish {call}\(\) within 0 ms"):
         getattr(w, call)(timeout=0)
-    t.settle(timeout=30)
+    t.settle(timeout=30000)
 
 
 def test_every_changed_call_returns_none_on_success():
@@ -102,7 +102,7 @@ def test_sync_and_flush_raise_in_a_callback():
     def cb(key, state):
         if state != "down":
             return None
-        for name, call in (("sync", lambda: m.sync(timeout=30)), ("flush", lambda: w.flush(timeout=30))):
+        for name, call in (("sync", lambda: m.sync(timeout=30000)), ("flush", lambda: w.flush(timeout=30000))):
             try:
                 call()
                 seen[name] = None
@@ -126,10 +126,10 @@ def test_reset_in_a_callback_returns_none_and_takes_effect():
     def cb(key, state):
         if state == "down":
             m.press("x")
-            seen.append(m.reset(timeout=30))
-            seen.append(m.release_all(timeout=30))
-            seen.append(map2.reset_all(timeout=30))
-            seen.append(w.release_all(timeout=30))
+            seen.append(m.reset(timeout=30000))
+            seen.append(m.release_all(timeout=30000))
+            seen.append(map2.reset_all(timeout=30000))
+            seen.append(w.release_all(timeout=30000))
         return None
 
     m.map("a", cb)

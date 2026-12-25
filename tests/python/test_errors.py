@@ -61,7 +61,6 @@ def test_unknown_key_in_map_suggests():
         lambda: map2.Mapper().is_held("notakey"),
         lambda: map2.ModifierMapper("notakey"),
         lambda: map2.ChordMapper().map(["a", "notakey"], "b"),
-        lambda: map2.TextMapper().map("a" * 40, "b"),
         lambda: map2.TextMapper().map("é", "b"),
     ],
 )
@@ -320,7 +319,7 @@ def test_wait_raise_errors_reraises_first_background_error(default_errors):
     t._session_exit()  # wait() returns immediately inside a session; use a timeout outside
     try:
         with pytest.raises(ZeroDivisionError):
-            map2.wait(timeout=0.5, raise_errors=True, signals=())
+            map2.wait(timeout=500, raise_errors=True, signals=())
     finally:
         t._session_enter(errors="default")
 
@@ -415,7 +414,7 @@ def test_huge_or_odd_timeouts_dont_panic(timeout):
             call(timeout=timeout)
         except map2.Timeout:
             pass
-    t.settle(timeout=timeout if timeout == timeout and timeout > 0 else 5.0)
+    t.settle(timeout=timeout if timeout == timeout and timeout > 0 else 5000)
 
 
 def test_long_unknown_key_name_is_rejected_quickly():

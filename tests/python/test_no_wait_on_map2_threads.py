@@ -55,7 +55,7 @@ def run_script(script, timeout=30):
 
 
 def test_on_connect_return_value_finalizer_settle_raises_at_once():
-    Probe, out = finalizer_probe(lambda: t.settle(timeout=4))
+    Probe, out = finalizer_probe(lambda: t.settle(timeout=4000))
     reader = map2.Reader(filter={"name": "Finalizer Keyboard"})
     reader.on_connect(lambda dev: Probe())
     t.add_device("Finalizer Keyboard")
@@ -72,12 +72,12 @@ def test_on_connect_return_value_finalizer_close_returns_at_once():
     t.add_device("Finalizer Keyboard 2")
     eventually(lambda: "took" in out, timeout=15)
     assert out["took"] < PROMPT and out["res"] is None, out
-    t.settle(timeout=5)
+    t.settle(timeout=5000)
     assert reader.closed
 
 
 def test_on_shutdown_hook_return_value_finalizer_settle_raises_at_once():
-    Probe, out = finalizer_probe(lambda: t.settle(timeout=4))
+    Probe, out = finalizer_probe(lambda: t.settle(timeout=4000))
     map2.on_shutdown(lambda: Probe())
     m = map2.Mapper()
     m.map("a", lambda key, state: map2.shutdown() if state == "down" else None)
@@ -88,7 +88,7 @@ def test_on_shutdown_hook_return_value_finalizer_settle_raises_at_once():
 
 @pytest.mark.map2_session(errors="default")
 def test_on_error_handler_return_value_finalizer_settle_raises_at_once():
-    Probe, out = finalizer_probe(lambda: t.settle(timeout=4))
+    Probe, out = finalizer_probe(lambda: t.settle(timeout=4000))
     map2.on_error(lambda exc, ctx: Probe())
     try:
         m = map2.Mapper()
@@ -145,9 +145,9 @@ def test_weakref_callback_run_by_the_shutdown_thread_never_waits():
 
     def on_collect(_ref):
         for name, call in (
-            ("settle", lambda: t.settle(timeout=4)),
-            ("wait", lambda: map2.wait(timeout=4)),
-            ("sync", lambda: m.sync(timeout=4)),
+            ("settle", lambda: t.settle(timeout=4000)),
+            ("wait", lambda: map2.wait(timeout=4000)),
+            ("sync", lambda: m.sync(timeout=4000)),
             ("close", lambda: other.close()),
         ):
             start = time.monotonic()
@@ -195,7 +195,7 @@ os._exit(0)
 """
 
 
-@pytest.mark.parametrize("call", ["m.sync(timeout=5)", "map2.reset_all(timeout=5)", "m.reset(timeout=5)"])
+@pytest.mark.parametrize("call", ["m.sync(timeout=5000)", "map2.reset_all(timeout=5000)", "m.reset(timeout=5000)"])
 def test_sigint_interrupts_a_wait_for_a_busy_node(call):
     out = run_script(SIGINT_SCRIPT.format(call=call))
     assert out[0] == "interrupted-after", out
@@ -210,9 +210,9 @@ def test_callback_running_longer_than_2s_is_reported_once():
     m = map2.Mapper(name="slow")
     m.map("a", lambda key, state: time.sleep(2.6) if state == "down" else None)
     start = time.monotonic()
-    with pytest.raises(map2.Error, match=r"callback of 'slow' for 'a' \(down\) has been running for 2") as info:
+    with pytest.raises(map2.Error, match=r"callback of 'slow' for 'a' \(down\) has been running for 2\d{3} ms") as info:
         t.push(m, "+a")
-        t.settle(timeout=10)
+        t.settle(timeout=10000)
     assert time.monotonic() - start < 6
     assert len(getattr(info.value, "errors", [info.value])) == 1
 
@@ -239,7 +239,7 @@ def test_slow_callback_report_goes_to_on_error_without_interrupting_it():
         when, msg, context = reports[0]
         assert 1.9 < when - start < 2.4 + PROMPT, when - start
         assert "has been running" in msg and context == "callback of 'slow2' for 'a' (down)"
-        t.settle(timeout=5)
+        t.settle(timeout=5000)
         assert len(reports) == 1
     finally:
         map2.on_error(None)
@@ -249,4 +249,16 @@ def test_fast_callbacks_are_not_reported():
     m = map2.Mapper(name="fast")
     m.map("a", lambda key, state: time.sleep(0.2) if state == "down" else None)
     t.push(m, "+a -a")
-    t.settle(timeout=5)
+    t.settle(timeout=5000)
+
+
+@pytest.mark.timeout(20)
+def test_slow_callback_threshold_is_configurable():
+    map2.default(slow_callback=300)
+    m = map2.Mapper(name="slowish")
+    m.map("a", lambda key, state: time.sleep(0.8) if state == "down" else None)
+    start = time.monotonic()
+    with pytest.raises(map2.Error, match=r"callback of 'slowish' for 'a' \(down\) has been running for [3-7]\d\d ms"):
+        t.push(m, "+a")
+        t.settle(timeout=10000)
+    assert time.monotonic() - start < 2

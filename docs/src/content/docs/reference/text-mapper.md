@@ -41,12 +41,13 @@ map2.TextMapper(
     layout: str | None = None,
     variant: str | None = None,
     options: str | None = None,
+    callback_delay: int = 10,
 ) -> TextMapper
 ```
 
 Raises:
 
-- `ValueError`: invalid keyboard layout.
+- `ValueError`: invalid keyboard layout or a negative `callback_delay`.
 
 ## Options
 
@@ -65,6 +66,23 @@ Node name used in error messages and `ctx["node"]`.
 XKB keyboard layout, used to know which characters keys type. Defaults as for
 [Mapper](/map2/reference/mapper/#model-layout-variant-options).
 
+### `callback_delay`
+
+- Type: `int`
+- Default: `10`
+
+When a hotstring mapped to a callback matches, the typed text is erased with backspaces first; the
+callback then runs after this many milliseconds per erased character, so applications have processed
+the backspaces before it types anything. The node keeps handling input meanwhile. `0` runs the
+callback right away. Hotstrings mapped to a key sequence aren't delayed.
+
+```python
+import map2
+
+# a remote desktop that lags behind: give it more time
+text = map2.TextMapper(callback_delay=30)
+```
+
 ## Properties
 
 `modifiers`, `pressed_keys`, `output_keys`, `name`, `next` and `prev`, as for
@@ -76,14 +94,13 @@ the typed-text `buffer`.
 ### `map(text, to, /)`
 
 Maps typed text to a key sequence string or a callable `callback(text, "down")`. `text` is plain text,
-taken literally, at most 32 characters, each typeable on the node's layout. Both parameters are
+taken literally, of any length, each character typeable on the node's layout. Both parameters are
 positional-only.
 
 Raises:
 
 - `ValueError`: `text` is empty.
-- `ParseError`: `text` is too long or contains a character the layout can't type, or `to` is an invalid
-  key sequence.
+- `ParseError`: `text` contains a character the layout can't type, or `to` is an invalid key sequence.
 - `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
 
 The replacement must be typeable on the layout too. For characters outside it, call a

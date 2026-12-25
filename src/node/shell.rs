@@ -214,14 +214,10 @@ impl<M: MappingTable> NodeShared<M> {
             .map_err(|_| crate::error::node_closed(format!("node '{}'", self.name)))?;
         match rx {
             Some(rx) => {
-                let timeout = crate::conversions::timeout_secs(timeout);
+                let timeout = crate::conversions::duration_ms(timeout);
                 match crate::user_code::wait_recv(py, rx, timeout)? {
                     Some(()) => Ok(()),
-                    None => Err(crate::user_code::timed_out(
-                        &format!("{kind} '{}'", self.name),
-                        call,
-                        timeout.as_secs_f64(),
-                    )),
+                    None => Err(crate::user_code::timed_out(&format!("{kind} '{}'", self.name), call, timeout)),
                 }
             }
             None => Ok(()),
@@ -351,17 +347,18 @@ pub fn close_all_nodes() {
     }
 }
 
-/// `map2.reset_all(timeout=1.0)`: `reset()` on every live node (mappers first, writers last) and wait for them.
+/// `map2.reset_all(timeout=1000)` (milliseconds): `reset()` on every live node (mappers first, writers last) and wait for them.
 /// Raises `map2.Timeout` if some node didn't finish within `timeout`. From user code (callbacks) every reset is
 /// queued in order without waiting and it returns None: a node gets the releases of the nodes before it after its own reset,
 /// which ignores them (the keys were held on its input when it reset), so the end state is the same.
 #[pyfunction]
-#[pyo3(signature = (timeout = 1.0))]
+#[pyo3(signature = (timeout = 1000.0))]
 pub fn reset_all(py: Python, timeout: f64) -> PyResult<()> {
+    let timeout = crate::conversions::duration_ms(timeout);
     let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
     targets.sort_by_key(|t| t.order());
     let can_wait = crate::user_code::may_wait();
-    let deadline = std::time::Instant::now() + crate::conversions::timeout_secs(timeout);
+    let deadline = std::time::Instant::now() + timeout;
     let mut stuck: Option<String> = None;
     // nodes are reset in order; each one is waited for before the next so writers see the releases first
     for t in targets {
@@ -826,16 +823,16 @@ macro_rules! node_pymethods {
 
             /// Release every key this node holds downstream, ignore keys currently held on the input until they
             /// are pressed again, and clear transient state (text buffer, pending chord, pending tap). Mappings are
-            /// kept (see `clear_mappings()`). Raises `map2.Timeout` if waiting timed out. Never waits in a callback: the
+            /// kept (see `clear_mappings()`). Raises `map2.Timeout` if waiting took longer than `timeout` milliseconds. Never waits in a callback: the
             /// reset is queued in order.
-            #[pyo3(signature = (*, wait = true, timeout = 1.0))]
+            #[pyo3(signature = (*, wait = true, timeout = 1000.0))]
             pub fn reset(&self, py: Python, wait: bool, timeout: f64) -> PyResult<()> {
                 self.link.control(py, $crate::node::state::Control::Reset, wait, timeout, stringify!($ty), "reset()")
             }
 
             /// Release every key this node holds downstream and ignore keys currently held on the input until they
             /// are pressed again. Mappings and buffers are kept. Never waits in a callback.
-            #[pyo3(signature = (*, wait = true, timeout = 1.0))]
+            #[pyo3(signature = (*, wait = true, timeout = 1000.0))]
             pub fn release_all(&self, py: Python, wait: bool, timeout: f64) -> PyResult<()> {
                 self.link.control(py, $crate::node::state::Control::ReleaseAll, wait, timeout, stringify!($ty), "release_all()")
             }
@@ -863,8 +860,9 @@ macro_rules! node_pymethods {
             }
 
             /// Block until every event queued to this node before the call has been processed. Raises
-            /// `map2.Timeout` on timeout, and `RuntimeError` in a callback (waiting there could deadlock).
-            #[pyo3(signature = (timeout = 1.0))]
+            /// `map2.Timeout` after `timeout` milliseconds, and `RuntimeError` in a callback (waiting there could
+            /// deadlock).
+            #[pyo3(signature = (timeout = 1000.0))]
             pub fn sync(&self, py: Python, timeout: f64) -> PyResult<()> {
                 if !$crate::user_code::may_wait() {
                     return Err($crate::user_code::cannot_wait_here("sync()"));

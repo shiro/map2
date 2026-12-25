@@ -76,11 +76,11 @@ def _poke(rnd, nodes, a, b, op):
         elif op == 3:
             a.clear_mappings()
         elif op == 4:
-            a.sync(timeout=0.2)
+            a.sync(timeout=200)
         elif op == 5:
-            a.reset(timeout=0.2)
+            a.reset(timeout=200)
         elif op == 6:
-            map2.reset_all(timeout=0.2)
+            map2.reset_all(timeout=200)
         elif op == 7:
             a.send("a")
         elif op == 8:
@@ -114,7 +114,7 @@ def _poke(rnd, nodes, a, b, op):
             if old:
                 old.close()
         elif op == 16:
-            map2.shutdown(timeout=0.3)
+            map2.shutdown(timeout=300)
         else:
             with SHARED:
                 target = rnd.choice(READERS) if READERS else a

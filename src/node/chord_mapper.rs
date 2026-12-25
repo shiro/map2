@@ -17,8 +17,8 @@ use crate::*;
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// How long to wait for the other keys of a chord.
-/// Upper bound for `timeout_ms` (longer windows delay every chord key that doesn't end up in a chord).
-const MAX_TIMEOUT_MS: u64 = 1000;
+/// Upper bound for `timeout` (longer windows delay every chord key that doesn't end up in a chord).
+const MAX_TIMEOUT: i64 = 1000;
 
 #[derive(Clone)]
 pub struct Chord {
@@ -48,11 +48,11 @@ impl MappingTable for ChordTable {}
 
 pub type ChordMapperLink = NodeShared<ChordTable>;
 
-/// Maps chords (keys pressed together within `timeout_ms`, default 50 ms) to sequences or callbacks. Keys that don't
+/// Maps chords (keys pressed together within `timeout` milliseconds, default 50) to sequences or callbacks. Keys that don't
 /// form a chord pass through. Chord callbacks are called once when the chord fires, as `callback(chord, state)`, e.g.
 /// `("j+k", "down")`.
 ///
-/// `ChordMapper(*, name=None, model=None, layout=None, variant=None, options=None, timeout_ms=50)`.
+/// `ChordMapper(*, name=None, model=None, layout=None, variant=None, options=None, timeout=50)`.
 #[pyclass(weakref, module = "map2")]
 pub struct ChordMapper {
     pub link: Arc<ChordMapperLink>,
@@ -428,7 +428,7 @@ crate::node_pymethods! {
 #[pymethods]
 impl ChordMapper {
     #[new]
-    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None, timeout_ms = 50))]
+    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None, timeout = 50))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         py: Python,
@@ -437,17 +437,17 @@ impl ChordMapper {
         layout: Option<String>,
         variant: Option<String>,
         options: Option<String>,
-        timeout_ms: u64,
+        timeout: i64,
     ) -> PyResult<Py<Self>> {
-        if !(1..=MAX_TIMEOUT_MS).contains(&timeout_ms) {
+        if !(1..=MAX_TIMEOUT).contains(&timeout) {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "timeout_ms must be between 1 and {MAX_TIMEOUT_MS}, got {timeout_ms}"
+                "timeout must be between 1 and {MAX_TIMEOUT} (milliseconds), got {timeout}"
             )));
         }
         let name = node_name(name, "ChordMapper", &ID_COUNTER);
         let transformer = transformer_from(model, layout, variant, options)?;
         let (link, rx) = ChordMapperLink::new(name, transformer, make_handle);
-        spawn_task(&link, rx, ChordCore { timeout: Duration::from_millis(timeout_ms), ..Default::default() });
+        spawn_task(&link, rx, ChordCore { timeout: Duration::from_millis(timeout as u64), ..Default::default() });
         super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);
         let obj = Py::new(py, ChordMapper { link: link.clone() })?;
         link.set_handle(py, obj.bind(py).as_any());

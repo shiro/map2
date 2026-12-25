@@ -294,8 +294,8 @@ mapper.map_relative(on_move)
 ## Grabbing waits for released keys
 
 2.x grabbed devices as soon as the Reader was created, so the Enter key you pressed to start the
-script could get stuck. 3.x waits until no key on the device is held, then grabs (at most 2
-seconds). Options:
+script could get stuck. 3.x waits until no key on the device is held, then grabs (at most 2000
+ms, `grab_timeout`). Options:
 
 ```python
 import map2

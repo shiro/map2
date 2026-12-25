@@ -124,3 +124,37 @@ def test_virtual_key_repeats_are_not_text(io):
     # a held virtual key's repeats pass through without touching the buffer; the trigger is still released first
     assert x("b t +f13 =f13 =f13 -f13 +w") == f"b t +w -w {bs(3)} x"
     assert x("-w") == ""
+
+
+def test_callback_delay_per_erased_character(io):
+    x = io(map2.TextMapper(callback_delay=20))
+    calls = []
+    x.nodes[0].map("abc", lambda text: calls.append(text))
+    assert x("a b +c") == f"a b +c -c {bs(3)}"
+    x(advance=59)
+    assert calls == []
+    x(advance=1)
+    assert calls == ["abc"]
+    x("-c")
+
+
+def test_callback_delay_zero_runs_right_away(io):
+    x = io(map2.TextMapper(callback_delay=0))
+    calls = []
+    x.nodes[0].map("abc", lambda text: calls.append(text))
+    x("a b c", run_timers=True)
+    assert calls == ["abc"]
+
+
+def test_callback_delay_validation():
+    with pytest.raises(ValueError, match="callback_delay"):
+        map2.TextMapper(callback_delay=-1)
+
+
+def test_hotstrings_longer_than_32_characters(io):
+    x = io(map2.TextMapper())
+    text = "a" * 40 + "b"
+    x.nodes[0].map(text, "x")
+    typed = " ".join(text[:-1])
+    assert x(f"{typed} +b") == f"{typed} +b -b {bs(41)} x"
+    assert x("-b") == ""

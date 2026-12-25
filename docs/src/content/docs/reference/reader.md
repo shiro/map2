@@ -39,11 +39,12 @@ map2.Reader(
     name: str = ...,
     grab: bool = True,
     grab_immediately: bool = False,
+    grab_timeout: float = 2000,
+    on_connect_timeout: float = 2000,
     model: str = ...,
     layout: str = ...,
     variant: str = ...,
     options: str = ...,
-    filters: DeviceFilter | None = None,
 ) -> Reader
 ```
 
@@ -51,9 +52,10 @@ All arguments are keyword-only.
 
 Raises:
 
-- `TypeError`: unknown keyword argument, invalid filter, a non-`str` `name`, or
-  `grab`/`grab_immediately` not a bool.
-- `ValueError`: `grab=False, grab_immediately=True`, or unknown `kind` in a dict filter.
+- `TypeError`: unknown keyword argument, invalid filter, a non-`str` `name`,
+  `grab`/`grab_immediately` not a bool, or a timeout that isn't a number.
+- `ValueError`: `grab=False, grab_immediately=True`, unknown `kind` in a dict filter, or a negative
+  timeout.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
   `DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or `DeviceBusy`.
 - `ValueError`: invalid keyboard layout.
@@ -119,7 +121,7 @@ Name of this node, used in error messages. It is not a device filter: to match d
 - Default: `True`
 
 Grab the devices, so only map2 sees their events. The grab waits until no key is held on the device
-(at most 2 s), so a key held while the script starts (Enter in the terminal) doesn't get stuck.
+(at most [`grab_timeout`](#grab_timeout)), so a key held while the script starts (Enter in the terminal) doesn't get stuck.
 `False`: read-only, events are not consumed and other programs still receive them; don't link such a
 Reader to a Writer, or keys arrive twice.
 
@@ -142,10 +144,35 @@ map2.wait()
 Grab right away instead of waiting until no key is held on the device. `grab=False,
 grab_immediately=True` raises `ValueError`.
 
+### `grab_timeout`
+
+- Type: `float` (milliseconds)
+- Default: `2000`
+
+How long a grab waits for the keys held on a device to be released. If a key is still down then,
+map2 logs a warning and grabs anyway. Applies to every device of this Reader, also ones that connect
+later, and to [`grab()`](#grab-immediatelyfalse).
+
+```python
+import map2
+
+# give yourself more time to let go of Enter after starting the script
+reader = map2.Reader(filter={"kind": "keyboard"}, grab_timeout=5000)
+```
+
+### `on_connect_timeout`
+
+- Type: `float` (milliseconds)
+- Default: `2000`
+
+How long a device's events are held back while the [`on_connect`](#on_connecthandler) callback runs.
+If it hasn't returned by then, map2 logs a warning and starts delivering the events anyway (the
+callback keeps running).
+
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options-max_hops) values
+- Default: the [`map2.default()`](/map2/reference/map2/#defaultoptions) values
 
 XKB keyboard layout used to parse [`send()`](#sendval) sequences.
 
@@ -188,7 +215,8 @@ Keys currently held on any of the reader's devices, as canonical names, e.g.
 ### `on_connect(handler)`
 
 Sets the callback `handler(device)` for devices that connect. It is called right away for devices that
-are already connected. Device events are held back until it returns, so you can link the device first.
+are already connected. Device events are held back until it returns (at most
+[`on_connect_timeout`](#on_connect_timeout)), so you can link the device first.
 Inside it, `device.grab()`, `device.ungrab()` and `device.inject()` work and take effect before the first
 event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
 Returning `False` (exactly `False`) rejects the device, whether it was already open or connects later:
@@ -311,8 +339,8 @@ Raises:
 
 ### `grab(*, immediately=False)`
 
-Grabs every device, once no key is held on it (or right away with `immediately=True`). Devices
-connecting later are grabbed the same way.
+Grabs every device, once no key is held on it (at most [`grab_timeout`](#grab_timeout) later) or
+right away with `immediately=True`. Devices connecting later are grabbed the same way.
 
 Raises:
 
@@ -342,7 +370,9 @@ def pause(key, state):
 mapper.map("^!p", pause)
 ```
 
-### `close()`
+### `close(timeout=1000)`
 
 Stops reading: releases keys held on the devices, ungrabs and closes them, and stops watching for new
-devices. Idempotent. A Reader stays alive until `close()` or shutdown even without a variable holding it.
+devices. Idempotent. Waits at most `timeout` milliseconds for the releases to go out, then removes the
+Reader's links; past the timeout the Reader finishes closing in the background. In a callback it
+returns at once. A Reader stays alive until `close()` or shutdown even without a variable holding it.

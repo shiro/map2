@@ -101,9 +101,9 @@ that mapper's input. See [routing](/map2/guides/routing/).
 | Member | What it does |
 | --- | --- |
 | `pressed_keys` | the keys the virtual device currently holds (canonical names such as `"left_ctrl"`) |
-| `flush(timeout=1.0)` | waits until everything queued so far is written; `False` on timeout |
-| `release_all(timeout=1.0)` | releases every held key, whoever holds it (after what is already queued), and waits for it |
-| `close(timeout=1.0)` | writes what is queued, releases every held key and removes the device; idempotent |
+| `flush(timeout=1000)` | waits until everything queued so far is written (`map2.Timeout` past `timeout`) |
+| `release_all(timeout=1000)` | releases every held key, whoever holds it (after what is already queued), and waits for it |
+| `close(timeout=1000)` | writes what is queued, releases every held key and removes the device; idempotent |
 | `closed` | whether `close()` was called |
 
 You rarely need these. At shutdown (the end of the script, Ctrl+C, `SIGTERM`, `map2.exit()`), map2
@@ -139,6 +139,10 @@ try:
 except map2.NodeClosed:
     print("closed:", writer.closed)  # closed: True
 ```
+
+Before the device disappears, `close()` (and shutdown) keep it around for 20 ms after releasing its
+keys, so programs that read the device directly (games, remappers stacked behind map2) see the
+releases. `Writer(close_delay=...)` changes that pause; `0` removes the device right away.
 
 ## Several writers
 

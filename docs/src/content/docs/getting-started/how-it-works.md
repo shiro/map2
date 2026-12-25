@@ -107,6 +107,20 @@ something slow, start a thread from the callback.
 Errors raised in a callback don't stop the script: they're logged (logger `"map2"`) and the event
 is dropped. See [Errors](/map2/guides/errors/).
 
+## Defaults and tuning
+
+Every timing and limit map2 uses has a default that suits most setups, and none of them is fixed.
+Settings that belong to one node are arguments of its constructor: how close together chord keys must
+be (`ChordMapper(timeout=...)`), how long a grab waits for held keys (`Reader(grab_timeout=...)`),
+how long a tap of a custom modifier lasts (`ModifierMapper(tap_duration=...)`), and so on; the
+guides introduce each one where it matters. Settings for the whole script, such as the keyboard
+layout, the loop limits and the callback and shutdown timeouts, go through
+[`map2.default()`](/map2/reference/map2/#defaultoptions).
+
+Every duration in map2 is a number of milliseconds: the chord window (`timeout=50`), the timeout of
+a call that waits (`sync(timeout=500)`), the time a key has been held (`held_for`) and the virtual clock
+in tests (`advance(50)`).
+
 ## Next steps
 
 - [Mapping keys](/map2/guides/mapping-keys/) and [Callbacks](/map2/guides/callbacks/)

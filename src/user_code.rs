@@ -31,7 +31,7 @@
 //!
 //! A user callback that blocks on its own (joins a thread that waits for its node, waits on an event only its node
 //! sets) can't be interrupted. The watchdog reports user code that runs on a map2 thread for longer than
-//! [`SLOW_USER_CODE`], once per call, without interrupting it.
+//! [`slow_threshold`] (2000 ms by default, `map2.default(slow_callback=...)`), once per call, without interrupting it.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -53,8 +53,21 @@ thread_local! {
     static EVENT_HOP: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
-/// How long user code may run on a map2 thread before the watchdog reports it.
+/// How long user code may run on a map2 thread before the watchdog reports it, by default
+/// (`map2.default(slow_callback=...)`).
 pub const SLOW_USER_CODE: Duration = Duration::from_secs(2);
+
+static SLOW_USER_CODE_MS: AtomicU64 = AtomicU64::new(SLOW_USER_CODE.as_millis() as u64);
+
+/// The watchdog's current threshold (see [`SLOW_USER_CODE`]).
+pub fn slow_threshold() -> Duration {
+    Duration::from_millis(SLOW_USER_CODE_MS.load(Ordering::Relaxed))
+}
+
+/// Sets [`slow_threshold`]; `None` restores [`SLOW_USER_CODE`].
+pub fn set_slow_threshold(t: Option<Duration>) {
+    SLOW_USER_CODE_MS.store(t.unwrap_or(SLOW_USER_CODE).as_millis() as u64, Ordering::Relaxed);
+}
 
 /// Slice length of the interruptible waits: how long Ctrl+C may take to interrupt a wait.
 const WAIT_SLICE: Duration = Duration::from_millis(50);
@@ -187,9 +200,9 @@ pub fn cannot_wait_here(call: &str) -> PyErr {
     ))
 }
 
-/// The `map2.Timeout` for `what` ("Mapper 'nav'") not finishing `call` ("reset()") within `timeout` seconds.
-pub fn timed_out(what: &str, call: &str, timeout: f64) -> PyErr {
-    crate::error::timeout_err(format!("{what} didn't finish {call} within {timeout:?} s"))
+/// The `map2.Timeout` for `what` ("Mapper 'nav'") not finishing `call` ("reset()") within `timeout`.
+pub fn timed_out(what: &str, call: &str, timeout: Duration) -> PyErr {
+    crate::error::timeout_err(format!("{what} didn't finish {call} within {}", crate::conversions::fmt_ms(timeout)))
 }
 
 /// Waits up to `timeout` for a message on `rx`, with the GIL released, in short slices with Python signal handlers
@@ -245,7 +258,7 @@ pub fn internal_recv<T>(rx: &Receiver<T>, deadline: Instant) -> Option<T> {
     rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
 }
 
-/// Reports user code that has been running on a map2 thread for longer than [`SLOW_USER_CODE`].
+/// Reports user code that has been running on a map2 thread for longer than [`slow_threshold`].
 mod watchdog {
     use super::*;
 
@@ -281,9 +294,10 @@ mod watchdog {
     fn watch() {
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            let threshold = slow_threshold();
             let slow: Vec<(String, Duration)> = lock()
                 .values_mut()
-                .filter(|r| !r.reported && r.start.elapsed() >= SLOW_USER_CODE)
+                .filter(|r| !r.reported && r.start.elapsed() >= threshold)
                 .map(|r| {
                     r.reported = true;
                     (r.what.clone(), r.start.elapsed())
@@ -297,9 +311,9 @@ mod watchdog {
                     let err = crate::error::map2_err(
                         crate::error::Map2Exc::Error,
                         format!(
-                            "{what} has been running for {:.1} s and hasn't returned yet; its node handles nothing \
+                            "{what} has been running for {} and hasn't returned yet; its node handles nothing \
                              else until it does",
-                            took.as_secs_f64()
+                            crate::conversions::fmt_ms(Duration::from_millis(took.as_millis() as u64))
                         ),
                     );
                     crate::error::report_callback_error(py, err, &what);

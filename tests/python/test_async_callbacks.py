@@ -380,7 +380,7 @@ def test_shutdown_cancels_pending_and_stops_the_loop(io):
     t.push(x.r, "+a b")
     assert started.wait(5)
     assert loop_threads()
-    map2.shutdown(timeout=1.0)
+    map2.shutdown(timeout=1000)
     assert cancelled == [True]
     assert not loop_threads()
     t.settle()  # the cancelled coroutine no longer counts, the node moved on
@@ -396,7 +396,7 @@ def test_loop_restarts_after_shutdown(io):
 
     x.nodes[0].map("a", cb)
     x("+a")
-    map2.shutdown(timeout=1.0)
+    map2.shutdown(timeout=1000)
     assert not loop_threads()
     y = io(map2.Mapper())
     y.nodes[0].map("a", cb)

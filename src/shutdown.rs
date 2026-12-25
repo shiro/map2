@@ -19,7 +19,7 @@
 //! sequence on its own thread and returns, `map2.exit()` takes effect once the callback returned, and
 //! `map2.wait()` raises.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -99,6 +99,27 @@ fn emergency_exit() -> ! {
     // give the writer tasks a moment to write the releases
     std::thread::sleep(Duration::from_millis(50));
     unsafe { libc::_exit(130) }
+}
+
+/// `map2.default(shutdown_timeout=...)` default.
+pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+
+static SHUTDOWN_TIMEOUT_MS: AtomicU64 = AtomicU64::new(DEFAULT_SHUTDOWN_TIMEOUT.as_millis() as u64);
+
+/// The timeout of shutdowns that don't pass one: at interpreter exit, after `map2.exit()`, `map2.shutdown()` and
+/// `map2.session()` without `timeout`.
+pub fn default_timeout() -> Duration {
+    Duration::from_millis(SHUTDOWN_TIMEOUT_MS.load(Ordering::SeqCst))
+}
+
+/// Sets [`default_timeout`] (`map2.default(shutdown_timeout=...)`); `None` restores the default.
+pub fn set_default_timeout(t: Option<Duration>) {
+    SHUTDOWN_TIMEOUT_MS.store(t.unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT).as_millis() as u64, Ordering::SeqCst);
+}
+
+/// A Python `timeout` argument: milliseconds, or `None` for [`default_timeout`].
+fn timeout_or_default(timeout: Option<f64>) -> Duration {
+    timeout.map(crate::conversions::duration_ms).unwrap_or_else(default_timeout)
 }
 
 /// The shutdown sequence (see module docs). Idempotent; returns once done or after ~`timeout`.
@@ -219,11 +240,11 @@ pub fn drop_session_hooks(py: Python) {
 
 /// Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
 /// Idempotent. Runs automatically at interpreter exit. In a callback it starts the shutdown and
-/// returns at once.
+/// returns at once. `timeout` (milliseconds) defaults to `map2.default(shutdown_timeout=...)`, 1000.
 #[pyfunction]
-#[pyo3(signature = (timeout=1.0))]
-pub fn shutdown(py: Python, timeout: f64) -> PyResult<()> {
-    shutdown_impl(py, crate::conversions::timeout_secs(timeout))
+#[pyo3(signature = (timeout=None))]
+pub fn shutdown(py: Python, timeout: Option<f64>) -> PyResult<()> {
+    shutdown_impl(py, timeout_or_default(timeout))
 }
 
 /// Registers `fn()` to run at the start of the next shutdown (devices still grabbed, writers
@@ -244,7 +265,7 @@ pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
 
 #[pyfunction]
 fn _atexit(py: Python) -> PyResult<()> {
-    shutdown_impl(py, Duration::from_secs(1))
+    shutdown_impl(py, default_timeout())
 }
 
 /// Records the signal while `wait()` runs.
@@ -311,7 +332,7 @@ pub fn wait(
         return Ok(None);
     }
     let signals = signals.unwrap_or_else(|| vec!["SIGINT".into(), "SIGTERM".into(), "SIGHUP".into()]);
-    let deadline = timeout.map(|t| Instant::now() + crate::conversions::timeout_secs(t));
+    let deadline = timeout.map(|t| Instant::now() + crate::conversions::duration_ms(t));
     *lock(&WAKE) = None;
 
     // temporarily route the listed signals to us (signal handlers only work on the main thread)
@@ -364,7 +385,7 @@ pub fn wait(
         Some(Wake::Signal(name)) => Ok(Some(name)),
         Some(Wake::Exit(code)) => {
             EXIT_REQUESTED.store(false, Ordering::SeqCst);
-            shutdown_impl(py, Duration::from_secs(1))?;
+            shutdown_impl(py, default_timeout())?;
             Err(PySystemExit::new_err(code))
         }
     }
@@ -389,7 +410,7 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
     }
     if main && crate::user_code::may_wait() {
         EXIT_REQUESTED.store(false, Ordering::SeqCst);
-        shutdown_impl(py, Duration::from_secs(1))?;
+        shutdown_impl(py, default_timeout())?;
         return Err(PySystemExit::new_err(code));
     }
     EXIT_CODE.store(code, Ordering::SeqCst);
@@ -458,7 +479,7 @@ fn _exit_code() -> i32 {
 /// cause.
 #[pyclass(module = "map2")]
 pub struct Session {
-    timeout: f64,
+    timeout: Option<f64>,
 }
 
 #[pymethods]
@@ -469,15 +490,15 @@ impl Session {
 
     #[pyo3(signature = (*_args))]
     fn __exit__(&self, py: Python, _args: &Bound<PyTuple>) -> PyResult<bool> {
-        shutdown_impl(py, crate::conversions::timeout_secs(self.timeout))?;
+        shutdown_impl(py, timeout_or_default(self.timeout))?;
         Ok(false)
     }
 }
 
-/// `with map2.session(): ...` shuts map2 down when the block ends.
+/// `with map2.session(): ...` shuts map2 down when the block ends (`timeout` as for `map2.shutdown()`).
 #[pyfunction]
-#[pyo3(signature = (*, timeout=1.0))]
-pub fn session(timeout: f64) -> Session {
+#[pyo3(signature = (*, timeout=None))]
+pub fn session(timeout: Option<f64>) -> Session {
     Session { timeout }
 }
 

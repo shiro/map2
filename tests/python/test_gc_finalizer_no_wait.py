@@ -19,7 +19,7 @@ from map2 import testing as t
 
 pytestmark = pytest.mark.timeout(30)
 
-BIG = 10.0  # timeouts passed to the calls: a call that waits for it fails the test by far
+BIG = 10_000  # timeouts passed to the calls (ms): a call that waits for it fails the test by far
 PROMPT = 0.5
 
 

@@ -19,10 +19,26 @@ use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
 use crate::node::state::SourceId;
 use crate::python::*;
 
-/// How long a grab without `grab_immediately` waits for held keys to be released before grabbing anyway.
-pub const WHEN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long events are held back while `on_connect` runs.
-pub const ON_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// Timeouts of one device connection (`Reader(grab_timeout=..., on_connect_timeout=...)`,
+/// `Device.open(grab_timeout=...)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeviceTimeouts {
+    /// How long a grab without `grab_immediately` waits for held keys to be released before grabbing anyway.
+    pub grab: Duration,
+    /// How long events are held back while `on_connect` runs.
+    pub on_connect: Duration,
+}
+
+impl DeviceTimeouts {
+    pub const DEFAULT_GRAB: Duration = Duration::from_secs(2);
+    pub const DEFAULT_ON_CONNECT: Duration = Duration::from_secs(2);
+}
+
+impl Default for DeviceTimeouts {
+    fn default() -> Self {
+        Self { grab: Self::DEFAULT_GRAB, on_connect: Self::DEFAULT_ON_CONNECT }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrabMode {
@@ -463,7 +479,7 @@ impl DeviceShared {
     }
 
     /// Grabs the device: right away with `immediately`, else once no key is held (at most
-    /// `WHEN_IDLE_TIMEOUT` later; events keep being forwarded meanwhile). See [`Self::request`] for `py`.
+    /// the connection's grab timeout later; events keep being forwarded meanwhile). See [`Self::request`] for `py`.
     pub fn grab(&self, py: Option<Python>, immediately: bool) -> PyResult<()> {
         self.request(py, |reply| DevCtl::Grab { immediately, reply }, "failed to grab")
     }
@@ -558,6 +574,7 @@ pub fn spawn_device_task(
     shared: Arc<DeviceShared>,
     mut grabbed: bool,
     mode: GrabMode,
+    timeouts: DeviceTimeouts,
     on_end: Box<dyn FnOnce(EndReason) + Send>,
 ) -> DeviceTask {
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
@@ -577,12 +594,12 @@ pub fn spawn_device_task(
         // (grab, ungrab, inject) are served meanwhile, so on_connect can call them
         let mut gated = true;
         let mut gate_rx = gate_rx;
-        let gate_timeout = tokio::time::sleep(ON_CONNECT_TIMEOUT);
+        let gate_timeout = tokio::time::sleep(timeouts.on_connect);
         tokio::pin!(gate_timeout);
         let mut queued_inject: Vec<(EvdevInputEvent, crate::hops::Hop)> = Vec::new();
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
-        let mut idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+        let mut idle_deadline = tokio::time::Instant::now() + timeouts.grab;
         // a grab requested at runtime (from read-only) keeps forwarding until it grabs, so releases of
         // keys already forwarded still reach the graph; the initial wait doesn't forward (the desktop
         // owns keys held when the device was opened)
@@ -603,12 +620,14 @@ pub fn spawn_device_task(
                     Step::GateOpen(timed_out) => {
                         if timed_out {
                             crate::logging::warn(format!(
-                                "on_connect for '{}' is taking long, delivering events anyway",
-                                info.path.display()
+                                "on_connect for '{}' is taking longer than {} (on_connect_timeout), delivering \
+                                 events anyway",
+                                info.path.display(),
+                                crate::conversions::fmt_ms(timeouts.on_connect)
                             ));
                         }
                         gated = false;
-                        idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+                        idle_deadline = tokio::time::Instant::now() + timeouts.grab;
                         for (ev, hop) in std::mem::take(&mut queued_inject) {
                             if tracker.filter(&ev) {
                                 shared.emit_hop(ev, hop);
@@ -628,7 +647,7 @@ pub fn spawn_device_task(
                             if !waiting_idle {
                                 waiting_idle = true;
                                 forward_while_waiting = true;
-                                idle_deadline = tokio::time::Instant::now() + WHEN_IDLE_TIMEOUT;
+                                idle_deadline = tokio::time::Instant::now() + timeouts.grab;
                             }
                             reply.send(&info, Ok(()));
                             continue;
@@ -659,9 +678,9 @@ pub fn spawn_device_task(
                     Step::IdleDeadline => {
                         let held = dev.pressed_keys();
                         crate::logging::warn(format!(
-                            "keys {held:?} still held on '{}' after {}s, grabbing anyway",
+                            "keys {held:?} still held on '{}' after {} (grab_timeout), grabbing anyway",
                             info.path.display(),
-                            WHEN_IDLE_TIMEOUT.as_secs()
+                            crate::conversions::fmt_ms(timeouts.grab)
                         ));
                         if let Err(err) = dev.grab() {
                             break EndReason::GrabFailed(grab_error(&info, err));
@@ -892,6 +911,7 @@ mod tests {
             shared.clone(),
             grabbed,
             mode,
+            DeviceTimeouts::default(),
             Box::new(move |r| {
                 let _ = end_tx.send(format!("{r:?}"));
             }),

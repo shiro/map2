@@ -39,14 +39,13 @@ map2.ChordMapper(
     layout: str | None = None,
     variant: str | None = None,
     options: str | None = None,
-    timeout_ms: int = 50,
+    timeout: int = 50,
 ) -> ChordMapper
 ```
 
 Raises:
 
-- `ValueError`: invalid keyboard layout or `timeout_ms`.
-- `OverflowError`: negative `timeout_ms`.
+- `ValueError`: invalid keyboard layout or `timeout`.
 
 ## Options
 
@@ -64,7 +63,7 @@ Node name used in error messages and `ctx["node"]`.
 
 XKB keyboard layout, as for [Mapper](/map2/reference/mapper/#model-layout-variant-options).
 
-### `timeout_ms`
+### `timeout`
 
 - Type: `int`, 1 to 1000
 - Default: `50`
@@ -76,7 +75,7 @@ chord is held back this long before it is typed, so keep it short; see
 ```python
 import map2
 
-chords = map2.ChordMapper(timeout_ms=30)  # for fast typists who roll keys
+chords = map2.ChordMapper(timeout=30)  # for fast typists who roll keys
 chords.map(["j", "k"], "{esc}")
 ```
 

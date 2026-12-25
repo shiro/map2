@@ -257,3 +257,13 @@ def test_virtual_keys_from_two_upstreams_are_not_held_or_written(kbds):
     write(k2, "-a")
     assert t.drain(w) == "-a"
     assert w.pressed_keys == frozenset()
+
+
+def test_close_delay_is_validated():
+    map2.Writer(close_delay=0).close()
+    map2.Writer(close_delay=50).close()
+    with pytest.raises(ValueError, match="close_delay"):
+        map2.Writer(close_delay=-1)
+    for bad in ("20", 2.5, True):
+        with pytest.raises(TypeError, match="close_delay"):
+            map2.Writer(close_delay=bad)

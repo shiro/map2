@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+These changes can break 3.0 scripts:
+
+- Every duration is now in milliseconds, so the `_ms` suffixes are gone:
+  - `ChordMapper(timeout_ms=...)` is `ChordMapper(timeout=...)`, and a negative value raises
+    `ValueError` (was `OverflowError`); `ModifierMapper(hold_after_ms=...)` is
+    `ModifierMapper(hold_after=...)`.
+  - The `timeout` of every call that waits is in milliseconds instead of seconds: `sync()`,
+    `reset()`, `release_all()`, `map2.reset_all()`, `Writer.flush()` / `release_all()` / `close()`,
+    `map2.wait()`, `map2.shutdown()`, `map2.session()` and `map2.testing.settle()` / `advance()` /
+    `run_timers()`. Multiply existing values by 1000 (`sync(timeout=0.5)` becomes `sync(timeout=500)`).
+  - `NodeState.active[...]["held_for"]` is in milliseconds.
+  - Messages report milliseconds, e.g. `Mapper 'nav' didn't finish reset() within 500 ms`.
+- `map2.shutdown()` and `map2.session()` default to `timeout=None`, which uses
+  `map2.default(shutdown_timeout=...)` (1000 ms unless changed).
+- `TextMapper.map()` accepts hotstrings of any length (the limit was 32 characters); the typed-text
+  buffer grows to fit the longest one.
+
+### Added
+
+Timings that were fixed are now arguments with the old values as defaults (all in milliseconds):
+
+- `map2.default()` takes `async_timeout` (how long a node waits for an `async def` callback, 5000),
+  `slow_callback` (when a running callback is reported as slow, 2000) and `shutdown_timeout` (the
+  timeout of shutdowns that aren't given one: at interpreter exit, after `map2.exit()`, and for
+  `map2.shutdown()` / `map2.session()`, 1000). `None` restores the default.
+- `Reader(grab_timeout=2000)` and `Device.open(grab_timeout=2000)`: how long a grab waits for held
+  keys to be released before grabbing anyway. `Reader(on_connect_timeout=2000)`: how long a device's
+  events are held back while `on_connect` runs.
+- `ModifierMapper(tap_duration=50)`: how long the default click holds the trigger key down.
+- `TextMapper(callback_delay=10)`: per erased character, how long a hotstring callback waits after
+  the backspaces.
+- `Writer(close_delay=20)`: how long a closing Writer keeps its device after releasing its keys.
+- `Reader.close(timeout=1000)` and `Device.close(timeout=1000)`, like `Writer.close()`.
+
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.

@@ -45,12 +45,12 @@ As with any key sequence, `"esc"` would type the letters e, s and c. Use `"{esc}
 
 ## Timing
 
-The chord window is **50 ms** by default. Change it with `timeout_ms` (1 to 1000):
+The chord window is **50 ms** by default. Change it with `timeout` (1 to 1000 ms):
 
 ```python
 import map2
 
-chords = map2.ChordMapper(timeout_ms=80)  # more time to press the keys together
+chords = map2.ChordMapper(timeout=80)  # more time to press the keys together
 chords.map(["j", "k"], "{esc}")
 ```
 
@@ -65,7 +65,7 @@ chords.map(["j", "k"], "{esc}")
 
 This means that keys used in chords reach applications up to one window late. With 50 ms that is
 rarely noticeable, but it's a reason not to put frequent letters in chords if you type fast and roll
-keys: rolling j into k within the window fires the chord. A shorter `timeout_ms` helps with that; a
+keys: rolling j into k within the window fires the chord. A shorter `timeout` helps with that; a
 longer one makes chords easier to hit but delays those keys more.
 
 After a chord fires, its keys are "used up": their auto-repeat and release are swallowed. You must

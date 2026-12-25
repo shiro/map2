@@ -126,13 +126,22 @@ replace a key instead of adding to it.
 
 | Arguments | What happens |
 |---|---|
-| `grab=True` (default) | waits until no key is held on the device (at most 2 s), then grabs it |
+| `grab=True` (default) | waits until no key is held on the device (at most `grab_timeout`, 2000 ms), then grabs it |
 | `grab_immediately=True` | grabs right away |
 | `grab=False` | read-only: map2 sees the events, and so does every other program |
 
 The default waits because you usually start a script by pressing Enter in a terminal: grabbing
-while Enter is still down would leave it stuck on the desktop. `grab=False, grab_immediately=True`
-is contradictory and raises `ValueError`.
+while Enter is still down would leave it stuck on the desktop. If a key is still held after
+`grab_timeout` milliseconds, map2 logs a warning and grabs anyway. Raise it if you tend to keep a key down
+while a script starts, lower it (or use `grab_immediately`) to take the keyboard sooner:
+
+```python
+import map2
+
+reader = map2.Reader(filter={"kind": "keyboard"}, grab_timeout=5000)
+```
+
+`grab=False, grab_immediately=True` is contradictory and raises `ValueError`.
 
 A read-only Reader suits hotkeys that run code without changing what you type. Don't link it to a
 Writer, or every key arrives twice:
@@ -219,7 +228,9 @@ map2.wait()
 
 - `on_connect(callback)` is called right away for the devices already open, then for each new
   one. The device's events are held back until the callback returns, so you can set up
-  [per-device links](#per-device-routing) before its first key arrives.
+  [per-device links](#per-device-routing) before its first key arrives. A callback that takes
+  longer than the Reader's `on_connect_timeout` (2000 ms by default) gets a warning, and the events are
+  delivered anyway.
 - Returning `False` from `on_connect` rejects the device, whether it connects later or was already
   open when you set the callback: it is ungrabbed and closed, and `on_disconnect` isn't called for
   it. Only `False` itself rejects; `None` or other falsy values keep the device.
@@ -228,7 +239,8 @@ map2.wait()
   `device.connected` is `False`.
 
 `None` removes a callback. Use `reader.close()` to stop reading altogether: held keys are released,
-the devices ungrabbed and closed.
+the devices ungrabbed and closed. It waits up to `timeout` milliseconds (`reader.close(timeout=1000)`) for
+that, then lets it finish in the background.
 
 ## Per-device routing
 
@@ -271,8 +283,8 @@ returns the last value of an absolute axis, or `None` if the device has no such 
 ### Opening one device directly
 
 `map2.Device.open(filter)` opens exactly one device without a Reader. It raises
-`map2.DeviceNotFound` if nothing matches and `ValueError` if several devices match. It takes `grab=`
-and `grab_immediately=` like a Reader. It is not hotplug-aware: when the device is unplugged, the
+`map2.DeviceNotFound` if nothing matches and `ValueError` if several devices match. It takes `grab=`,
+`grab_immediately=` and `grab_timeout=` like a Reader. It is not hotplug-aware: when the device is unplugged, the
 Device ends for good.
 
 ```python

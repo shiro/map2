@@ -7,7 +7,7 @@ sidebar:
 
 A `Writer` creates a virtual input device (through `/dev/uinput`) and writes the events it receives into
 it. The desktop sees it as one more keyboard, mouse or gamepad. Events are written in frames;
-`pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#closetimeout10)
+`pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#closetimeout1000)
 and at shutdown. Writing to `/dev/uinput` needs permission, see
 [Running without root](/map2/guides/secure-setup/) and [Writing output](/map2/guides/writing-output/).
 
@@ -35,6 +35,7 @@ map2.Writer(
     device_name: str = ...,
     capabilities: Capabilities = ...,
     clone_from: str | Device | Reader = ...,
+    close_delay: int = 20,
     model: str = ...,
     layout: str = ...,
     variant: str = ...,
@@ -48,7 +49,7 @@ Raises:
 
 - `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
   `capabilities`.
-- `ValueError`: invalid axis in `capabilities`, or invalid keyboard layout.
+- `ValueError`: invalid axis in `capabilities`, invalid keyboard layout, or a negative `close_delay`.
 - `DeviceNotFound`: `clone_from` is a Reader without an open device, or a path that doesn't exist.
 - `DevicePermissionError`: no access to `/dev/uinput` (or the `clone_from` device).
 - `DeviceError`: the virtual device can't be created for another reason.
@@ -116,10 +117,19 @@ Name of the virtual device, as shown to the desktop (e.g. in `libinput list-devi
 
 Node name used in error messages.
 
+### `close_delay`
+
+- Type: `int`
+- Default: `20`
+
+When the Writer [closes](#closetimeout1000) (also at shutdown), it releases its held keys, then waits
+this many milliseconds before it destroys the virtual device, so programs that read the device directly
+(games, other remappers) see the releases. `0` destroys it right away.
+
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#default-model-layout-variant-options-max_hops) values
+- Default: the [`map2.default()`](/map2/reference/map2/#defaultoptions) values
 
 XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
 
@@ -173,7 +183,7 @@ writer = map2.Writer()
 writer.send("{ctrl down}s{ctrl up}")
 ```
 
-### `release_all(timeout=1.0)`
+### `release_all(timeout=1000)`
 
 Releases every key this writer holds, whoever holds it (after the events already queued), and forgets
 the holds: later releases of those keys from linked sources aren't written. Returns `None` once the
@@ -184,7 +194,7 @@ Raises:
 - `NodeClosed`: the writer was closed.
 - `Timeout`: the releases weren't written within `timeout` seconds.
 
-### `flush(timeout=1.0)`
+### `flush(timeout=1000)`
 
 Waits until every event queued so far is written. Returns `None`.
 
@@ -194,10 +204,11 @@ Raises:
 - `Timeout`: the events weren't written within `timeout` seconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
-### `close(timeout=1.0)`
+### `close(timeout=1000)`
 
-Writes what is queued, releases every held key and destroys the virtual device. Idempotent; afterwards
-`send()` raises `NodeClosed`.
+Writes what is queued, releases every held key and destroys the virtual device (after
+[`close_delay`](#close_delay) if it released keys). Idempotent; afterwards `send()` raises
+`NodeClosed`. Waits at most `timeout` milliseconds; in a callback it returns at once.
 
 ### `link_from(target)`
 

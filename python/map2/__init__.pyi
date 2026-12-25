@@ -22,7 +22,14 @@ In a callback (any function map2 calls: mapping, hotplug and window callbacks, d
 ``reset()``, ``Writer.flush()``, ``Device.grab()`` or :func:`shutdown` queue their work in order and
 return at once, so a callback can't deadlock map2. :func:`wait` and ``map2.testing.settle()``
 raise ``RuntimeError`` there. The same holds for any code running on a thread map2 started (e.g. a
-``__del__``). A callback that runs longer than 2 s is reported once as an error.
+``__del__``). A callback that runs longer than 2000 ms (``map2.default(slow_callback=...)``) is
+reported once as an error.
+
+Every duration in map2 is in milliseconds: timings (``ChordMapper(timeout=50)``), timeouts
+(``sync(timeout=1000)``) and reported values (``NodeState.active[...]["held_for"]``). Timings and limits
+have defaults that suit most setups and can all be changed: per node through constructor arguments
+(``ChordMapper(timeout=...)``, ``ModifierMapper(tap_duration=...)``, ``Reader(grab_timeout=...)``, ...)
+and process-wide through :func:`default`.
 """
 
 import re
@@ -102,8 +109,8 @@ unparsable string or an exception is reported (see :func:`on_error`) and the eve
 ``async def`` callbacks are called the same way; the coroutine runs on an asyncio event loop that
 map2 runs in a daemon thread, and its return value is used like a regular callback's. The node
 handles its next event only after the coroutine finished, so key order is preserved but a slow
-coroutine delays that node (other nodes keep running). A coroutine still running after 5 s is
-cancelled, its event dropped and an error reported. Like any callback, a coroutine's map2 calls never
+coroutine delays that node (other nodes keep running). A coroutine still running after 5000 ms
+(``map2.default(async_timeout=...)``) is cancelled, its event dropped and an error reported. Like any callback, a coroutine's map2 calls never
 wait (``sync()`` and ``Writer.flush()`` raise ``RuntimeError`` there). Coroutines still running at shutdown are cancelled (their events are dropped). ``map2.testing.settle()`` waits for running coroutines
 (``asyncio.sleep`` is real time). Async generator functions are rejected with ``TypeError``.
 """
@@ -203,6 +210,7 @@ class ActiveKey(TypedDict):
     kind: Literal["passthrough", "hold", "consumed", "callback", "swallowed"]
     outputs: frozenset[str]
     held_for: float
+    """Milliseconds."""
 
 ErrorHandler: TypeAlias = Callable[[BaseException, dict[str, Any]], object]
 """``handler(exc, ctx)`` for :func:`on_error`; ``ctx`` has ``context`` and, for mapping callbacks,
@@ -301,7 +309,7 @@ class Timeout(Error, TimeoutError):
 
     Raised by ``reset()``, ``release_all()``, ``sync()``, :func:`reset_all` and ``Writer.flush()`` /
     ``Writer.release_all()``. The message names the node and the call, e.g.
-    ``Mapper 'nav' didn't finish reset() within 1.0 s``. The work is still queued and may finish later.
+    ``Mapper 'nav' didn't finish reset() within 500 ms``. The work is still queued and may finish later.
     """
 
 class NodeClosed(Error, RuntimeError):
@@ -332,9 +340,14 @@ def default(
     options: str | None = ...,
     max_hops: int | None = ...,
     max_loop_events: int | None = ...,
+    async_timeout: float | None = ...,
+    slow_callback: float | None = ...,
+    shutdown_timeout: float | None = ...,
 ) -> None:
-    """Set global defaults: the XKB keyboard layout used by nodes created afterwards without explicit
-    layout options, and the loop limit.
+    """Set process-wide defaults: the XKB keyboard layout used by nodes created afterwards without
+    explicit layout options, the loop limits and the callback and shutdown timeouts.
+
+    Only the given options change. Everything except the layout applies right away to every node.
 
     Args:
         model: XKB model, e.g. ``"pc105"``.
@@ -348,11 +361,18 @@ def default(
             events that went around a loop one node accepts in a burst. A loop that fans out (more events out
             than in) is cut by this long before the hop limit; the rest of the burst is dropped and reported
             as :class:`LoopError`.
+        async_timeout: Milliseconds a node waits for an ``async def`` callback before cancelling
+            it (> 0, default 5000; None restores it). See :data:`KeyCallback`.
+        slow_callback: Milliseconds any callback may run before it is reported as slow, once per
+            call (> 0, default 2000; None restores it). The callback isn't interrupted.
+        shutdown_timeout: Milliseconds a shutdown may take when no ``timeout`` is passed: at
+            interpreter exit, after :func:`exit`, and for :func:`shutdown` / :func:`session` (> 0, default 1000;
+            None restores it).
 
     Raises:
         TypeError: Unknown keyword argument or a value of the wrong type.
-        ValueError: The resulting layout doesn't exist (checked right away), or ``max_hops`` or
-            ``max_loop_events`` < 1.
+        ValueError: The resulting layout doesn't exist (checked right away), ``max_hops`` or
+            ``max_loop_events`` < 1, or a timeout that isn't a finite number > 0.
     """
 
 def link(chain: Sequence[Node]) -> None:
@@ -390,14 +410,14 @@ def list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]:
     """
 
 def wait(*, signals: Sequence[str] | None = None, timeout: float | None = None, raise_errors: bool = False) -> str | None:
-    """Blocks until one of ``signals`` arrives, ``map2.exit()`` is called from a callback, or ``timeout`` seconds pass.
+    """Blocks until one of ``signals`` arrives, ``map2.exit()`` is called from a callback, or ``timeout`` milliseconds pass.
 
     Inside ``map2.testing.session()`` it returns None immediately.
 
     Args:
         signals: Signal names to wait for; default ``("SIGINT", "SIGTERM", "SIGHUP")``. Their
             handlers are replaced while waiting (main thread only) and restored afterwards.
-        timeout: Seconds to wait, or None for no limit.
+        timeout: Milliseconds to wait, or None for no limit.
         raise_errors: Re-raise the first error raised by a callback in the background (the others
             are in its ``errors`` attribute).
 
@@ -423,7 +443,7 @@ def exit(code: int | None = None) -> None:
         SystemExit: When called from the main thread.
     """
 
-def shutdown(timeout: float = 1.0) -> None:
+def shutdown(timeout: float | None = None) -> None:
     """Release every key map2 pressed, ungrab all devices and destroy all virtual devices.
 
     Runs the :func:`on_shutdown` hooks, closes every Reader (held keys are released through the
@@ -433,7 +453,8 @@ def shutdown(timeout: float = 1.0) -> None:
     Idempotent. Runs automatically at interpreter exit. In a callback it starts the shutdown and returns at once.
 
     Args:
-        timeout: Upper bound in seconds for the whole sequence.
+        timeout: Upper bound in milliseconds for the whole sequence; None uses
+            ``map2.default(shutdown_timeout=...)`` (1000).
     """
 
 def on_shutdown(callback: _F) -> _F:
@@ -451,7 +472,7 @@ def on_shutdown(callback: _F) -> _F:
         TypeError: ``callback`` is not callable, or is an ``async`` function.
     """
 
-def session(*, timeout: float = 1.0) -> Session:
+def session(*, timeout: float | None = None) -> Session:
     """``with map2.session(): ...`` shuts map2 down (see :func:`shutdown`) when the block ends.
 
     Args:
@@ -503,13 +524,13 @@ def trace(enabled: bool = True, *, nodes: str | Node | Iterable[str | Node] | No
         TypeError: ``nodes`` contains something that is neither a str nor a node.
     """
 
-def reset_all(timeout: float = 1.0) -> None:
+def reset_all(timeout: float = 1000.0) -> None:
     """``reset()`` on every live node (mappers first, writers last) and wait for them.
 
     In a callback the resets are queued in order and it returns at once.
 
     Raises:
-        Timeout: Some node didn't finish within ``timeout`` seconds.
+        Timeout: Some node didn't finish within ``timeout`` milliseconds.
     """
 
 @final
@@ -641,6 +662,7 @@ class Device:
         *,
         grab: bool = True,
         grab_immediately: bool = False,
+        grab_timeout: float = 2000.0,
     ) -> Device:
         """Opens exactly one device matching ``filter`` (same forms as ``Reader(filter=...)``).
 
@@ -649,14 +671,17 @@ class Device:
         Args:
             filter: Which device to open (required; see :data:`DeviceFilter`).
             grab: Grab the device (default). ``False``: read-only, its events still reach other programs.
-            grab_immediately: Grab right away instead of waiting until no key is held (at most 2 s).
+            grab_immediately: Grab right away instead of waiting until no key is held.
+            grab_timeout: Milliseconds a grab waits for held keys to be released before grabbing
+                anyway (default 2000; applies to this call and to :meth:`grab`).
 
         Raises:
-            TypeError: No filter given, invalid filter, unknown keyword argument, or ``grab``/
-                ``grab_immediately`` not a bool (e.g. a grab mode string such as ``"immediate"``).
+            TypeError: No filter given, invalid filter, unknown keyword argument, ``grab``/
+                ``grab_immediately`` not a bool (e.g. a grab mode string such as ``"immediate"``), or
+                ``grab_timeout`` not a number.
             DeviceNotFound: No device matches.
-            ValueError: Several devices match, unknown ``kind`` in a dict filter, or
-                ``grab=False, grab_immediately=True``.
+            ValueError: Several devices match, unknown ``kind`` in a dict filter,
+                ``grab=False, grab_immediately=True``, or a negative ``grab_timeout``.
             DeviceError: Opening or grabbing failed (subclass by errno).
             BackendUnavailable: Input devices can't be listed.
         """
@@ -679,8 +704,8 @@ class Device:
     def grab(self, *, immediately: bool = False) -> None:
         """Grabs the device (other programs stop receiving its events).
 
-        By default the grab waits until no key is held on the device (at most 2 s; events keep being
-        forwarded meanwhile, so keys held now still release correctly); ``immediately=True`` grabs
+        By default the grab waits until no key is held on the device (at most ``grab_timeout``, 2000 ms;
+        events keep being forwarded meanwhile, so keys held now still release correctly); ``immediately=True`` grabs
         right away. Does nothing if the device is already grabbed. In a callback it returns at once;
         a failure is then reported like other background errors.
 
@@ -695,10 +720,10 @@ class Device:
         Raises:
             DeviceError: Ungrabbing failed.
         """
-    def close(self) -> None:
+    def close(self, timeout: float = 1000.0) -> None:
         """Stops reading: releases held keys, ungrabs and closes the device. Idempotent.
 
-        Waits (at most 1 s) until that is done, except in a callback.
+        Waits (at most ``timeout`` milliseconds) until that is done, except in a callback.
         """
     def on_disconnect(self, callback: Callable[[Device], object] | None) -> None:
         """Calls ``callback(device)`` once the device disconnects (after its keys were released). None removes it.
@@ -746,6 +771,8 @@ class Reader:
         name: str = ...,
         grab: bool = True,
         grab_immediately: bool = False,
+        grab_timeout: float = 2000.0,
+        on_connect_timeout: float = 2000.0,
         model: str = ...,
         layout: str = ...,
         variant: str = ...,
@@ -760,16 +787,21 @@ class Reader:
             grab: Grab the devices (default), so only map2 sees their events. ``False``: read-only,
                 events are not consumed and other programs still receive them.
             grab_immediately: Grab right away instead of waiting until no key is held on the device
-                (at most 2 s; keys held while a script starts would otherwise get stuck).
+                (keys held while a script starts would otherwise get stuck).
+            grab_timeout: Milliseconds a grab waits for held keys to be released before grabbing
+                anyway (default 2000), for every device of this reader.
+            on_connect_timeout: Milliseconds a device's events are held back while :meth:`on_connect`
+                runs; past it they are delivered anyway and a warning is logged (default 2000).
             model: XKB model used to parse :meth:`send` sequences.
             layout: XKB layout.
             variant: XKB variant.
             options: XKB options.
 
         Raises:
-            TypeError: Unknown keyword argument, invalid filter, a non-``str`` ``name``, or
-                ``grab``/``grab_immediately`` not a bool.
-            ValueError: ``grab=False, grab_immediately=True``, or unknown ``kind`` in a dict filter.
+            TypeError: Unknown keyword argument, invalid filter, a non-``str`` ``name``,
+                ``grab``/``grab_immediately`` not a bool, or a timeout that isn't a number.
+            ValueError: ``grab=False, grab_immediately=True``, unknown ``kind`` in a dict filter, or
+                a negative timeout.
             DeviceError: Devices match but none could be opened (the first error; subclass by errno).
             ValueError: Invalid keyboard layout.
         """
@@ -792,7 +824,7 @@ class Reader:
         """Sets the callback for devices that connect.
 
         It is called right away for devices that are already connected. Device events are held
-        back until it returns. Returning ``False`` (exactly ``False``, not just a falsy value)
+        back until it returns (at most ``on_connect_timeout``). Returning ``False`` (exactly ``False``, not just a falsy value)
         rejects the device, whether it was already open or connects later: the Reader stops
         reading it, releases its held keys, ungrabs and closes it, and ``on_disconnect`` is not
         called for it. ``None`` removes the callback.
@@ -848,7 +880,8 @@ class Reader:
             ValueError: ``key`` is not a key or button.
         """
     def grab(self, *, immediately: bool = False) -> None:
-        """Grabs every device, once no key is held on it (or right away with ``immediately=True``).
+        """Grabs every device, once no key is held on it (at most ``grab_timeout`` later) or right away
+        with ``immediately=True``.
 
         Devices connecting later are grabbed the same way. In a callback it returns at once; failures
         are then reported like other background errors.
@@ -864,10 +897,12 @@ class Reader:
         Raises:
             DeviceError: Ungrabbing a device failed.
         """
-    def close(self) -> None:
+    def close(self, timeout: float = 1000.0) -> None:
         """Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching for new devices.
 
-        Idempotent. In a callback it returns at once; the links are removed once the releases went out.
+        Idempotent. Waits at most ``timeout`` milliseconds for the releases to go out (then removes the
+        links); past it the reader finishes closing in the background. In a callback it returns at
+        once; the links are removed once the releases went out.
         """
 
 @final
@@ -951,7 +986,7 @@ class NodeState:
 
         A tuple of dicts with ``key``, ``source``, ``trigger`` (mapping source in key syntax, or
         None), ``kind`` (``"passthrough"``, ``"hold"``, ``"consumed"``, ``"callback"``,
-        ``"swallowed"``), ``outputs`` (keys it holds downstream) and ``held_for`` (seconds).
+        ``"swallowed"``), ``outputs`` (keys it holds downstream) and ``held_for`` (milliseconds).
         """
     @property
     def buffer(self) -> str | None:
@@ -1070,7 +1105,7 @@ class _MapperBase:
             ValueError: ``side`` is not "input" or "output", an invalid virtual name, or a name used
                 as the other kind.
         """
-    def reset(self, *, wait: bool = True, timeout: float = 1.0) -> None:
+    def reset(self, *, wait: bool = True, timeout: float = 1000.0) -> None:
         """Release every key this node holds downstream and clear transient state.
 
         Keys currently held on the input are ignored until they are pressed again, and the text
@@ -1079,16 +1114,16 @@ class _MapperBase:
 
         Raises:
             NodeClosed: map2 shut down (see ``closed``).
-            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
+            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` milliseconds.
         """
-    def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> None:
+    def release_all(self, *, wait: bool = True, timeout: float = 1000.0) -> None:
         """Release every key this node holds downstream and ignore keys currently held on the input until they are pressed again.
 
         Mappings and buffers are kept. Never waits in a callback: it is queued in order and returns at once.
 
         Raises:
             NodeClosed: map2 shut down (see ``closed``).
-            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
+            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` milliseconds.
         """
     def press(self, key: str) -> None:
         """Hold ``key`` on the output side (single-key syntax, modifier flags allowed: ``"^c"``).
@@ -1113,12 +1148,12 @@ class _MapperBase:
             ParseError: ``key`` is not a single key (with optional modifier flags).
             NodeClosed: map2 shut down (see ``closed``).
         """
-    def sync(self, timeout: float = 1.0) -> None:
+    def sync(self, timeout: float = 1000.0) -> None:
         """Block until every event queued to this node before the call has been processed.
 
         Raises:
             NodeClosed: map2 shut down (see ``closed``).
-            Timeout: The node didn't finish within ``timeout`` seconds.
+            Timeout: The node didn't finish within ``timeout`` milliseconds.
             RuntimeError: Called in a callback or on a map2 thread, where it can't wait.
         """
     def clear_mappings(self) -> None:
@@ -1257,7 +1292,8 @@ class ModifierMapper(_MapperBase):
         key: str,
         *,
         hold: str | None = None,
-        hold_after_ms: int | None = None,
+        hold_after: int | None = None,
+        tap_duration: int = 50,
         name: str | None = None,
         model: str | None = None,
         layout: str | None = None,
@@ -1273,8 +1309,10 @@ class ModifierMapper(_MapperBase):
                 pressed downstream once another key without a mapping (and without a fallback
                 handler) is pressed while the trigger is held, released with the trigger. Explicit
                 mappings win and run with ``hold`` lifted; regular modifiers don't engage it.
-            hold_after_ms: The trigger also becomes ``hold`` after being held this many
+            hold_after: The trigger also becomes ``hold`` after being held this many
                 milliseconds without another key (then its release doesn't click). Requires ``hold``.
+            tap_duration: How long the default click holds the trigger key down, in milliseconds
+                (default 50). Some applications miss shorter taps.
             name: Node name used in error messages and ``ctx["node"]``.
             model: XKB model.
             layout: XKB layout.
@@ -1284,8 +1322,8 @@ class ModifierMapper(_MapperBase):
 
         Raises:
             ParseError: Invalid trigger ``key`` or ``hold`` key.
-            ValueError: Invalid ``modifier_scope``, ``hold_after_ms`` (not positive, or without
-                ``hold``) or keyboard layout.
+            ValueError: Invalid ``modifier_scope``, ``hold_after`` (not positive, or without
+                ``hold``), ``tap_duration`` (not positive) or keyboard layout.
         """
     def map(self, src: str, dst: str | KeyCallback) -> None:
         """Map ``src`` to ``dst`` while the trigger key is held (same syntax and semantics as ``Mapper.map``).
@@ -1304,7 +1342,7 @@ class ModifierMapper(_MapperBase):
         """What tapping the trigger alone does: a key sequence string or a callable.
 
         The callable is called as ``callback(key, state)`` with state ``"up"``. Default: tap the
-        trigger key.
+        trigger key (held for ``tap_duration``).
 
         Raises:
             ParseError: Invalid key sequence.
@@ -1331,7 +1369,7 @@ class ModifierMapper(_MapperBase):
 
 @final
 class ChordMapper(_MapperBase):
-    """Maps chords (keys pressed together within ``timeout_ms``, default 50 ms) to sequences or callbacks.
+    """Maps chords (keys pressed together within ``timeout`` milliseconds, default 50) to sequences or callbacks.
 
     Keys that don't form a chord pass through. Chord callbacks are called once when the chord
     fires, as ``callback(chord, state)``, e.g. ``("j+k", "down")``.
@@ -1345,7 +1383,7 @@ class ChordMapper(_MapperBase):
         layout: str | None = None,
         variant: str | None = None,
         options: str | None = None,
-        timeout_ms: int = 50,
+        timeout: int = 50,
     ) -> ChordMapper:
         """Create a ChordMapper.
 
@@ -1355,13 +1393,12 @@ class ChordMapper(_MapperBase):
             layout: XKB layout.
             variant: XKB variant.
             options: XKB options.
-            timeout_ms: How close together (in milliseconds) the keys of a chord must be pressed.
+            timeout: How close together (in milliseconds) the keys of a chord must be pressed.
                 A key that could start a chord is held back this long before it is typed, so keep
                 it short. 1 to 1000.
 
         Raises:
-            ValueError: Invalid keyboard layout or ``timeout_ms``.
-            OverflowError: Negative ``timeout_ms``.
+            ValueError: Invalid keyboard layout or ``timeout``.
         """
     def map(self, keys: Sequence[str], to: str | KeyCallback, /) -> None:
         """Map a chord (2 or more plain keys, e.g. ``["j", "k"]``) to a key sequence string or a callable.
@@ -1399,6 +1436,7 @@ class TextMapper(_MapperBase):
         layout: str | None = None,
         variant: str | None = None,
         options: str | None = None,
+        callback_delay: int = 10,
     ) -> TextMapper:
         """Create a TextMapper.
 
@@ -1408,19 +1446,22 @@ class TextMapper(_MapperBase):
             layout: XKB layout (used to know which characters keys type).
             variant: XKB variant.
             options: XKB options.
+            callback_delay: Before a hotstring callback runs, the typed text is erased with
+                backspaces; the callback waits this many milliseconds per erased character so
+                applications have processed them (default 10, 0 runs it right away).
 
         Raises:
-            ValueError: Invalid keyboard layout.
+            ValueError: Invalid keyboard layout or a negative ``callback_delay``.
         """
     def map(self, text: str, to: str | KeyCallback, /) -> None:
         """Map typed text to a key sequence string or a callable ``callback(text, "down")``.
 
-        ``text`` is plain text, taken literally, at most 32 characters, each typeable on the node's
-        layout. (Both parameters are positional-only.)
+        ``text`` is plain text, taken literally, each character typeable on the node's layout.
+        (Both parameters are positional-only.)
 
         Raises:
             ValueError: ``text`` is empty.
-            ParseError: ``text`` is too long or contains a character the layout can't type, or
+            ParseError: ``text`` contains a character the layout can't type, or
                 ``to`` is an invalid key sequence.
             TypeError: ``to`` is neither a string nor a callable, or is an async generator function.
         """
@@ -1449,6 +1490,7 @@ class Writer:
         device_name: str = ...,
         capabilities: Capabilities = ...,
         clone_from: str | Device | Reader = ...,
+        close_delay: int = 20,
         model: str = ...,
         layout: str = ...,
         variant: str = ...,
@@ -1463,6 +1505,9 @@ class Writer:
             capabilities: Events the device can emit (default: keys, buttons and relative axes).
             clone_from: Copy name and capabilities of a device: a path, a :class:`Device` or a
                 :class:`Reader` (its first open device). Can't be combined with ``capabilities``.
+            close_delay: On :meth:`close`, how long the device stays after its keys were released,
+                in milliseconds, so programs reading it see the releases (default 20; 0 destroys it
+                right away).
             model: XKB model used to turn characters in :meth:`send` into keys.
             layout: XKB layout.
             variant: XKB variant.
@@ -1471,8 +1516,8 @@ class Writer:
         Raises:
             TypeError: Unknown keyword argument, wrong type, invalid ``capabilities`` or both
                 ``clone_from`` and ``capabilities``.
-            ValueError: Invalid axis in ``capabilities``.
-            ValueError: Invalid keyboard layout.
+            ValueError: Invalid axis in ``capabilities``, invalid keyboard layout or a negative
+                ``close_delay``.
             DeviceNotFound: ``clone_from`` is a Reader without an open device, or a path that
                 doesn't exist.
             DevicePermissionError: No access to ``/dev/uinput`` (or the ``clone_from`` device).
@@ -1520,7 +1565,7 @@ class Writer:
             ParseError: Invalid key sequence.
             NodeClosed: The writer was closed.
         """
-    def release_all(self, timeout: float = 1.0) -> None:
+    def release_all(self, timeout: float = 1000.0) -> None:
         """Releases every key this writer holds, whoever holds it (after the events already queued).
 
         The holds are forgotten: later releases of those keys from linked sources aren't written.
@@ -1528,17 +1573,17 @@ class Writer:
 
         Raises:
             NodeClosed: The writer was closed.
-            Timeout: The releases weren't written within ``timeout`` seconds.
+            Timeout: The releases weren't written within ``timeout`` milliseconds.
         """
-    def flush(self, timeout: float = 1.0) -> None:
+    def flush(self, timeout: float = 1000.0) -> None:
         """Waits until every event queued so far is written.
 
         Raises:
             NodeClosed: The writer was closed.
-            Timeout: The events weren't written within ``timeout`` seconds.
+            Timeout: The events weren't written within ``timeout`` milliseconds.
             RuntimeError: Called in a callback or on a map2 thread, where it can't wait.
         """
-    def close(self, timeout: float = 1.0) -> None:
+    def close(self, timeout: float = 1000.0) -> None:
         """Writes what is queued, releases every held key and destroys the virtual device.
 
         Idempotent; afterwards ``send()`` raises :class:`NodeClosed`. In a callback it returns at once.

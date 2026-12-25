@@ -18,11 +18,11 @@ use arc_swap::ArcSwap;
 use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
 
 use super::*;
-use crate::conversions::{check_kwargs, extract_with_error};
+use crate::conversions::{check_kwargs, extract_with_error, ms_kwarg};
 use crate::device::backend::{self, HotplugEvent, InputBackend};
 use crate::device::matcher::{self, DeviceFilter};
 use crate::device::py::DevicePy;
-use crate::device::reading::{self, DeviceShared, DeviceTask, EndReason, GrabMode};
+use crate::device::reading::{self, DeviceShared, DeviceTask, DeviceTimeouts, EndReason, GrabMode};
 use crate::event::InputEvent;
 use crate::python::*;
 use crate::xkb::XKBTransformer;
@@ -77,6 +77,8 @@ pub(crate) struct ReaderInner {
     name: String,
     /// Grab mode for devices opened from now on (`grab()`/`ungrab()` change it).
     mode: Mutex<GrabMode>,
+    /// `grab_timeout=` / `on_connect_timeout=`, for every device the reader opens.
+    timeouts: DeviceTimeouts,
     next: Arc<ArcSwap<Next>>,
     devices: Mutex<BTreeMap<PathBuf, DeviceEntry>>,
     on_connect: Mutex<Option<Arc<PyObject>>>,
@@ -193,7 +195,7 @@ fn control_loop(
                         let _ =
                             ended_tx.send(Ctl::Ended { sys_path, conn, reason, _token: crate::testing::Token::new() });
                     });
-                    let task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, on_end);
+                    let task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, inner.timeouts, on_end);
                     let py_device = match Python::with_gil(|py| DevicePy::new_py(py, shared.clone())) {
                         Ok(d) => d,
                         Err(err) => {
@@ -339,7 +341,18 @@ pub struct Reader {
     transformer: Arc<XKBTransformer>,
 }
 
-const READER_KWARGS: &[&str] = &["filter", "name", "grab", "grab_immediately", "model", "layout", "variant", "options"];
+const READER_KWARGS: &[&str] = &[
+    "filter",
+    "name",
+    "grab",
+    "grab_immediately",
+    "grab_timeout",
+    "on_connect_timeout",
+    "model",
+    "layout",
+    "variant",
+    "options",
+];
 
 #[pymethods]
 impl Reader {
@@ -354,6 +367,10 @@ impl Reader {
 
         let filter = matcher::filter_from_kwargs(&options)?;
         let mode = GrabMode::from_kwargs(options.get("grab"), options.get("grab_immediately"), "Reader")?;
+        let timeouts = DeviceTimeouts {
+            grab: ms_kwarg(&options, "grab_timeout", "Reader", true, DeviceTimeouts::DEFAULT_GRAB)?,
+            on_connect: ms_kwarg(&options, "on_connect_timeout", "Reader", true, DeviceTimeouts::DEFAULT_ON_CONNECT)?,
+        };
         crate::shutdown::install_signal_handlers(py);
 
         let name = extract_with_error::<String>(&options, "name")?
@@ -373,6 +390,7 @@ impl Reader {
             id,
             name,
             mode: Mutex::new(mode),
+            timeouts,
             next: Arc::new(ArcSwap::from_pointee(HashMap::new())),
             devices: Mutex::new(BTreeMap::new()),
             on_connect: Mutex::new(None),
@@ -620,11 +638,14 @@ impl Reader {
 
     /// Stops reading: releases keys held on the devices, ungrabs and closes them, stops watching
     /// for new devices. Idempotent. In a callback it returns at once; the links are removed once
-    /// the releases went out.
-    pub fn close(&self, py: Python) -> PyResult<()> {
+    /// the releases went out. Otherwise it waits at most `timeout` milliseconds for that; past it the
+    /// reader finishes closing in the background.
+    #[pyo3(signature = (timeout=1000.0))]
+    pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
         let finished = match self.inner.close(true) {
             Some(ack) if crate::user_code::may_wait() => {
-                crate::user_code::wait_recv(py, ack, std::time::Duration::from_secs(1)).map(|r| r.is_some())
+                let wait = crate::conversions::duration_ms(timeout);
+                crate::user_code::wait_recv(py, ack, wait).map(|r| r.is_some())
             }
             // in a callback or on a map2 thread: the control thread removes the links once the releases went out
             Some(_) => Ok(false),

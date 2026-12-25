@@ -100,7 +100,7 @@ def test_settle_timeout_reports_stuck_work(chain):
     m.map("a", lambda *_: gate.wait(10) and None)
     t.push(r, "+a")
     with pytest.raises(t.SettleTimeout, match="in flight"):
-        t.settle(timeout=0.2)
+        t.settle(timeout=200)
     gate.set()
     t.settle()
 
@@ -161,7 +161,7 @@ def test_stuck_work_does_not_leak_into_next_session():
     t._session_exit()
     t._session_enter()
     assert t.pending_timers() == []
-    t.settle(timeout=0.5)
+    t.settle(timeout=500)
     assert t._inflight() == 0
 
 

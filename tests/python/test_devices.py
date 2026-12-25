@@ -1,6 +1,8 @@
 """Devices, Reader groups, Watcher, filters and hotplug (D1-D3, D13) on map2.testing's fake device hub."""
 
 import re
+import threading
+import time
 
 import pytest
 
@@ -438,7 +440,7 @@ def test_grab_and_ungrab_work_inside_on_connect():
     r.on_connect(on_connect)
     first = t.add_device("First")
     second = t.add_device("Second")
-    t.settle(timeout=1)  # the old behaviour stalled for 2 s and raised DeviceDisconnected
+    t.settle(timeout=1000)  # the old behaviour stalled for 2 s and raised DeviceDisconnected
     assert errors == []
     assert first.grabbed
     assert not second.grabbed
@@ -449,9 +451,9 @@ def test_events_wait_for_on_connect_and_grab_applies_first():
     map2.link([r, w])
     r.on_connect(lambda dev: dev.grab())
     k = t.add_device("Late")
-    t.settle(timeout=1)
+    t.settle(timeout=1000)
     k.write("+a -a")
-    t.settle(timeout=1)
+    t.settle(timeout=1000)
     assert k.grabbed
     assert t.drain(w) == "+a -a"
 
@@ -475,3 +477,73 @@ def test_reader_does_not_warn_when_a_device_matches(kbd, caplog):
     with caplog.at_level(logging.WARNING, logger="map2"):
         map2.Reader(filter=kbd.path)
     assert not any("matches the filter" in rec.getMessage() for rec in caplog.records)
+
+
+# --- timeouts ---------------------------------------------------------------------------------------------
+
+def test_grab_timeout_grabs_with_a_key_still_held(kbd, caplog):
+    kbd.write("+a")
+    r, w = read_chain(filter=kbd.path, grab_timeout=50)
+    assert not kbd.grabbed
+    deadline = time.monotonic() + 5
+    while not kbd.grabbed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert kbd.grabbed
+    assert "grabbing anyway" in caplog.text
+    kbd.write("-a")
+    t.settle()
+
+
+def test_on_connect_timeout_delivers_events_anyway(caplog):
+    release = threading.Event()
+    r, w = read_chain(filter={"kind": "keyboard"}, on_connect_timeout=50)
+
+    def slow(device):
+        release.wait(5)
+
+    r.on_connect(slow)
+    kbd = t.add_device("Late Keyboard")
+    deadline = time.monotonic() + 5
+    while "on_connect_timeout" not in caplog.text and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "on_connect_timeout" in caplog.text
+    # on_connect is still running, but the device's events flow
+    kbd.write("a")
+    deadline = time.monotonic() + 5
+    while len(t.peek(w)) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert t.drain(w) == "a"
+    release.set()
+    t.settle()
+
+
+@pytest.mark.parametrize("make", [
+    lambda path, **kw: map2.Reader(filter=path, **kw),
+    lambda path, **kw: map2.Device.open(path, **kw),
+])
+def test_grab_timeout_is_validated(kbd, make):
+    with pytest.raises(TypeError, match="grab_timeout"):
+        make(kbd.path, grab_timeout="2")
+    with pytest.raises(TypeError, match="grab_timeout"):
+        make(kbd.path, grab_timeout=True)
+    with pytest.raises(ValueError, match="grab_timeout"):
+        make(kbd.path, grab_timeout=-1000)
+    with pytest.raises(ValueError, match="grab_timeout"):
+        make(kbd.path, grab_timeout=float("nan"))
+    assert not kbd.grabbed and kbd.open_handles == 0
+
+
+def test_on_connect_timeout_is_reader_only(kbd):
+    with pytest.raises(ValueError, match="on_connect_timeout"):
+        map2.Reader(filter=kbd.path, on_connect_timeout=-500)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'on_connect_timeout'"):
+        map2.Device.open(kbd.path, on_connect_timeout=1000)
+
+
+def test_close_takes_a_timeout(kbd):
+    r, w = read_chain(filter=kbd.path)
+    r.close(timeout=2000)
+    assert r.closed and not kbd.grabbed
+    dev = map2.Device.open(kbd.path)
+    dev.close(timeout=500)
+    assert not dev.connected

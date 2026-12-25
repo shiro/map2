@@ -7,7 +7,7 @@ sidebar:
 
 A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get their
 devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
-[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse) opens a single device directly. A
+[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000) opens a single device directly. A
 Device is a link source: linking it routes only this device's events. A `DeviceInfo` describes a device
 without opening it. See [Devices](/map2/guides/devices/).
 
@@ -97,7 +97,7 @@ class Device: ...  # not constructible from Python
 Obtained from [`Reader.devices`](/map2/reference/reader/#devices),
 [`Reader.on_connect`](/map2/reference/reader/#on_connecthandler) callbacks or `Device.open()`.
 
-### `Device.open(filter, *, grab=True, grab_immediately=False)`
+### `Device.open(filter, *, grab=True, grab_immediately=False, grab_timeout=2000)`
 
 ```py
 @staticmethod
@@ -106,6 +106,7 @@ Device.open(
     *,
     grab: bool = True,
     grab_immediately: bool = False,
+    grab_timeout: float = 2000,
 ) -> Device
 ```
 
@@ -115,15 +116,18 @@ unplugged; use a Reader to follow re-plugs.
 - `filter`: which device to open (required), same forms as
   [`Reader(filter=...)`](/map2/reference/reader/#filter) (see [Devices](/map2/guides/devices/#filter)).
 - `grab`: grab the device (default). `False`: read-only, its events still reach other programs.
-- `grab_immediately`: grab right away instead of waiting until no key is held (at most 2 s).
+- `grab_immediately`: grab right away instead of waiting until no key is held.
+- `grab_timeout`: milliseconds a grab waits for held keys to be released before it grabs anyway
+  (default 2000), for this call and later [`grab()`](#grab-immediatelyfalse) calls. Like
+  [`Reader(grab_timeout=...)`](/map2/reference/reader/#grab_timeout).
 
 Raises:
 
-- `TypeError`: no filter given, invalid filter, unknown keyword argument, or `grab`/`grab_immediately`
-  not a bool (e.g. a grab mode string such as `"immediate"`).
+- `TypeError`: no filter given, invalid filter, unknown keyword argument, `grab`/`grab_immediately`
+  not a bool (e.g. a grab mode string such as `"immediate"`), or `grab_timeout` not a number.
 - `DeviceNotFound`: no device matches.
-- `ValueError`: several devices match (the message lists them), unknown `kind` in a dict filter, or
-  `grab=False, grab_immediately=True`.
+- `ValueError`: several devices match (the message lists them), unknown `kind` in a dict filter,
+  `grab=False, grab_immediately=True`, or a negative `grab_timeout`.
 - `DeviceError`: opening or grabbing failed (subclass by errno).
 - `BackendUnavailable`: input devices can't be listed.
 
@@ -206,8 +210,9 @@ print(pad.abs_value("X"))  # None if the device has no X axis
 #### `grab(*, immediately=False)`
 
 Grabs the device (other programs stop receiving its events). By default the grab waits until no key is
-held on the device (at most 2 s; events keep being forwarded meanwhile, so keys held now still release
-correctly); `immediately=True` grabs right away. Does nothing if the device is already grabbed.
+held on the device (at most `grab_timeout`: the one given to `Device.open()` or the Reader, 2000 ms
+by default; events keep being forwarded meanwhile, so keys held now still release correctly);
+`immediately=True` grabs right away. Does nothing if the device is already grabbed.
 
 Raises:
 
@@ -222,9 +227,10 @@ Raises:
 
 - `DeviceError`: ungrabbing failed.
 
-#### `close()`
+#### `close(timeout=1000)`
 
-Stops reading: releases held keys, ungrabs and closes the device. Idempotent.
+Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits at most `timeout`
+milliseconds until that is done, except in a callback, where it returns at once.
 
 #### `on_disconnect(callback)`
 

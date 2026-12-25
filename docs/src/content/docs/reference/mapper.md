@@ -79,7 +79,7 @@ Node name used in error messages and `ctx["node"]`.
 - Default: `None`
 
 XKB keyboard layout used to interpret characters in mappings. Unset options default to
-[`map2.default(...)`](/map2/reference/map2/#default-model-layout-variant-options-max_hops), then the
+[`map2.default(...)`](/map2/reference/map2/#defaultoptions), then the
 `XKB_DEFAULT_*` environment variables, then `us`.
 
 ### `modifier_scope`
@@ -298,7 +298,7 @@ Removes all mappings and handlers. Keys held right now still release correctly.
 These methods exist on every mapper type and are safe to call from any thread and from callbacks. See
 [State and control](/map2/guides/state-and-control/).
 
-After [`map2.shutdown()`](/map2/reference/map2/#shutdowntimeout10) (or the end of the script's
+After [`map2.shutdown()`](/map2/reference/map2/#shutdowntimeoutnone) (or the end of the script's
 cleanup) the mapper is closed: `closed` is `True` and all methods below raise `NodeClosed`. Configuring
 the mapper and reading its state still work.
 
@@ -374,12 +374,12 @@ def on_j(key, state):
 mapper.map("j", on_j)
 ```
 
-### `reset(*, wait=True, timeout=1.0)`
+### `reset(*, wait=True, timeout=1000)`
 
 Releases every key this node holds downstream and clears transient state. Keys currently held on the
 input are ignored until they are pressed again, and the text buffer, pending chord and pending tap are
 cleared. Mappings are kept (see [`clear_mappings()`](#clear_mappings)). Doesn't wait when called from
-this node's own callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout10) resets every
+this node's own callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every
 node.
 
 Returns `None`. In a callback the reset is queued in order and the call returns at once.
@@ -389,7 +389,7 @@ Raises:
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
 
-### `release_all(*, wait=True, timeout=1.0)`
+### `release_all(*, wait=True, timeout=1000)`
 
 Releases every key this node holds downstream and ignores keys currently held on the input until they
 are pressed again. Mappings and buffers are kept.
@@ -441,7 +441,7 @@ mapper.release("left_shift")
 mapper.tap("^c")             # ctrl+c
 ```
 
-### `sync(timeout=1.0)`
+### `sync(timeout=1000)`
 
 Blocks until every event queued to this node before the call has been processed. Returns `None`.
 

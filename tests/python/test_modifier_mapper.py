@@ -107,7 +107,7 @@ def test_tap_release_does_not_block_following_input(caps):
     out = caps("+capslock -capslock")
     t.push(caps.r, "c")
     try:
-        t.settle(timeout=0.5)
+        t.settle(timeout=500)
     finally:
         # unblock the node so it can be dropped (today the tap sleep holds the mapper's lock; E8/E10)
         while t._fire_all_timers():
@@ -373,8 +373,8 @@ def test_hold_chained_modifier_mappers(io):
     assert x("+tab a -tab", run_timers=True) == "b"
 
 
-def test_hold_after_ms(io):
-    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=200))
+def test_hold_after(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=200))
     m = x.nodes[0]
     m.map_click("{esc}")
     assert x("+capslock", advance=199) == ""
@@ -389,8 +389,8 @@ def test_hold_after_ms(io):
     assert x("a") == "a"
 
 
-def test_hold_after_ms_after_mapped_key_does_nothing(io):
-    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=200))
+def test_hold_after_does_nothing_after_a_mapped_key(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=200))
     x.nodes[0].map("h", "{left}")
     assert x("+capslock h", advance=500) == "left"
     assert x("-capslock") == ""
@@ -402,8 +402,8 @@ def test_hold_must_be_a_single_key(hold):
         map2.ModifierMapper("capslock", hold=hold)
 
 
-@pytest.mark.parametrize("kwargs", [{"hold_after_ms": 100}, {"hold": "ctrl", "hold_after_ms": 0}, {"hold": "ctrl", "hold_after_ms": -1}])
-def test_hold_after_ms_validation(kwargs):
+@pytest.mark.parametrize("kwargs", [{"hold_after": 100}, {"hold": "ctrl", "hold_after": 0}, {"hold": "ctrl", "hold_after": -1}])
+def test_hold_after_validation(kwargs):
     with pytest.raises(ValueError):
         map2.ModifierMapper("capslock", **kwargs)
 
@@ -441,3 +441,16 @@ def test_virtual_trigger_with_hold():
     k.write("+f13 h c -f13")
     t.settle()
     assert t.drain(w) == "+left -left +left_ctrl +c -c -left_ctrl"
+
+
+def test_tap_duration(io):
+    x = io(map2.ModifierMapper("tab", tap_duration=120))
+    assert x("+tab -tab") == "+tab"
+    assert x(advance=119) == ""
+    assert x(advance=1) == "-tab"
+
+
+@pytest.mark.parametrize("ms", [0, -5])
+def test_tap_duration_validation(ms):
+    with pytest.raises(ValueError, match="tap_duration"):
+        map2.ModifierMapper("tab", tap_duration=ms)

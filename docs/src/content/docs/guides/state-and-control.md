@@ -75,7 +75,7 @@ print(state.pressed_keys, state.output_keys)
 for entry in state.active:
     print(entry)
 # {'key': 'capslock', 'source': 'upstream', 'trigger': '{capslock}', 'kind': 'hold',
-#  'outputs': frozenset({'esc'}), 'held_for': 0.01}
+#  'outputs': frozenset({'esc'}), 'held_for': 12.5}
 reader.send("{capslock up}")
 ```
 
@@ -83,7 +83,7 @@ reader.send("{capslock up}")
 |---|---|
 | `pressed_keys`, `modifiers`, `output_keys` | as the properties above |
 | `pressed_keys_by_source` | input keys per source: `"upstream"`, `"script"` (sent from Python), `"source <n>"` |
-| `active` | one dict per held input key: `key`, `source`, `trigger` (the mapping it fired, or `None`), `kind` (`"passthrough"`, `"hold"`, `"consumed"`, `"callback"`, `"swallowed"`), `outputs`, `held_for` (seconds) |
+| `active` | one dict per held input key: `key`, `source`, `trigger` (the mapping it fired, or `None`), `kind` (`"passthrough"`, `"hold"`, `"consumed"`, `"callback"`, `"swallowed"`), `outputs`, `held_for` (milliseconds) |
 | `seq` | number of messages the node has processed |
 | `buffer` | TextMapper: the recently typed text used for matching |
 | `pending`, `consumed` | ChordMapper: keys waiting for the chord timeout; keys whose release is swallowed |
@@ -155,12 +155,12 @@ mapper.map("^!+esc", panic)
 by itself, and its later release doesn't send anything. That keeps keys from getting stuck when
 you switch modes while typing.
 
-`reset()` and `release_all()` wait until the node is done (at most `timeout=1.0` seconds) and
+`reset()` and `release_all()` wait until the node is done (at most `timeout`, 1000 ms) and
 raise [`map2.Timeout`](/map2/reference/errors/#timeout) if it isn't; `wait=False` returns at once.
 They return `None`. `sync()` also raises `map2.Timeout`. In a callback `reset()` and `release_all()`
 never wait: the work is queued in order (see
 [Callbacks](/map2/guides/callbacks/#in-a-callback-map2-calls-never-wait)), and `sync()` raises
-`RuntimeError` because it has nothing to do but wait. `map2.reset_all(timeout=1.0)` works like
+`RuntimeError` because it has nothing to do but wait. `map2.reset_all(timeout=1000)` works like
 `reset()`.
 
 ```python
@@ -168,9 +168,9 @@ import map2
 
 mapper = map2.Mapper(name="nav")
 try:
-    mapper.reset(timeout=0.5)
+    mapper.reset(timeout=500)
 except map2.Timeout as e:
-    print(e)   # Mapper 'nav' didn't finish reset() within 0.5 s
+    print(e)   # Mapper 'nav' didn't finish reset() within 500 ms
 ```
 
 `clear_mappings()` deletes the mappings and handlers; keys held at that moment still release
@@ -190,8 +190,8 @@ print(writer.pressed_keys)   # frozenset({'left_shift'})
 writer.release_all()         # release everything it holds
 ```
 
-`send()` only queues the events. `flush(timeout=1.0)` blocks until everything queued so far is
-written, and `release_all(timeout=1.0)` releases every held key after the events already queued.
+`send()` only queues the events. `flush(timeout=1000)` blocks until everything queued so far is
+written, and `release_all(timeout=1000)` releases every held key after the events already queued.
 Both raise `map2.Timeout` if they take longer than `timeout`. In a callback `release_all()` queues
 the releases and returns at once, and `flush()` raises `RuntimeError`.
 

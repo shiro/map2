@@ -44,9 +44,17 @@ Replace the filter with your own keyboard (see [devices](/map2/guides/devices/))
   capslock+ctrl, released without another key, still counts as a tap.
 
 There is no time limit on a tap. If you hold the trigger for a few seconds and release it without
-pressing another key, the click action still runs. The default click presses the trigger key and
-releases it 50 ms later (or as soon as the next key event arrives), so applications register the
-press.
+pressing another key, the click action still runs (a dual-role key can turn long holds into a
+hold instead, see [`hold_after`](#holding-without-another-key-hold_after)). The default click
+presses the trigger key and releases it 50 ms later (or as soon as the next key event arrives), so
+applications register the press. If an application still misses it, or you want quicker taps, set
+the length with `tap_duration`:
+
+```python
+import map2
+
+space = map2.ModifierMapper("space", tap_duration=80)
+```
 
 Mappings follow the [usual matching rules](/map2/guides/mapping-keys/): `map("h", ...)` matches h
 with no other modifier held, so capslock+shift+h passes through as shift+h. To catch shift too,
@@ -186,17 +194,17 @@ A [fallback](#handling-every-key-with-map_fallback) handles all unmapped keys it
 If a mapped key is still held (`capslock+h` held as left arrow) when an unmapped key engages `hold`, the
 mapped key is released first (no `left` repeats with ctrl) and its repeats are ignored until you release it.
 
-### Holding without another key: `hold_after_ms`
+### Holding without another key: `hold_after`
 
 Some ctrl combinations don't involve a key of the same keyboard: ctrl+click, ctrl+scroll. With
-`hold_after_ms=`, a trigger held that long without another key becomes `hold` on its own (and
+`hold_after=` (milliseconds), a trigger held that long without another key becomes `hold` on its own (and
 releasing it no longer runs the click action):
 
 ```python
 import map2
 
 reader = map2.Reader(filter=["/dev/input/by-id/my-keyboard", "/dev/input/by-id/my-mouse"])
-caps = map2.ModifierMapper("capslock", hold="left_ctrl", hold_after_ms=300)
+caps = map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=300)
 writer = map2.Writer(clone_from=reader)
 map2.link([reader, caps, writer])
 
@@ -206,7 +214,7 @@ map2.wait()
 ```
 
 Mouse buttons count as keys: if the mouse is read by the same chain (as here), capslock+click is
-ctrl+click right away, without waiting. `hold_after_ms` needs `hold` and must be positive.
+ctrl+click right away, without waiting. `hold_after` needs `hold` and must be positive.
 
 Other nodes later in the chain see `hold` like a physically held key. `reset()`, `release_all()` and
 unplugging the keyboard release it.

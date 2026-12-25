@@ -12,7 +12,7 @@
 //! - The loop thread and the loop's default executor threads (`asyncio.to_thread`, `run_in_executor(None, ...)`)
 //!   are map2 threads (see [`crate::user_code`]): map2 calls made there never wait (doing-calls queue their work in
 //!   order and return `None`; wait-only calls such as `sync()` and `map2.wait()` / `settle()` raise `RuntimeError`).
-//! - The node waits at most [`timeout`] (5 s) for a coroutine. After that the coroutine is cancelled, the event is
+//! - The node waits at most [`timeout`] (5000 ms, `map2.default(async_timeout=...)`) for a coroutine. After that the coroutine is cancelled, the event is
 //!   dropped and an error is reported; the node goes on with its next event. This also covers coroutines that wait
 //!   for something that needs the node itself (its next events), and a loop blocked by a synchronous call
 //!   (`time.sleep()`): such a loop is then considered blocked, and later coroutines are dropped right away (with an
@@ -479,15 +479,15 @@ pub async fn await_result(pending: Pending) -> CallbackReturn {
                     let started = job.borrow(py).started.load(Ordering::SeqCst);
                     let why = if started {
                         format!(
-                            "async callback still running after {:.1} s: cancelled, event dropped (a node handles \
+                            "async callback still running after {}: cancelled, event dropped (a node handles \
                              nothing else while it awaits a coroutine; start long work with asyncio.create_task())",
-                            limit.as_secs_f64()
+                            crate::conversions::fmt_ms(limit)
                         )
                     } else {
                         format!(
-                            "async callback didn't start within {:.1} s (map2's asyncio loop is blocked): event \
+                            "async callback didn't start within {} (map2's asyncio loop is blocked): event \
                              dropped",
-                            limit.as_secs_f64()
+                            crate::conversions::fmt_ms(limit)
                         )
                     };
                     // claim the job (report) before cancelling: the cancellation would finish it silently

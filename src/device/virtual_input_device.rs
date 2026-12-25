@@ -161,8 +161,8 @@ impl InputBackend for UdevBackend {
                 // the thread stops once udev answers
                 drop(WatchStop { stop, wake });
                 Err(anyhow::anyhow!(
-                    "udev didn't list the input devices within {} s; is udev (systemd-udevd) running?",
-                    UDEV_INIT_TIMEOUT.as_secs()
+                    "udev didn't list the input devices within {}; is udev (systemd-udevd) running?",
+                    crate::conversions::fmt_ms(UDEV_INIT_TIMEOUT)
                 ))
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {

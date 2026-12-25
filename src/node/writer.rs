@@ -67,9 +67,9 @@ pub fn emergency_release_all() {
     }
 }
 
-/// After releasing keys on close, wait this long before destroying the device so programs that
-/// read the uinput node directly see the releases.
-const CLOSE_SETTLE: Duration = Duration::from_millis(20);
+/// `close_delay=` default: after releasing keys on close, wait this long before destroying the device so
+/// programs that read the uinput node directly see the releases.
+const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(20);
 
 pub(crate) enum WriterMsg {
     Event(InputEvent, Origin),
@@ -266,7 +266,7 @@ impl FrameWriter {
     }
 }
 
-async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>) {
+async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>, close_delay: Duration) {
     let mut closing: Option<Option<std_mpsc::Sender<()>>> = None;
     while closing.is_none() {
         // all senders gone (unreachable writer): close
@@ -337,8 +337,8 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
         let notes = ["closed: releasing held keys".to_string()];
         crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
     }
-    if released && !crate::testing::memory_backend() {
-        tokio::time::sleep(CLOSE_SETTLE).await;
+    if released && !close_delay.is_zero() && !crate::testing::memory_backend() {
+        tokio::time::sleep(close_delay).await;
     }
     drop(fw); // destroys the uinput device
     if let Some(Some(ack)) = closing {
@@ -470,7 +470,7 @@ fn clone_source_path(value: &Bound<PyAny>) -> PyResult<String> {
 }
 
 const WRITER_KWARGS: &[&str] =
-    &["name", "device_name", "capabilities", "clone_from", "model", "layout", "variant", "options"];
+    &["name", "device_name", "capabilities", "clone_from", "close_delay", "model", "layout", "variant", "options"];
 
 /// Writes events into a virtual output device
 #[pyclass(module = "map2", weakref)]
@@ -502,11 +502,10 @@ impl Writer {
         if !crate::user_code::may_wait() {
             return Ok(());
         }
-        let wait = crate::conversions::timeout_secs(timeout);
-        let secs = wait.as_secs_f64();
+        let wait = crate::conversions::duration_ms(timeout);
         match crate::user_code::wait_recv(py, ack_rx, wait)? {
             Some(()) => Ok(()),
-            None => Err(crate::user_code::timed_out(&format!("Writer '{}'", self.shared.name), call, secs)),
+            None => Err(crate::user_code::timed_out(&format!("Writer '{}'", self.shared.name), call, wait)),
         }
     }
 }
@@ -526,6 +525,19 @@ impl Writer {
         let name = extract_with_error::<String>(&options, "name")?
             .unwrap_or_else(|| format!("Writer {}", node_util::get_id_and_incremen(&ID_COUNTER)));
         let device_name = extract_with_error::<String>(&options, "device_name")?;
+        let close_delay = match options.get("close_delay").filter(|v| !v.is_none()) {
+            None => DEFAULT_CLOSE_DELAY,
+            Some(v) => {
+                let ms = if v.downcast::<pyo3::types::PyBool>().is_ok() { None } else { v.extract::<i64>().ok() };
+                let ms = ms.ok_or_else(|| {
+                    PyTypeError::new_err(format!(
+                        "Writer(): 'close_delay' expects an int (milliseconds), not {}",
+                        crate::conversions::get_py_type(v)
+                    ))
+                })?;
+                crate::conversions::ms_value(ms, "close_delay", "Writer", 0)?
+            }
+        };
 
         let kbd_model = extract_with_error::<String>(&options, "model")?;
         let kbd_layout = extract_with_error::<String>(&options, "layout")?;
@@ -597,7 +609,7 @@ impl Writer {
             write_error_logged: false,
             trace: None,
         };
-        get_runtime().spawn(writer_task(fw, rx));
+        get_runtime().spawn(writer_task(fw, rx, close_delay));
 
         Py::new(py, Self { id, shared, transformer })
     }
@@ -665,7 +677,7 @@ impl Writer {
     /// Releases every key this writer holds, whoever holds it (after the events already queued), and
     /// forgets the holds. Returns once the releases are written; raises `map2.Timeout` after `timeout`
     /// seconds. In a callback it queues the releases and returns at once.
-    #[pyo3(signature = (timeout=1.0))]
+    #[pyo3(signature = (timeout=1000.0))]
     pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<()> {
         self.enqueue(WriterMsg::ReleaseAll)?;
         self.request(py, timeout, "release_all()", WriterMsg::Flush)
@@ -673,7 +685,7 @@ impl Writer {
 
     /// Waits until every event queued so far is written. Raises `map2.Timeout` on timeout and
     /// `RuntimeError` in a callback (it only waits).
-    #[pyo3(signature = (timeout=1.0))]
+    #[pyo3(signature = (timeout=1000.0))]
     pub fn flush(&self, py: Python, timeout: f64) -> PyResult<()> {
         if !crate::user_code::may_wait() {
             return Err(crate::user_code::cannot_wait_here("flush()"));
@@ -683,7 +695,7 @@ impl Writer {
 
     /// Writes what is queued, releases every held key and destroys the virtual device.
     /// Idempotent; afterwards `send()` raises. In a callback it returns at once.
-    #[pyo3(signature = (timeout=1.0))]
+    #[pyo3(signature = (timeout=1000.0))]
     pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Ok(());

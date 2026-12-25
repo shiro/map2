@@ -36,7 +36,8 @@ map2.ModifierMapper(
     key: str,
     *,
     hold: str | None = None,
-    hold_after_ms: int | None = None,
+    hold_after: int | None = None,
+    tap_duration: int = 50,
     name: str | None = None,
     model: str | None = None,
     layout: str | None = None,
@@ -49,7 +50,7 @@ map2.ModifierMapper(
 Raises:
 
 - `ParseError`: invalid trigger `key` or `hold` key.
-- `ValueError`: invalid `modifier_scope`, `hold_after_ms` or keyboard layout.
+- `ValueError`: invalid `modifier_scope`, `hold_after`, `tap_duration` or keyboard layout.
 
 ## Options
 
@@ -82,13 +83,28 @@ caps = map2.ModifierMapper("capslock", hold="left_ctrl")
 caps.map_click("{esc}")
 ```
 
-### `hold_after_ms`
+### `hold_after`
 
 - Type: `int | None`
 - Default: `None` (only another key engages `hold`)
 
 If the trigger is held this many milliseconds without another key, it becomes `hold` as well (and its
 release no longer runs the click action), e.g. for ctrl+scroll. Requires `hold`; must be positive.
+
+### `tap_duration`
+
+- Type: `int`
+- Default: `50`
+
+How long the default click action holds the trigger key down, in milliseconds. A tap is released
+early when the next key event arrives. Raise it for applications that miss short taps. Only the
+default click uses it; a [`map_click()`](#map_clickdst) sequence is typed as written. Must be positive.
+
+```python
+import map2
+
+space = map2.ModifierMapper("space", tap_duration=80)
+```
 
 ### `name`
 

@@ -18,8 +18,8 @@ use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// Maximum hotstring length and size of the typed-text buffer, in characters.
-const MAX_LEN: usize = 32;
+/// Minimum size of the typed-text buffer, in characters; it grows to fit the longest hotstring.
+const MIN_BUFFER: usize = 32;
 
 #[derive(Clone)]
 pub struct TextMapping {
@@ -30,6 +30,15 @@ pub struct TextMapping {
 #[derive(Default, Clone)]
 pub struct TextTable {
     pub mappings: SuffixTree<TextMapping>,
+    /// length of the longest mapped text, in characters
+    pub longest: usize,
+}
+
+impl TextTable {
+    /// How much typed text the node keeps for matching.
+    fn buffer_len(&self) -> usize {
+        self.longest.max(MIN_BUFFER)
+    }
 }
 
 impl MappingTable for TextTable {}
@@ -40,8 +49,9 @@ pub type TextMapperLink = NodeShared<TextTable>;
 /// mapping (a key sequence) or a callback `callback(text, "down")` runs. All input passes through unchanged.
 /// Typing with ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation keys and mouse buttons reset the buffer.
 ///
-/// `TextMapper(*, name=None, model=None, layout=None, variant=None, options=None)`; the layout decides which
-/// characters keys type.
+/// `TextMapper(*, name=None, model=None, layout=None, variant=None, options=None, callback_delay=10)`; the
+/// layout decides which characters keys type. A hotstring callback runs `callback_delay` per erased character
+/// after the backspaces were sent, so applications have processed them first.
 #[pyclass(weakref, module = "map2")]
 pub struct TextMapper {
     pub link: Arc<TextMapperLink>,
@@ -61,6 +71,8 @@ struct TextCore {
     /// hotstring callbacks waiting for their delay: (timer id, callback, matched text, source of the trigger key)
     pending_callbacks: std::collections::VecDeque<(u64, Arc<super::callback::Callback>, String, SourceId)>,
     timer_id: u64,
+    /// `callback_delay=`: per erased character
+    callback_delay: Duration,
 }
 
 fn clears_buffer(key: &Key) -> bool {
@@ -152,11 +164,12 @@ impl TextCore {
             return;
         };
         self.window.push(ch);
-        if self.window.len() > MAX_LEN {
-            self.window.remove(0);
-        }
-
-        let hit = lock(&shared.table).mappings.longest_suffix(&self.window).map(|(n, m)| (n, m.clone()));
+        let hit = {
+            let table = lock(&shared.table);
+            let excess = self.window.len().saturating_sub(table.buffer_len());
+            self.window.drain(..excess);
+            table.mappings.longest_suffix(&self.window).map(|(n, m)| (n, m.clone()))
+        };
         let Some((len, mapping)) = hit else { return };
         self.window.clear();
         // the trigger key is still held: don't let its auto-repeat type more characters
@@ -186,7 +199,7 @@ impl TextCore {
                 self.pending_callbacks.push_back((self.timer_id, cb, mapping.text.clone(), self.emitter.source));
                 super::shell::start_timer(
                     &shared.tx,
-                    Duration::from_millis(10 * len as u64),
+                    self.callback_delay.saturating_mul(len as u32),
                     self.timer_id,
                     self.emitter.hop,
                 );
@@ -327,7 +340,8 @@ crate::node_pymethods! {
 #[pymethods]
 impl TextMapper {
     #[new]
-    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None))]
+    #[pyo3(signature = (*, name = None, model = None, layout = None, variant = None, options = None, callback_delay = 10))]
+    #[allow(clippy::too_many_arguments)] // Python keyword arguments
     pub fn new(
         py: Python,
         name: Option<String>,
@@ -335,33 +349,27 @@ impl TextMapper {
         layout: Option<String>,
         variant: Option<String>,
         options: Option<String>,
+        callback_delay: i64,
     ) -> PyResult<Py<Self>> {
+        let callback_delay = crate::conversions::ms_value(callback_delay, "callback_delay", "TextMapper", 0)?;
         let name = node_name(name, "TextMapper", &ID_COUNTER);
         let transformer = transformer_from(model, layout, variant, options)?;
         let (link, rx) = TextMapperLink::new(name, transformer, make_handle);
-        spawn_task(&link, rx, TextCore::default());
+        spawn_task(&link, rx, TextCore { callback_delay, ..Default::default() });
         super::shell::register_node(Arc::downgrade(&link) as std::sync::Weak<dyn super::shell::ControlTarget>);
         let obj = Py::new(py, TextMapper { link: link.clone() })?;
         link.set_handle(py, obj.bind(py).as_any());
         Ok(obj)
     }
 
-    /// Map typed text `from` (plain text, taken literally, at most 32 characters, each typeable on the node's
-    /// layout) to a key sequence string or a callable `callback(text, "down")`.
+    /// Map typed text `from` (plain text, taken literally, each character typeable on the node's layout) to a key
+    /// sequence string or a callable `callback(text, "down")`.
     #[pyo3(signature = (text, to, /))]
     pub fn map(&self, text: &str, to: &Bound<PyAny>) -> PyResult<()> {
         let from = text;
         let chars: Vec<char> = from.chars().collect();
         if chars.is_empty() {
             return Err(pyo3::exceptions::PyValueError::new_err("TextMapper.map: 'text' must not be empty"));
-        }
-        if chars.len() > MAX_LEN {
-            return Err(crate::error::parse_error(
-                format!("'text' is longer than {MAX_LEN} characters"),
-                from,
-                Some(MAX_LEN),
-                None,
-            ));
         }
         for (i, c) in chars.iter().enumerate() {
             if c.is_control() || self.link.transformer.char_to_key(*c).is_none() {
@@ -377,7 +385,10 @@ impl TextMapper {
             Destination::Seq(seq) => RuntimeAction::ActionSequence(seq.to_key_actions_with_mods().into()),
             Destination::Callback(cb) => RuntimeAction::PythonCallback(cb),
         };
-        drop(edit(&self.link.table, |t| t.mappings.insert(&chars, TextMapping { action, text: from.to_string() })));
+        drop(edit(&self.link.table, |t| {
+            t.longest = t.longest.max(chars.len());
+            t.mappings.insert(&chars, TextMapping { action, text: from.to_string() })
+        }));
         Ok(())
     }
 
