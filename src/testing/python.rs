@@ -405,6 +405,7 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
     clock::set_virtual(virt);
     inflight::new_epoch();
     errors::set_policy(policy);
+    crate::node::async_loop::set_timeout(None);
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
     devices::install();
     window::install();
@@ -413,7 +414,13 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn _session_exit() {
+fn _session_exit(py: Python) {
+    // coroutines still pending are cancelled; a blocked loop is abandoned
+    if let Err(err) = crate::node::async_loop::stop(py, Duration::from_millis(500)) {
+        err.restore(py);
+    }
+    crate::node::async_loop::resume(py);
+    crate::node::async_loop::set_timeout(None);
     memory::set_active(false);
     devices::uninstall();
     window::uninstall();
@@ -422,6 +429,14 @@ fn _session_exit() {
     inflight::new_epoch();
     errors::take();
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
+}
+
+/// How long a node waits for an ``async def`` callback before cancelling it (seconds; None: the default, 5 s).
+/// Reset at the start and end of every session.
+#[pyfunction]
+#[pyo3(signature = (seconds))]
+fn _set_async_timeout(seconds: Option<f64>) {
+    crate::node::async_loop::set_timeout(seconds.map(|s| Duration::from_secs_f64(s.max(0.0))));
 }
 
 /// Whether a testing session is active.
@@ -669,6 +684,7 @@ pub fn register(py: Python, parent: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_session_enter, &m)?)?;
     m.add_function(wrap_pyfunction!(_session_exit, &m)?)?;
     m.add_function(wrap_pyfunction!(active, &m)?)?;
+    m.add_function(wrap_pyfunction!(_set_async_timeout, &m)?)?;
 
     let code = CString::new(PY_LAYER).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
     py.run(&code, Some(&m.dict()), None)?;

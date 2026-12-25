@@ -175,6 +175,13 @@ pub(super) fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransform
         let seq = parse_key_sequence(&s, Some(transformer)).map_err(parse_anyhow_to_py)?;
         return Ok(CallbackReturn::Seq(seq.to_key_actions_with_mods()));
     }
+    if ret.hasattr("__await__").unwrap_or(false) {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "callback returned an awaitable of type '{}' that isn't a coroutine; use an async def callback (map2 \
+             awaits the coroutine it returns)",
+            ret.get_type().name().map(|n| n.to_string()).unwrap_or_else(|_| "?".to_string())
+        )));
+    }
     Err(pyo3::exceptions::PyTypeError::new_err(format!(
         "callback returned a value of type '{}'; expected None, a key sequence string or True",
         ret.get_type().name().map(|n| n.to_string()).unwrap_or_else(|_| "?".to_string())
@@ -185,7 +192,7 @@ pub(super) fn parse_return(py: Python, ret: PyObject, transformer: &XKBTransform
 pub enum Called {
     Ready(CallbackReturn),
     /// an `async def` callback: its coroutine is running on the asyncio loop
-    Pending(tokio::sync::oneshot::Receiver<CallbackReturn>),
+    Pending(super::async_loop::Pending),
 }
 
 /// Calls the callback synchronously (the caller must not hold locks). Errors are reported, never propagated.
@@ -212,10 +219,7 @@ pub fn call_blocking(cb: &Callback, info: &CallInfo, transformer: &Arc<XKBTransf
             };
             let ret = cb.obj.call(py, args, kwargs.as_ref())?;
             if super::async_loop::is_coroutine(ret.bind(py))? {
-                return Ok(match super::async_loop::schedule(py, ret.bind(py), info, transformer)? {
-                    Some(rx) => Called::Pending(rx),
-                    None => Called::Ready(CallbackReturn::Nothing),
-                });
+                return Ok(Called::Pending(super::async_loop::schedule(py, ret.bind(py), info, transformer)?));
             }
             parse_return(py, ret, transformer).map(Called::Ready)
         })();
@@ -241,8 +245,7 @@ pub async fn call(cb: Arc<Callback>, info: CallInfo, transformer: Arc<XKBTransfo
     let describe = info.describe();
     match tokio::task::spawn_blocking(move || call_blocking(&cb, &info, &transformer)).await {
         Ok(Called::Ready(r)) => r,
-        // a dropped sender (the loop went away) counts as "nothing"
-        Ok(Called::Pending(rx)) => rx.await.unwrap_or_default(),
+        Ok(Called::Pending(pending)) => super::async_loop::await_result(pending).await,
         Err(err) => {
             crate::testing::stats::record_panic_global();
             crate::logging::warn(format!("{describe} panicked: {err}"));

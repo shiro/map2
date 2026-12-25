@@ -186,12 +186,21 @@ mapper.map("f5", lookup)
   every key behind it by 100 ms, like a slow regular callback. Other nodes keep running. For
   long work, start a task with `asyncio.create_task(...)` and return right away (the task isn't
   awaited by the node; keep a reference to it).
+- **At most 5 seconds.** A coroutine still running after 5 seconds is cancelled, its event is
+  dropped and an [error is reported](#errors-in-callbacks); the node goes on with its next event.
+  So a coroutine can't freeze a node for good, even one that waits for something only the same
+  node could deliver (its next key).
 - All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)
-  holds up every coroutine. Use `await asyncio.to_thread(...)` for those.
+  holds up every coroutine. Use `await asyncio.to_thread(...)` for those. While the loop is
+  blocked, async callbacks of other keys are dropped with an error instead of waiting; nodes
+  without async callbacks aren't affected.
 - Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is
   dropped, as for regular callbacks.
-- Calls such as `mapper.map(...)` made from a coroutine are applied in order with the node's
-  events, but return without waiting for the node (it may be waiting for this very coroutine).
+- A coroutine is a callback too: map2 calls made from it
+  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)`.
+- If the event loop is stopped or broken by your code (`loop.stop()`, an exception escaping a
+  loop callback), the coroutines it was running are dropped with an error, and the next one
+  starts a new loop.
 - At shutdown, coroutines that are still running get a short grace period, then they are
   cancelled (`asyncio.CancelledError`; their events are dropped) and the loop is stopped.
 - In tests, [`settle()`](/map2/reference/testing/) waits until running coroutines have finished.
@@ -254,7 +263,8 @@ def on_connect(device):
 reader.on_connect(on_connect)
 ```
 
-This holds for every function map2 calls: key, axis, chord and text callbacks, `on_connect` and
+This holds for every function map2 calls: key, axis, chord and text callbacks (including the
+coroutines of `async def` callbacks), `on_connect` and
 `on_disconnect`, window callbacks, device filters, `on_shutdown` hooks and the `on_error` handler.
 It also holds for any other code that runs on one of map2's threads, such as a `__del__` method.
 

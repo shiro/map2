@@ -173,7 +173,9 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         // 3b. async callbacks: cancel what's still running and stop their event loop (they may have sent keys
         // during 3, so the writers are still alive)
         let loop_timeout = deadline.saturating_duration_since(Instant::now()).min(timeout / 4);
-        crate::node::async_loop::stop(py, loop_timeout);
+        if crate::node::async_loop::stop(py, loop_timeout).is_err() {
+            emergency_exit();
+        }
 
         // 4. writers: flush, release_all, destroy
         let writer_deadline = deadline.max(Instant::now() + Duration::from_millis(100));

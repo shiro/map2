@@ -6,14 +6,25 @@
 //! uses its return value like a regular callback's. The node handles its next event only after the coroutine
 //! finished, so key order through the node is preserved and a slow coroutine delays that node.
 //!
-//! - The loop is created lazily by the first coroutine and stopped by map2's shutdown (after the graph settled,
-//!   before the writers close): pending coroutines are cancelled (their events are dropped) and the thread is joined
-//!   (bounded). Coroutines of events handled later during that shutdown aren't run; after shutdown, the next
-//!   coroutine starts a new loop.
-//! - Exceptions raised by the coroutine go through the background error policy ([`crate::error`]) and drop the event.
-//! - The loop thread runs user code for its whole life (see [`crate::user_code`]): map2 calls made from it never
-//!   wait (the node may be awaiting a coroutine that needs the loop), and `settle()` raises there.
+//! No deadlock, and no node stuck forever:
+//! - The loop thread and the loop's default executor threads (`asyncio.to_thread`, `run_in_executor(None, ...)`)
+//!   are map2 threads (see [`crate::user_code`]): map2 calls made there never wait (doing-calls queue their work in
+//!   order and return `None`; wait-only calls such as `sync()` and `map2.wait()` / `settle()` raise `RuntimeError`).
+//! - The node waits at most [`timeout`] (5 s) for a coroutine. After that the coroutine is cancelled, the event is
+//!   dropped and an error is reported; the node goes on with its next event. This also covers coroutines that wait
+//!   for something that needs the node itself (its next events), and a loop blocked by a synchronous call
+//!   (`time.sleep()`): such a loop is then considered blocked, and later coroutines are dropped right away (with an
+//!   error) instead of waiting, until the loop runs again.
+//! - Every scheduled coroutine finishes its job exactly once: with its result, its exception, as cancelled, or as
+//!   lost (the loop stopped, was stopped by user code, or died; reported as an error). Jobs are tracked so a loop that
+//!   goes away finishes the jobs it still had.
+//! - map2's shutdown (after the graph settled, before the writers close) and the end of a `map2.testing` session
+//!   stop the loop within their time bound: pending coroutines are cancelled (their events dropped silently) and a
+//!   loop that doesn't stop in time is abandoned (its jobs are finished as cancelled). Coroutines of events handled
+//!   later during that shutdown aren't run; afterwards the next coroutine starts a new loop.
+//! - No Rust lock is held while Python runs here, and the node awaits without the GIL.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,59 +36,174 @@ use super::callback::{CallInfo, CallbackReturn};
 use crate::testing::Token;
 use crate::xkb::XKBTransformer;
 
+/// How long a node waits for a coroutine by default.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+static TIMEOUT_MS: AtomicU64 = AtomicU64::new(DEFAULT_TIMEOUT.as_millis() as u64);
+
+/// How long a node waits for a coroutine before cancelling it.
+pub fn timeout() -> Duration {
+    Duration::from_millis(TIMEOUT_MS.load(Ordering::SeqCst))
+}
+
+/// Overrides [`timeout`] (`map2.testing`); `None` restores the default.
+pub fn set_timeout(t: Option<Duration>) {
+    TIMEOUT_MS.store(t.unwrap_or(DEFAULT_TIMEOUT).as_millis() as u64, Ordering::SeqCst);
+}
+
 const LOOP_PY: &str = r#"
 import asyncio
+import concurrent.futures
+import inspect
 import threading
+import time
+
+# a loop that hasn't run a probe this long after a coroutine timed out is considered blocked
+PROBE_GRACE = 0.2
+
+_lock = threading.Lock()
+_current = None
+_stopped = False
+_jobs = {}  # unfinished job -> [Loop, concurrent future, coroutine until its wrapper starts, wrapper]
+
+
+def _discard(job):
+    with _lock:
+        _jobs.pop(job, None)
+
+
+def _close_unstarted(entry, wrapper_too=False):
+    # a coroutine whose wrapper never started is closed, so Python doesn't warn it was never awaited; the wrapper
+    # itself only once its loop is closed (nothing can step it any more)
+    coro, entry[2] = entry[2], None
+    wrapper = entry[3] if wrapper_too and coro is not None else None
+    for c in (coro, wrapper):
+        if c is not None:
+            try:
+                c.close()
+            except BaseException:  # noqa: BLE001
+                pass
 
 
 async def _run_job(coro, job):
+    with _lock:
+        entry = _jobs.get(job)
+        if entry is None or entry[2] is None:
+            return  # finished meanwhile (timed out, loop stopped): coro was closed
+        entry[2] = None
+    job.started()
     try:
         result = await coro
     except asyncio.CancelledError:
         job.cancelled()
         raise
+    except GeneratorExit:
+        job.lost("the coroutine was closed before it finished")
+        raise
     except BaseException as e:  # noqa: BLE001 - reported through map2's error policy
         job.failed(e)
     else:
-        job.done(result)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            job.failed(TypeError(
+                f"the coroutine returned an awaitable ({type(result).__name__}); await it in the callback instead"
+            ))
+        else:
+            job.done(result)
+    finally:
+        _discard(job)
 
 
 class Loop:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
+        self.executor = concurrent.futures.ThreadPoolExecutor(
+            thread_name_prefix="map2-asyncio-executor", initializer=_mark_thread
+        )
+        self.loop.set_default_executor(self.executor)
+        self.stopping = False
+        self.ended = False  # run_forever returned: no new jobs (set under _lock)
+        self.probe_sent = None
         self.thread = threading.Thread(target=self._run, name="map2-asyncio", daemon=True)
         self.thread.start()
 
     def _run(self):
         _mark_thread()
         asyncio.set_event_loop(self.loop)
+        why = "map2's asyncio loop was stopped by a callback; event dropped"
         try:
             self.loop.run_forever()
+        except BaseException as e:  # noqa: BLE001 - e.g. KeyboardInterrupt raised by a loop callback
+            why = f"map2's asyncio loop died ({e!r}); event dropped"
         finally:
-            try:
-                self.loop.run_until_complete(self.loop.shutdown_asyncgens())
-            finally:
-                self.loop.close()
+            with _lock:
+                self.ended = True
+            self._wind_down(None if self.stopping else why)
+
+    def _wind_down(self, why):
+        # every job of this loop finishes: reported as lost unless map2 itself stopped the loop
+        self.finish_all(why)
+        loop = self.loop
+        try:
+            tasks = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                loop.run_until_complete(asyncio.wait(tasks, timeout=1.0))
+        except BaseException:  # noqa: BLE001
+            pass
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except BaseException:  # noqa: BLE001
+            pass
+        try:
+            self.executor.shutdown(wait=False, cancel_futures=True)
+        except BaseException:  # noqa: BLE001
+            pass
+        try:
+            loop.close()
+        except BaseException:  # noqa: BLE001
+            pass
+        # jobs scheduled just before the loop ended
+        self.finish_all(why, closed=True)
+
+    def finish_all(self, why, closed=False):
+        with _lock:
+            mine = [(job, entry) for job, entry in _jobs.items() if entry[0] is self]
+            for job, entry in mine:
+                del _jobs[job]
+                _close_unstarted(entry, wrapper_too=closed)
+        for job, _ in mine:
+            if why is None:
+                job.cancelled()
+            else:
+                job.lost(why)
 
     def alive(self):
-        return self.thread.is_alive() and not self.loop.is_closed()
+        return self.thread.is_alive() and not self.ended and not self.loop.is_closed() and not self.stopping
 
-    def schedule(self, coro, job):
-        wrapper = _run_job(coro, job)
+    def responsive(self):
+        sent = self.probe_sent
+        return sent is None or time.monotonic() - sent < PROBE_GRACE
+
+    def probe(self):
+        if self.probe_sent is not None:
+            return
+        self.probe_sent = time.monotonic()
         try:
-            asyncio.run_coroutine_threadsafe(wrapper, self.loop)
-        except BaseException:
-            wrapper.close()
-            coro.close()
-            job.cancelled()
-            raise
+            self.loop.call_soon_threadsafe(self._probe_ok)
+        except RuntimeError:
+            pass
+
+    def _probe_ok(self):
+        self.probe_sent = None
 
     def stop(self, timeout):
+        deadline = time.monotonic() + max(0.0, timeout)
+        self.stopping = True
         loop = self.loop
-        if loop.is_closed():
-            return
         if threading.current_thread() is self.thread:
-            # map2.shutdown() called from a coroutine: can't wait for ourselves
             for task in asyncio.all_tasks(loop):
                 task.cancel()
             loop.stop()
@@ -89,26 +215,27 @@ class Loop:
             for task in tasks:
                 task.cancel()
             if tasks:
-                await asyncio.wait(tasks, timeout=timeout)
+                await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()))
 
         try:
-            asyncio.run_coroutine_threadsafe(cancel_all(), loop).result(timeout + 0.1)
-        except Exception:
+            fut = asyncio.run_coroutine_threadsafe(cancel_all(), loop)
+            try:
+                fut.result(max(0.0, deadline - time.monotonic()))
+            finally:
+                fut.cancel()
+        except Exception:  # noqa: BLE001 - closed loop, timeout: the thread is abandoned below
             pass
         try:
             loop.call_soon_threadsafe(loop.stop)
         except RuntimeError:
             pass
-        self.thread.join(timeout)
-
-
-_lock = threading.Lock()
-_current = None
-_stopped = False
+        self.thread.join(max(0.0, deadline - time.monotonic()))
+        # a loop that didn't stop in time (blocked by a synchronous call) is abandoned
+        self.finish_all(None)
 
 
 def schedule(coro, job):
-    """Schedules coro on the running loop, starting one if needed. Returns False (coro closed) while stopped."""
+    """Runs coro on the loop (starting one if needed). The job always finishes, now or later."""
     global _current
     try:
         with _lock:
@@ -118,16 +245,58 @@ def schedule(coro, job):
                 if _current is None or not _current.alive():
                     _current = Loop()
                 lp = _current
-    except BaseException:
+                if lp.responsive():
+                    _jobs[job] = [lp, None, coro, None]
+    except BaseException as e:  # noqa: BLE001
         coro.close()
-        job.cancelled()
-        raise
+        job.lost(f"map2 couldn't start its asyncio loop ({e!r}); event dropped")
+        return
     if lp is None:
         coro.close()
         job.cancelled()
-        return False
-    lp.schedule(coro, job)
-    return True
+        return
+    if job not in _jobs:
+        coro.close()
+        job.lost(
+            "map2's asyncio loop is blocked (a coroutine made a blocking call such as time.sleep()); event dropped"
+        )
+        return
+    wrapper = _run_job(coro, job)
+    with _lock:
+        entry = _jobs.get(job)
+        if entry is not None:
+            entry[3] = wrapper
+    try:
+        fut = asyncio.run_coroutine_threadsafe(wrapper, lp.loop)
+    except BaseException:  # noqa: BLE001 - the loop closed meanwhile
+        wrapper.close()
+        with _lock:
+            entry = _jobs.pop(job, None)
+            if entry is not None:
+                _close_unstarted(entry)
+        job.lost("map2's asyncio loop stopped; event dropped")
+        return
+    with _lock:
+        entry = _jobs.get(job)
+        if entry is not None:
+            entry[1] = fut
+
+
+def timed_out(job):
+    """The node stopped waiting for job: cancel its coroutine and check whether the loop is blocked."""
+    with _lock:
+        entry = _jobs.pop(job, None)
+        if entry is not None:
+            _close_unstarted(entry)
+    if entry is None:
+        return
+    lp, fut = entry[0], entry[1]
+    if fut is not None:
+        try:
+            fut.cancel()
+        except Exception:  # noqa: BLE001
+            pass
+    lp.probe()
 
 
 def stop(timeout):
@@ -159,7 +328,8 @@ fn module(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
         .map(|m| m.bind(py))
 }
 
-/// Marks the loop thread as a map2 thread (see [`crate::user_code`]): map2 calls made there never wait.
+/// Marks the loop thread and its executor threads as map2 threads (see [`crate::user_code`]): map2 calls made there
+/// never wait.
 #[pyfunction]
 fn _mark_thread() {
     crate::user_code::mark_map2_thread();
@@ -175,64 +345,130 @@ pub fn is_coroutine(obj: &Bound<PyAny>) -> PyResult<bool> {
     f.bind(py).call1((obj,))?.is_truthy()
 }
 
-/// Schedules `coro` on the loop. The receiver yields the parsed return value once it finished (`Nothing` if it
-/// raised, returned an invalid value or was cancelled); `None` if the loop is stopped (shutdown) and the coroutine
-/// was closed without running. The coroutine holds an in-flight token until it finishes.
+/// A coroutine scheduled on the loop; await it with [`await_result`].
+pub struct Pending {
+    rx: oneshot::Receiver<CallbackReturn>,
+    job: Py<AsyncJob>,
+}
+
+/// Schedules `coro` on the loop. The job always finishes (possibly right away, e.g. while the loop is stopped);
+/// the coroutine holds an in-flight token until then.
 pub fn schedule(
     py: Python,
     coro: &Bound<PyAny>,
     info: &CallInfo,
     transformer: &Arc<XKBTransformer>,
-) -> PyResult<Option<oneshot::Receiver<CallbackReturn>>> {
+) -> PyResult<Pending> {
     let (tx, rx) = oneshot::channel();
     let job = Py::new(
         py,
         AsyncJob {
             token: Mutex::new(Some(Token::new())),
             tx: Mutex::new(Some(tx)),
+            started: AtomicBool::new(false),
             info: info.clone(),
             transformer: transformer.clone(),
         },
     )?;
-    let scheduled = module(py)?.call_method1("schedule", (coro, job))?.is_truthy()?;
-    Ok(scheduled.then_some(rx))
+    if let Err(err) = module(py).and_then(|m| m.call_method1("schedule", (coro, job.clone_ref(py)))) {
+        let _ = coro.call_method0("close");
+        job.borrow(py).lost(py, &format!("failed to schedule the coroutine: {err}"));
+    }
+    Ok(Pending { rx, job })
 }
 
-/// Stops the loop: cancels pending coroutines, waits for them and the thread (each bounded by `timeout`).
-/// Called by map2's shutdown; coroutines are refused until [`resume`].
-pub fn stop(py: Python, timeout: Duration) {
-    if let Err(err) = module(py).and_then(|m| m.call_method1("stop", (timeout.as_secs_f64(),))) {
-        crate::logging::log_exception(py, "failed to stop the asyncio loop of async callbacks", &err);
+/// Waits (without the GIL) for the coroutine's result, at most [`timeout`]. On timeout the coroutine is cancelled,
+/// an error is reported and the event is dropped.
+pub async fn await_result(pending: Pending) -> CallbackReturn {
+    let limit = timeout();
+    let Pending { rx, job } = pending;
+    match tokio::time::timeout(limit, rx).await {
+        // a dropped sender (the job went away) counts as "nothing"
+        Ok(r) => r.unwrap_or_default(),
+        Err(_) => {
+            // the node goes on right away; cancelling and reporting need the GIL: not on a runtime worker
+            let token = Token::new();
+            tokio::task::spawn_blocking(move || {
+                Python::with_gil(|py| {
+                    let started = job.borrow(py).started.load(Ordering::SeqCst);
+                    let why = if started {
+                        format!(
+                            "async callback still running after {:.1} s: cancelled, event dropped (a node handles \
+                             nothing else while it awaits a coroutine; start long work with asyncio.create_task())",
+                            limit.as_secs_f64()
+                        )
+                    } else {
+                        format!(
+                            "async callback didn't start within {:.1} s (map2's asyncio loop is blocked): event \
+                             dropped",
+                            limit.as_secs_f64()
+                        )
+                    };
+                    // claim the job (report) before cancelling: the cancellation would finish it silently
+                    job.borrow(py).lost(py, &why);
+                    if let Ok(m) = module(py) {
+                        let _ = m.call_method1("timed_out", (job.clone_ref(py),));
+                    }
+                });
+                drop(token);
+            });
+            CallbackReturn::Nothing
+        }
     }
 }
 
-/// Lets the next coroutine start a new loop (end of shutdown).
+/// Stops the loop: cancels pending coroutines and waits for them and the thread, all within `timeout`. Called by
+/// map2's shutdown and at the end of a testing session; coroutines are refused until [`resume`]. A
+/// `KeyboardInterrupt` while waiting is returned.
+pub fn stop(py: Python, timeout: Duration) -> PyResult<()> {
+    match module(py).and_then(|m| m.call_method1("stop", (timeout.as_secs_f64(),))) {
+        Ok(_) => Ok(()),
+        Err(err) if err.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py) => Err(err),
+        Err(err) => {
+            crate::logging::log_exception(py, "failed to stop the asyncio loop of async callbacks", &err);
+            Ok(())
+        }
+    }
+}
+
+/// Lets the next coroutine start a new loop.
 pub fn resume(py: Python) {
     let _ = module(py).and_then(|m| m.call_method0("resume"));
 }
 
 /// One scheduled coroutine: hands its parsed return value to the waiting node and releases its in-flight token.
+/// Finishes once; later calls do nothing.
 #[pyclass(module = "map2", name = "_AsyncCallbackJob")]
 pub struct AsyncJob {
     token: Mutex<Option<Token>>,
     tx: Mutex<Option<oneshot::Sender<CallbackReturn>>>,
+    started: AtomicBool,
     info: CallInfo,
     transformer: Arc<XKBTransformer>,
 }
 
 impl AsyncJob {
-    fn finish(&self, ret: CallbackReturn) {
-        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(ret);
-        }
+    /// Claims the job: only the first caller gets the sender (and must call [`Self::send`]).
+    fn claim(&self) -> Option<oneshot::Sender<CallbackReturn>> {
+        self.tx.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn send(&self, tx: oneshot::Sender<CallbackReturn>, ret: CallbackReturn) {
+        let _ = tx.send(ret);
         // after the send: the node's own token covers what it does with the result
-        drop(self.token.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let token = self.token.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(token);
     }
 }
 
 #[pymethods]
 impl AsyncJob {
+    fn started(&self) {
+        self.started.store(true, Ordering::SeqCst);
+    }
+
     fn done(&self, py: Python, result: &Bound<PyAny>) {
+        let Some(tx) = self.claim() else { return };
         let ret = match super::callback::parse_return(py, result.clone().unbind(), &self.transformer) {
             Ok(r) => r,
             Err(err) => {
@@ -240,15 +476,25 @@ impl AsyncJob {
                 CallbackReturn::Nothing
             }
         };
-        self.finish(ret);
+        self.send(tx, ret);
     }
 
     fn failed(&self, py: Python, exc: &Bound<PyAny>) {
+        let Some(tx) = self.claim() else { return };
         super::callback::report_error(py, PyErr::from_value(exc.clone()), &self.info);
-        self.finish(CallbackReturn::Nothing);
+        self.send(tx, CallbackReturn::Nothing);
     }
 
     fn cancelled(&self) {
-        self.finish(CallbackReturn::Nothing);
+        if let Some(tx) = self.claim() {
+            self.send(tx, CallbackReturn::Nothing);
+        }
+    }
+
+    /// The coroutine won't produce a result (loop stopped or blocked, node timed out): reported as an error.
+    fn lost(&self, py: Python, why: &str) {
+        let Some(tx) = self.claim() else { return };
+        super::callback::report_error(py, pyo3::exceptions::PyRuntimeError::new_err(why.to_string()), &self.info);
+        self.send(tx, CallbackReturn::Nothing);
     }
 }
