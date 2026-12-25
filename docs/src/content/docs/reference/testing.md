@@ -449,7 +449,7 @@ A background error that isn't a Python exception (e.g. a callback returned an in
 ### `SettleTimeout`
 
 ```py
-class SettleTimeout(Exception)
+class SettleTimeout(map2.Timeout)
 ```
 
 `settle()` did not reach quiescence before its timeout (a callback is blocked, or work is stuck).

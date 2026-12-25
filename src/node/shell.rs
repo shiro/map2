@@ -149,9 +149,10 @@ impl<M: MappingTable> NodeShared<M> {
     }
 
     /// Sends a control message in-band. With `wait`, blocks (GIL released, signal handlers running) until the node
-    /// processed it or `timeout` expired; returns false on timeout. Never waits from user code (callbacks) or a map2
-    /// thread: the message is queued in order and true is returned (see [`crate::user_code`]).
-    pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64) -> PyResult<bool> {
+    /// processed it, raising `map2.Timeout` ("<kind> '<name>' didn't finish <call> within ...") if `timeout` expired.
+    /// Never waits from user code (callbacks) or a map2 thread: the message is queued in order and it returns (see
+    /// [`crate::user_code`]).
+    pub fn control(&self, py: Python, c: Control, wait: bool, timeout: f64, kind: &str, call: &str) -> PyResult<()> {
         let (reply, rx) = if wait && crate::user_code::may_wait() {
             let (tx, rx) = std::sync::mpsc::channel();
             (Some(tx), Some(rx))
@@ -164,9 +165,16 @@ impl<M: MappingTable> NodeShared<M> {
         match rx {
             Some(rx) => {
                 let timeout = Duration::from_secs_f64(timeout.max(0.0));
-                Ok(crate::user_code::wait_recv(py, rx, timeout)?.is_some())
+                match crate::user_code::wait_recv(py, rx, timeout)? {
+                    Some(()) => Ok(()),
+                    None => Err(crate::user_code::timed_out(
+                        &format!("{kind} '{}'", self.name),
+                        call,
+                        timeout.as_secs_f64(),
+                    )),
+                }
             }
-            None => Ok(true),
+            None => Ok(()),
         }
     }
 
@@ -262,17 +270,17 @@ pub fn register_node(target: Weak<dyn ControlTarget>) {
 }
 
 /// `map2.reset_all(timeout=1.0)`: `reset()` on every live node (mappers first, writers last) and wait for them.
-/// Returns False if some node didn't finish within `timeout`. From user code (callbacks) every reset is queued in
-/// order without waiting and True is returned: a node gets the releases of the nodes before it after its own reset,
+/// Raises `map2.Timeout` if some node didn't finish within `timeout`. From user code (callbacks) every reset is
+/// queued in order without waiting and it returns None: a node gets the releases of the nodes before it after its own reset,
 /// which ignores them (the keys were held on its input when it reset), so the end state is the same.
 #[pyfunction]
 #[pyo3(signature = (timeout = 1.0))]
-pub fn reset_all(py: Python, timeout: f64) -> PyResult<bool> {
+pub fn reset_all(py: Python, timeout: f64) -> PyResult<()> {
     let mut targets: Vec<Arc<dyn ControlTarget>> = lock(&REGISTRY).iter().filter_map(|w| w.upgrade()).collect();
     targets.sort_by_key(|t| t.order());
     let can_wait = crate::user_code::may_wait();
     let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
-    let mut ok = true;
+    let mut stuck: Option<String> = None;
     // nodes are reset in order; each one is waited for before the next so writers see the releases first
     for t in targets {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -280,9 +288,14 @@ pub fn reset_all(py: Python, timeout: f64) -> PyResult<bool> {
             continue;
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        ok &= crate::user_code::wait_recv(py, rx, left)?.is_some();
+        if crate::user_code::wait_recv(py, rx, left)?.is_none() && stuck.is_none() {
+            stuck = Some(t.name());
+        }
     }
-    Ok(ok)
+    match stuck {
+        Some(name) => Err(crate::user_code::timed_out(&format!("'{name}'"), "reset() (map2.reset_all())", timeout)),
+        None => Ok(()),
+    }
 }
 
 /// Registers module-level functions of the node layer (`reset_all`).
@@ -493,7 +506,7 @@ macro_rules! node_pymethods {
                 let seq = parse_key_sequence(val, Some(&self.link.transformer))
                     .map_err($crate::node::callback::parse_anyhow_to_py)?
                     .to_key_actions_with_mods();
-                self.link.control(py, $crate::node::state::Control::EmitSeq(seq), false, 0.0)?;
+                self.link.control(py, $crate::node::state::Control::EmitSeq(seq), false, 0.0, "", "")?;
                 Ok(())
             }
 
@@ -529,47 +542,50 @@ macro_rules! node_pymethods {
 
             /// Release every key this node holds downstream, ignore keys currently held on the input until they
             /// are pressed again, and clear transient state (text buffer, pending chord, pending tap). Mappings are
-            /// kept (see `clear_mappings()`). Returns False if `wait` timed out. Never waits in a callback: the reset
-            /// is queued in order.
+            /// kept (see `clear_mappings()`). Raises `map2.Timeout` if waiting timed out. Never waits in a callback: the
+            /// reset is queued in order.
             #[pyo3(signature = (*, wait = true, timeout = 1.0))]
-            pub fn reset(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
-                self.link.control(py, $crate::node::state::Control::Reset, wait, timeout)
+            pub fn reset(&self, py: Python, wait: bool, timeout: f64) -> PyResult<()> {
+                self.link.control(py, $crate::node::state::Control::Reset, wait, timeout, stringify!($ty), "reset()")
             }
 
             /// Release every key this node holds downstream and ignore keys currently held on the input until they
             /// are pressed again. Mappings and buffers are kept. Never waits in a callback.
             #[pyo3(signature = (*, wait = true, timeout = 1.0))]
-            pub fn release_all(&self, py: Python, wait: bool, timeout: f64) -> PyResult<bool> {
-                self.link.control(py, $crate::node::state::Control::ReleaseAll, wait, timeout)
+            pub fn release_all(&self, py: Python, wait: bool, timeout: f64) -> PyResult<()> {
+                self.link.control(py, $crate::node::state::Control::ReleaseAll, wait, timeout, stringify!($ty), "release_all()")
             }
 
             /// Hold `key` on the output side (single-key syntax, modifier flags allowed: `"^c"`). Tracked, so
             /// `reset()` releases it.
             pub fn press(&self, py: Python, key: &str) -> PyResult<()> {
                 let (key, mods) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
-                self.link.control(py, $crate::node::state::Control::Press(key, mods), false, 0.0)?;
+                self.link.control(py, $crate::node::state::Control::Press(key, mods), false, 0.0, "", "")?;
                 Ok(())
             }
 
             /// Drop a hold taken with `press()`. Keys also held by an active mapping stay down.
             pub fn release(&self, py: Python, key: &str) -> PyResult<()> {
                 let (key, _) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
-                self.link.control(py, $crate::node::state::Control::Release(key), false, 0.0)?;
+                self.link.control(py, $crate::node::state::Control::Release(key), false, 0.0, "", "")?;
                 Ok(())
             }
 
             /// Tap `key` (with modifier flags) on the output side.
             pub fn tap(&self, py: Python, key: &str) -> PyResult<()> {
                 let (key, mods) = $crate::node::shell::parse_press_key(key, &self.link.transformer)?;
-                self.link.control(py, $crate::node::state::Control::Tap(key, mods), false, 0.0)?;
+                self.link.control(py, $crate::node::state::Control::Tap(key, mods), false, 0.0, "", "")?;
                 Ok(())
             }
 
-            /// Block until every event queued to this node before the call has been processed. Returns False on
-            /// timeout. In a callback it returns True at once (waiting there could deadlock).
+            /// Block until every event queued to this node before the call has been processed. Raises
+            /// `map2.Timeout` on timeout, and `RuntimeError` in a callback (waiting there could deadlock).
             #[pyo3(signature = (timeout = 1.0))]
-            pub fn sync(&self, py: Python, timeout: f64) -> PyResult<bool> {
-                self.link.control(py, $crate::node::state::Control::Sync, true, timeout)
+            pub fn sync(&self, py: Python, timeout: f64) -> PyResult<()> {
+                if !$crate::user_code::may_wait() {
+                    return Err($crate::user_code::cannot_wait_here("sync()"));
+                }
+                self.link.control(py, $crate::node::state::Control::Sync, true, timeout, stringify!($ty), "sync()")
             }
 
             /// Remove all mappings and handlers. Keys held right now still release correctly.

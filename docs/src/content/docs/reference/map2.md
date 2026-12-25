@@ -39,7 +39,7 @@ def shutdown(timeout: float = 1.0) -> None
 def on_shutdown(callback: F) -> F
 def session(*, timeout: float = 1.0) -> Session
 def on_error(handler: ErrorHandler | None) -> ErrorHandler | None
-def reset_all(timeout: float = 1.0) -> bool
+def reset_all(timeout: float = 1.0) -> None
 ```
 
 ## Functions
@@ -256,7 +256,12 @@ map2.on_error(report)
 ### `reset_all(timeout=1.0)`
 
 Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout10) on every live node (mappers first,
-writers last) and waits for them. Returns `False` if some node didn't finish within `timeout`.
+writers last) and waits for them. Returns `None`. In a callback the resets are queued in order and the call returns
+at once.
+
+Raises:
+
+- `Timeout`: some node didn't finish within `timeout` seconds.
 
 ```python
 import map2

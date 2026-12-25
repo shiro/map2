@@ -42,6 +42,7 @@ except map2.ParseError as e:
 | [`DeviceDisconnected`](#devicedisconnected) | `DeviceError` |
 | [`BackendUnavailable`](#backendunavailable) | `Error`, `RuntimeError` |
 | [`NodeClosed`](#nodeclosed) | `Error`, `RuntimeError` |
+| [`Timeout`](#timeout) | `Error`, `TimeoutError` |
 
 ## `Error`
 
@@ -173,3 +174,27 @@ try:
 except map2.NodeClosed:
     print("writer is closed")
 ```
+
+## `Timeout`
+
+```py
+class Timeout(Error, TimeoutError)
+```
+
+A call that waits for map2 didn't finish within its `timeout`. Raised by `reset()`, `release_all()`
+and `sync()` of the nodes, [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout10), and
+`Writer.flush()` / `Writer.release_all()`. The message names the node and the call. The work is still
+queued, so it may finish a moment later. `map2.testing.SettleTimeout` is a subclass.
+
+```python
+import map2
+
+mapper = map2.Mapper(name="nav")
+try:
+    mapper.sync(timeout=0.5)
+except map2.Timeout as e:
+    print(e)   # Mapper 'nav' didn't finish sync() within 0.5 s
+```
+
+In a callback these calls never wait, so they don't raise `Timeout`: `reset()` and `release_all()` are
+queued and return, and `sync()` and `flush()` raise `RuntimeError`.

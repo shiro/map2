@@ -367,22 +367,24 @@ cleared. Mappings are kept (see [`clear_mappings()`](#clear_mappings)). Doesn't 
 this node's own callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout10) resets every
 node.
 
-Returns `False` if `wait` timed out.
+Returns `None`. In a callback the reset is queued in order and the call returns at once.
 
 Raises:
 
 - `NodeClosed`: the node's queue is closed.
+- `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
 
 ### `release_all(*, wait=True, timeout=1.0)`
 
 Releases every key this node holds downstream and ignores keys currently held on the input until they
 are pressed again. Mappings and buffers are kept.
 
-Returns `False` if `wait` timed out.
+Returns `None`. In a callback it is queued in order and returns at once.
 
 Raises:
 
 - `NodeClosed`: the node's queue is closed.
+- `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
 
 ### `press(key)`
 
@@ -426,12 +428,13 @@ mapper.tap("^c")             # ctrl+c
 
 ### `sync(timeout=1.0)`
 
-Blocks until every event queued to this node before the call has been processed. Returns `False` on
-timeout.
+Blocks until every event queued to this node before the call has been processed. Returns `None`.
 
 Raises:
 
 - `NodeClosed`: the node's queue is closed.
+- `Timeout`: the node didn't finish within `timeout` seconds.
+- `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
 ## Routing methods
 

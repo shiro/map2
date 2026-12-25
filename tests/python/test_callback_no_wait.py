@@ -3,7 +3,8 @@
 For every kind of code map2 calls (mapping callbacks, hotplug callbacks, window callbacks, device filters,
 on_shutdown hooks, the on_error handler, logging handlers), every call that waits outside a callback is made from
 inside it with a large timeout. Each call must return well before any timeout, and its effects must show up in
-order once the callback returned. Calls that only make sense when they can wait (settle(), map2.wait()) raise.
+order once the callback returned. Calls that do something return None. Calls that only wait (sync(), Writer.flush(),
+settle(), map2.wait()) raise RuntimeError.
 """
 
 import errno
@@ -18,10 +19,11 @@ from map2 import testing as t
 BIG = 30.0  # timeouts passed to the calls: a call that waits for it fails the test by a mile
 PROMPT = 0.5  # every call must return within this (seconds)
 
-RETURNS_TRUE = {
-    "m.release_all", "m.sync", "m.reset", "m2.release_all", "m2.sync", "m2.reset", "self.sync", "self.reset",
-    "self.release_all", "w2.release_all", "w2.flush", "w.flush", "reset_all",
+RETURNS_NONE = {
+    "m.release_all", "m.reset", "m2.release_all", "m2.reset", "self.reset", "self.release_all", "w2.release_all",
+    "reset_all",
 }
+ONLY_WAIT = {"settle", "wait", "m.sync", "m2.sync", "self.sync", "w2.flush", "w.flush", "a->b.sync", "a->a.sync", "b->a.sync", "b->b.sync"}
 
 
 class Calls:
@@ -44,13 +46,12 @@ class Calls:
         slow = [(n, round(s, 3)) for n, s, _, _ in self.log if s >= PROMPT]
         assert not slow, f"calls waited in a callback: {slow}"
         by_name = {n: (r, e) for n, _, r, e in self.log}
-        for name in ("settle", "wait"):
-            if name in by_name:
-                _, err = by_name[name]
-                assert isinstance(err, RuntimeError) and "callback" in str(err), (name, err)
-        unexpected = [(n, e) for n, _, _, e in self.log if e is not None and n not in ("settle", "wait")]
+        for name in ONLY_WAIT & by_name.keys():
+            _, err = by_name[name]
+            assert isinstance(err, RuntimeError) and "callback" in str(err), (name, err)
+        unexpected = [(n, e) for n, _, _, e in self.log if e is not None and n not in ONLY_WAIT]
         assert not unexpected, unexpected
-        wrong = [(n, r) for n, _, r, _ in self.log if n in RETURNS_TRUE and r is not True]
+        wrong = [(n, r) for n, _, r, _ in self.log if n in RETURNS_NONE and r is not None]
         assert not wrong, wrong
 
 

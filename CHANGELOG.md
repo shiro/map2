@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `on_error` handler), calls that normally wait (`sync()`, `reset()`, `release_all()`,
   `Writer.flush()`, `Device.grab()`, `Reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...)
   are queued in order and return at once. For example, `device.grab()` in `Reader.on_connect` used
-  to block for 2 s and then fail. `map2.wait()` and `map2.testing.settle()` raise `RuntimeError` in
-  a callback.
+  to block for 2 s and then fail. `sync()`, `Writer.flush()`, `map2.wait()` and
+  `map2.testing.settle()` only wait, so they raise `RuntimeError` in a callback.
 
 ## [3.0.0] - 2026-12-25
 
@@ -60,6 +60,11 @@ These changes can break 2.x scripts:
 - `Writer(name=...)` is the node's own name, as on every node; the virtual device's name is
   `device_name=` (in 2.x `name=` named the device).
 - Diagnostics go through Python's `logging` module (logger `"map2"`) instead of being printed.
+- Calls that wait for map2 raise the new `map2.Timeout` (a `map2.Error` and a `TimeoutError`) when
+  they time out, and return `None`. They used to return `False` on timeout and `True` otherwise, so
+  `if not mapper.sync(): ...` must become `try`/`except map2.Timeout`. Affected: `reset()`,
+  `release_all()` and `sync()` of every node, `map2.reset_all()`, `Writer.flush()` and
+  `Writer.release_all()`. `map2.testing.SettleTimeout` is now a `map2.Timeout`.
 
 ### Added
 

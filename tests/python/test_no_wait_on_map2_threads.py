@@ -1,8 +1,8 @@
 """Nothing waits for map2 on a thread map2 owns, also outside callbacks.
 
 User code can run on a map2 thread outside any callback: a value a callback returned is finalized after it
-returned, the cyclic GC runs finalizers on whichever thread allocates. Such code must not wait for map2 (settle()
-and map2.wait() raise, close()/sync() don't wait). Waits on the user's threads stay interruptible by Ctrl+C, and a
+returned, the cyclic GC runs finalizers on whichever thread allocates. Such code must not wait for map2 (settle(),
+map2.wait() and sync() raise RuntimeError, close() doesn't wait). Waits on the user's threads stay interruptible by Ctrl+C, and a
 callback that blocks on its own is reported. Every test measures wall time and has a hard timeout.
 """
 
@@ -160,7 +160,7 @@ def test_weakref_callback_run_by_the_shutdown_thread_never_waits():
     assert ref() is None
     for name, res, took, on_main in seen:
         assert not on_main and took < PROMPT, (name, res, took)
-        if name in ("settle", "wait"):
+        if name in ("settle", "wait", "sync"):
             assert isinstance(res, RuntimeError), (name, res)
 
 

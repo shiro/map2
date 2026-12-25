@@ -189,8 +189,12 @@ mapper.map("f9", gaming_mode)
 
 Calls that normally wait for map2 to finish something (`sync()`, `reset()`, `release_all()`,
 `writer.flush()`, `device.grab()`, `reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...)
-don't wait when you make them in a callback. They are applied in order and return right away.
+don't wait when you make them in a callback. They are applied in order and return `None` right away.
 Waiting there could freeze map2: the thing you would wait for may be busy running your callback.
+
+Calls that only wait and do nothing else (`sync()` and `writer.flush()`) can't do that, so they raise
+`RuntimeError` in a callback. Don't call them there; the calls you make are applied in order anyway.
+`map2.wait()` and `map2.testing.settle()` raise it too.
 
 ```python
 import map2
@@ -204,7 +208,7 @@ def on_connect(device):
     device.grab()          # returns at once; the device is grabbed before its first event
     mapper.reset()         # queued, runs before the next event that reaches the mapper
     writer.send("{f13}")
-    writer.flush()         # returns at once; f13 is still written in order
+    # writer.flush() would raise RuntimeError here; f13 is written in order anyway
 
 reader.on_connect(on_connect)
 ```
@@ -212,7 +216,6 @@ reader.on_connect(on_connect)
 This holds for every function map2 calls: key, axis, chord and text callbacks, `on_connect` and
 `on_disconnect`, window callbacks, device filters, `on_shutdown` hooks and the `on_error` handler.
 It also holds for any other code that runs on one of map2's threads, such as a `__del__` method.
-`map2.wait()` and `map2.testing.settle()` make no sense there and raise `RuntimeError`.
 
 Inside a callback, the node's [state](/map2/guides/state-and-control/) describes things as they
 were before the current event: `mapper.pressed_keys` doesn't contain the key that is being pressed

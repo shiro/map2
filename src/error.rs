@@ -9,7 +9,8 @@
 //! │   ├── map2.DeviceBusy
 //! │   └── map2.DeviceDisconnected
 //! ├── map2.BackendUnavailable(Error, RuntimeError)
-//! └── map2.NodeClosed(Error, RuntimeError)
+//! ├── map2.NodeClosed(Error, RuntimeError)
+//! └── map2.Timeout(Error, TimeoutError)
 //! ```
 //!
 //! pyo3's `create_exception!` supports a single base only, so the classes are defined in Python
@@ -87,8 +88,12 @@ class NodeClosed(Error, RuntimeError):
     """The node was used after close() or map2 shutdown."""
 
 
+class Timeout(Error, TimeoutError):
+    """A call that waits for map2 (``reset()``, ``sync()``, ``flush()``, ...) didn't finish within its timeout."""
+
+
 for _cls in (Error, ParseError, DeviceError, DeviceNotFound, DevicePermissionError, DeviceBusy,
-             DeviceDisconnected, BackendUnavailable, NodeClosed):
+             DeviceDisconnected, BackendUnavailable, NodeClosed, Timeout):
     _cls.__module__ = "map2"
 del _cls
 "#;
@@ -105,10 +110,11 @@ pub enum Map2Exc {
     DeviceDisconnected,
     BackendUnavailable,
     NodeClosed,
+    Timeout,
 }
 
 impl Map2Exc {
-    pub const ALL: [Map2Exc; 9] = [
+    pub const ALL: [Map2Exc; 10] = [
         Map2Exc::Error,
         Map2Exc::ParseError,
         Map2Exc::DeviceError,
@@ -118,6 +124,7 @@ impl Map2Exc {
         Map2Exc::DeviceDisconnected,
         Map2Exc::BackendUnavailable,
         Map2Exc::NodeClosed,
+        Map2Exc::Timeout,
     ];
 
     pub fn name(self) -> &'static str {
@@ -131,6 +138,7 @@ impl Map2Exc {
             Map2Exc::DeviceDisconnected => "DeviceDisconnected",
             Map2Exc::BackendUnavailable => "BackendUnavailable",
             Map2Exc::NodeClosed => "NodeClosed",
+            Map2Exc::Timeout => "Timeout",
         }
     }
 
@@ -277,6 +285,11 @@ pub fn device_err_from_anyhow(path: &Path, err: &anyhow::Error) -> PyErr {
 /// `map2.NodeClosed`: "<what> is closed".
 pub fn node_closed(what: impl std::fmt::Display) -> PyErr {
     map2_err(Map2Exc::NodeClosed, format!("{what} is closed"))
+}
+
+/// `map2.Timeout(message)`.
+pub fn timeout_err(message: impl Into<String>) -> PyErr {
+    map2_err(Map2Exc::Timeout, message)
 }
 
 /// `map2.BackendUnavailable(message)`.

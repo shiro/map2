@@ -51,6 +51,7 @@ __all__ = [
     "Reader",
     "Session",
     "TextMapper",
+    "Timeout",
     "VirtualWriter",
     "Watcher",
     "Window",
@@ -281,6 +282,14 @@ class BackendUnavailable(Error, RuntimeError):
     when input devices can't be listed.
     """
 
+class Timeout(Error, TimeoutError):
+    """A call that waits for map2 didn't finish within its ``timeout``.
+
+    Raised by ``reset()``, ``release_all()``, ``sync()``, :func:`reset_all` and ``Writer.flush()`` /
+    ``Writer.release_all()``. The message names the node and the call, e.g.
+    ``Mapper 'nav' didn't finish reset() within 1.0 s``. The work is still queued and may finish later.
+    """
+
 class NodeClosed(Error, RuntimeError):
     """The node was used after close() or map2 shutdown.
 
@@ -417,13 +426,13 @@ def on_error(handler: ErrorHandler | None) -> ErrorHandler | None:
         TypeError: ``handler`` is neither callable nor None.
     """
 
-def reset_all(timeout: float = 1.0) -> bool:
+def reset_all(timeout: float = 1.0) -> None:
     """``reset()`` on every live node (mappers first, writers last) and wait for them.
 
-    In a callback the resets are queued in order and it returns True at once.
+    In a callback the resets are queued in order and it returns at once.
 
-    Returns:
-        False if some node didn't finish within ``timeout``.
+    Raises:
+        Timeout: Some node didn't finish within ``timeout`` seconds.
     """
 
 @final
@@ -974,29 +983,25 @@ class _MapperBase:
             ParseError: Unknown key name.
             ValueError: ``side`` is not "input" or "output".
         """
-    def reset(self, *, wait: bool = True, timeout: float = 1.0) -> bool:
+    def reset(self, *, wait: bool = True, timeout: float = 1.0) -> None:
         """Release every key this node holds downstream and clear transient state.
 
         Keys currently held on the input are ignored until they are pressed again, and the text
         buffer, pending chord and pending tap are cleared. Mappings are kept (see
-        ``clear_mappings()``). Never waits in a callback: the reset is queued in order.
-
-        Returns:
-            False if ``wait`` timed out.
+        ``clear_mappings()``). Never waits in a callback: the reset is queued in order and it returns at once.
 
         Raises:
             NodeClosed: The node's queue is closed.
+            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
         """
-    def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> bool:
+    def release_all(self, *, wait: bool = True, timeout: float = 1.0) -> None:
         """Release every key this node holds downstream and ignore keys currently held on the input until they are pressed again.
 
-        Mappings and buffers are kept. Never waits in a callback.
-
-        Returns:
-            False if ``wait`` timed out.
+        Mappings and buffers are kept. Never waits in a callback: it is queued in order and returns at once.
 
         Raises:
             NodeClosed: The node's queue is closed.
+            Timeout: ``wait`` is true and the node didn't finish within ``timeout`` seconds.
         """
     def press(self, key: str) -> None:
         """Hold ``key`` on the output side (single-key syntax, modifier flags allowed: ``"^c"``).
@@ -1021,16 +1026,13 @@ class _MapperBase:
             ParseError: ``key`` is not a single key (with optional modifier flags).
             NodeClosed: The node's queue is closed.
         """
-    def sync(self, timeout: float = 1.0) -> bool:
+    def sync(self, timeout: float = 1.0) -> None:
         """Block until every event queued to this node before the call has been processed.
-
-        In a callback it returns True at once.
-
-        Returns:
-            False on timeout.
 
         Raises:
             NodeClosed: The node's queue is closed.
+            Timeout: The node didn't finish within ``timeout`` seconds.
+            RuntimeError: Called in a callback or on a map2 thread, where it can't wait.
         """
     def clear_mappings(self) -> None:
         """Remove all mappings and handlers. Keys held right now still release correctly."""
@@ -1398,23 +1400,22 @@ class Writer:
             ParseError: Invalid key sequence.
             NodeClosed: The writer was closed.
         """
-    def release_all(self, timeout: float = 1.0) -> bool:
+    def release_all(self, timeout: float = 1.0) -> None:
         """Releases every key this writer holds (after the events already queued).
 
-        Returns once the releases are written (True), or False after ``timeout`` seconds. In a callback
-        it returns True at once.
+        Returns once the releases are written. In a callback it queues the releases and returns at once.
 
         Raises:
             NodeClosed: The writer was closed.
+            Timeout: The releases weren't written within ``timeout`` seconds.
         """
-    def flush(self, timeout: float = 1.0) -> bool:
-        """Waits until every event queued so far is written. In a callback it returns True at once.
-
-        Returns:
-            False on timeout.
+    def flush(self, timeout: float = 1.0) -> None:
+        """Waits until every event queued so far is written.
 
         Raises:
             NodeClosed: The writer was closed.
+            Timeout: The events weren't written within ``timeout`` seconds.
+            RuntimeError: Called in a callback or on a map2 thread, where it can't wait.
         """
     def close(self, timeout: float = 1.0) -> None:
         """Writes what is queued, releases every held key and destroys the virtual device.

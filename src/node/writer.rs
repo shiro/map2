@@ -375,21 +375,25 @@ impl Writer {
         self.shared.tx.send(msg).map_err(|_| crate::error::node_closed(format!("Writer '{}'", self.shared.name)))
     }
 
-    /// Enqueues `msg` (which carries the ack sender) and waits for the ack. From user code (callbacks) it doesn't
-    /// wait and returns true (see [`crate::user_code`]).
+    /// Enqueues `msg` (which carries the ack sender) and waits for the ack, raising `map2.Timeout` if it doesn't
+    /// come in time. From user code (callbacks) it doesn't wait and returns (see [`crate::user_code`]).
     fn request(
         &self,
         py: Python,
         timeout: f64,
+        call: &str,
         make: impl FnOnce(std_mpsc::Sender<()>) -> WriterMsg,
-    ) -> PyResult<bool> {
+    ) -> PyResult<()> {
         let (ack_tx, ack_rx) = std_mpsc::channel();
         self.enqueue(make(ack_tx))?;
         if !crate::user_code::may_wait() {
-            return Ok(true);
+            return Ok(());
         }
-        let timeout = Duration::from_secs_f64(timeout.max(0.0));
-        Ok(crate::user_code::wait_recv(py, ack_rx, timeout)?.is_some())
+        let secs = timeout.max(0.0);
+        match crate::user_code::wait_recv(py, ack_rx, Duration::from_secs_f64(secs))? {
+            Some(()) => Ok(()),
+            None => Err(crate::user_code::timed_out(&format!("Writer '{}'", self.shared.name), call, secs)),
+        }
     }
 }
 
@@ -542,18 +546,22 @@ impl Writer {
     }
 
     /// Releases every key this writer holds (after the events already queued). Returns once
-    /// the releases are written, or after `timeout` seconds. In a callback it returns at once.
+    /// the releases are written; raises `map2.Timeout` after `timeout` seconds. In a callback it queues the
+    /// releases and returns at once.
     #[pyo3(signature = (timeout=1.0))]
-    pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<bool> {
+    pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<()> {
         self.enqueue(WriterMsg::ReleaseAll)?;
-        self.request(py, timeout, WriterMsg::Flush)
+        self.request(py, timeout, "release_all()", WriterMsg::Flush)
     }
 
-    /// Waits until every event queued so far is written. Returns `False` on timeout. In a
-    /// callback it returns `True` at once.
+    /// Waits until every event queued so far is written. Raises `map2.Timeout` on timeout and
+    /// `RuntimeError` in a callback (it only waits).
     #[pyo3(signature = (timeout=1.0))]
-    pub fn flush(&self, py: Python, timeout: f64) -> PyResult<bool> {
-        self.request(py, timeout, WriterMsg::Flush)
+    pub fn flush(&self, py: Python, timeout: f64) -> PyResult<()> {
+        if !crate::user_code::may_wait() {
+            return Err(crate::user_code::cannot_wait_here("flush()"));
+        }
+        self.request(py, timeout, "flush()", WriterMsg::Flush)
     }
 
     /// Writes what is queued, releases every held key and destroys the virtual device.
@@ -563,7 +571,7 @@ impl Writer {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let _ = self.request(py, timeout, |ack| WriterMsg::Close(Some(ack)));
+        let _ = self.request(py, timeout, "close()", |ack| WriterMsg::Close(Some(ack)));
         self.shared.closed.store(true, Ordering::SeqCst);
         Ok(())
     }

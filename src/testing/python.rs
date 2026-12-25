@@ -18,12 +18,25 @@ pyo3::create_exception!(
     "A background error that isn't a Python exception (e.g. a callback returned an invalid value). Raised by \
      settle()/advance(); Python exceptions raised by callbacks are re-raised as themselves."
 );
-pyo3::create_exception!(
-    map2.testing,
-    SettleTimeout,
-    PyException,
-    "settle() did not reach quiescence before its timeout."
-);
+
+/// `map2.testing.SettleTimeout`, a subclass of `map2.Timeout` (so it can't come from `create_exception!`, which takes
+/// one native base).
+fn settle_timeout_type(py: Python<'_>) -> Bound<'_, pyo3::types::PyType> {
+    static TYPE: pyo3::sync::GILOnceCell<Py<pyo3::types::PyType>> = pyo3::sync::GILOnceCell::new();
+    TYPE.get_or_init(py, || {
+        let base = crate::error::Map2Exc::Timeout.type_object(py);
+        PyErr::new_type(
+            py,
+            c"map2.testing.SettleTimeout",
+            Some(c"settle() did not reach quiescence before its timeout."),
+            Some(&base),
+            None,
+        )
+        .expect("SettleTimeout class")
+    })
+    .bind(py)
+    .clone()
+}
 
 /// A single input event. Compares equal to another Event with the same type/code/value, or to a string in
 /// the event notation describing exactly this event (e.g. ``"+a"``). Timestamps are ignored.
@@ -247,15 +260,18 @@ fn settle_inner(py: Python, timeout: f64) -> PyResult<()> {
         let pending = clock::pending();
         // surface callback errors first, they're usually the reason
         raise_collected(py)?;
-        return Err(SettleTimeout::new_err(format!(
-            "settle() timed out after {:.1}s: {} unit(s) of work still in flight; nodes with queued events: \
+        return Err(PyErr::from_type(
+            settle_timeout_type(py),
+            format!(
+                "settle() timed out after {:.1}s: {} unit(s) of work still in flight; nodes with queued events: \
              [{}]; pending virtual timers: {}. A node blocked on a virtual-clock sleep blocks its queue: call \
              advance()/run_timers(), or a callback may be blocked.",
-            timeout.as_secs_f64(),
-            inflight::count(),
-            busy.join(", "),
-            pending.len()
-        )));
+                timeout.as_secs_f64(),
+                inflight::count(),
+                busy.join(", "),
+                pending.len()
+            ),
+        ));
     }
     raise_collected(py)
 }
@@ -628,7 +644,7 @@ const PY_LAYER: &str = include_str!("testing.py");
 pub fn register(py: Python, parent: &Bound<PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "testing")?;
     m.add("CallbackError", py.get_type::<CallbackError>())?;
-    m.add("SettleTimeout", py.get_type::<SettleTimeout>())?;
+    m.add("SettleTimeout", settle_timeout_type(py))?;
     m.add_class::<Event>()?;
     m.add_class::<FakeDevice>()?;
     m.add_function(wrap_pyfunction!(add_device, &m)?)?;

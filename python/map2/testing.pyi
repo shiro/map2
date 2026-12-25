@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, Literal, final, overload
 
-from . import DeviceInfo
+from . import DeviceInfo, Timeout
 
 __all__ = [
     "session",
@@ -60,7 +60,7 @@ class CallbackError(Exception):
     for an unsupported type, ``map2.ParseError`` for an unparsable key sequence).
     """
 
-class SettleTimeout(Exception):
+class SettleTimeout(Timeout):
     """settle() did not reach quiescence before its timeout (a callback is blocked, or work is stuck)."""
 
 @final

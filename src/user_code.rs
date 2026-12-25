@@ -136,6 +136,19 @@ pub fn cannot_wait(what: &str) -> PyErr {
     ))
 }
 
+/// The error for calls that only wait (`sync()`, `Writer.flush()`) when [`may_wait`] is false. They have nothing to
+/// queue, so unlike calls that do something they can't return quietly.
+pub fn cannot_wait_here(call: &str) -> PyErr {
+    PyRuntimeError::new_err(format!(
+        "{call} can't wait inside a callback or on a map2 thread; calls made here are applied in order anyway"
+    ))
+}
+
+/// The `map2.Timeout` for `what` ("Mapper 'nav'") not finishing `call` ("reset()") within `timeout` seconds.
+pub fn timed_out(what: &str, call: &str, timeout: f64) -> PyErr {
+    crate::error::timeout_err(format!("{what} didn't finish {call} within {timeout:?} s"))
+}
+
 /// Waits up to `timeout` for a message on `rx`, with the GIL released, in short slices with Python signal handlers
 /// run in between (a `KeyboardInterrupt` is returned as `Err`). For waits in a [`may_wait`] context.
 pub fn wait_recv<T: Send>(py: Python, mut rx: Receiver<T>, timeout: Duration) -> PyResult<Option<T>> {

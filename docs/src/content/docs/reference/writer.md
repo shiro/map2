@@ -170,20 +170,23 @@ writer.send("{ctrl down}s{ctrl up}")
 
 ### `release_all(timeout=1.0)`
 
-Releases every key this writer holds (after the events already queued). Returns once the releases are
-written (`True`), or `False` after `timeout` seconds.
+Releases every key this writer holds (after the events already queued). Returns `None` once the releases are
+written. In a callback it queues them and returns at once.
 
 Raises:
 
 - `NodeClosed`: the writer was closed.
+- `Timeout`: the releases weren't written within `timeout` seconds.
 
 ### `flush(timeout=1.0)`
 
-Waits until every event queued so far is written. Returns `False` on timeout.
+Waits until every event queued so far is written. Returns `None`.
 
 Raises:
 
 - `NodeClosed`: the writer was closed.
+- `Timeout`: the events weren't written within `timeout` seconds.
+- `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
 ### `close(timeout=1.0)`
 
