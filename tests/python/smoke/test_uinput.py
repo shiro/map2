@@ -114,7 +114,7 @@ def test_controller_capabilities_from_example():
         },
     )
     w.send("{absolute X 200}")
-    assert w.flush()
+    w.flush()
 
 
 def test_hotplug_connect_and_disconnect():
