@@ -97,7 +97,7 @@ map2 runs in a daemon thread, and its return value is used like a regular callba
 handles its next event only after the coroutine finished, so key order is preserved but a slow
 coroutine delays that node (other nodes keep running). A coroutine still running after 5 s is
 cancelled, its event dropped and an error reported. Like any callback, a coroutine's map2 calls never
-wait. Coroutines still running at shutdown are cancelled (their events are dropped). ``map2.testing.settle()`` waits for running coroutines
+wait (``sync()`` and ``Writer.flush()`` raise ``RuntimeError`` there). Coroutines still running at shutdown are cancelled (their events are dropped). ``map2.testing.settle()`` waits for running coroutines
 (``asyncio.sleep`` is real time). Async generator functions are rejected with ``TypeError``.
 """
 

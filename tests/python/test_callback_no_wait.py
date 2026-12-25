@@ -23,7 +23,8 @@ RETURNS_NONE = {
     "m.release_all", "m.reset", "m2.release_all", "m2.reset", "self.reset", "self.release_all", "w2.release_all",
     "reset_all",
 }
-ONLY_WAIT = {"settle", "wait", "m.sync", "m2.sync", "self.sync", "w2.flush", "w.flush", "a->b.sync", "a->a.sync", "b->a.sync", "b->b.sync"}
+ONLY_WAIT = {"settle", "wait", "m.sync", "m2.sync", "self.sync", "w2.flush", "w.flush", "a->b.sync", "a->a.sync", "b->a.sync", "b->b.sync",
+             "x->y.sync", "y->x.sync"}
 
 
 class Calls:

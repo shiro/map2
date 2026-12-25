@@ -118,7 +118,13 @@ def test_on_shutdown_hook_return_value_finalizer_calling_wait_does_not_hang_shut
         m.send("a")
         deadline = time.monotonic() + 10
         def names():
-            return [open(f"/proc/self/task/{t}/comm").read().strip() for t in os.listdir("/proc/self/task")]
+            out = []
+            for t in os.listdir("/proc/self/task"):
+                try:
+                    out.append(open(f"/proc/self/task/{t}/comm").read().strip())
+                except FileNotFoundError:
+                    pass  # the thread ended meanwhile
+            return out
         while (not res or "map2-shutdown" in names()) and time.monotonic() < deadline:
             time.sleep(0.01)
         print(res[0] if res else "none", "map2-shutdown" in names(), flush=True)

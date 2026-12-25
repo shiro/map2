@@ -197,7 +197,11 @@ mapper.map("f5", lookup)
 - Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is
   dropped, as for regular callbacks.
 - A coroutine is a callback too: map2 calls made from it
-  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)`.
+  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)`
+  (calls that only wait, such as `sync()` and `writer.flush()`, raise `RuntimeError` there).
+- The 2-second report for slow callbacks doesn't apply to coroutines: the 5-second limit above
+  covers them. The code before the coroutine is handed over (a regular function that returns a
+  coroutine) is reported like any callback.
 - If the event loop is stopped or broken by your code (`loop.stop()`, an exception escaping a
   loop callback), the coroutines it was running are dropped with an error, and the next one
   starts a new loop.

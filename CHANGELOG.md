@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `True` forwards). The node handles its next event only after the coroutine finished, so key
   order is kept and a slow coroutine delays that node (unlike 2.x, which didn't wait). A
   coroutine still running after 5 s is cancelled and its event dropped (with an error), so a node
-  can't get stuck; coroutines are callbacks, so their map2 calls never wait. Coroutines still
-  running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
+  can't get stuck; coroutines are callbacks, so their map2 calls never wait (`sync()` and
+  `Writer.flush()` raise `RuntimeError` there), also on the loop's executor threads
+  (`asyncio.to_thread`). Coroutines still running at shutdown are cancelled. `map2.testing.settle()` waits for running coroutines.
   Async generator functions are still rejected with `TypeError`.
 
 ### Changed

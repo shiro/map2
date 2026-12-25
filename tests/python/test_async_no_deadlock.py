@@ -112,15 +112,24 @@ def test_coroutine_calls_into_a_node_that_is_awaiting_a_coroutine(g):
 
 
 def test_coroutine_on_executor_threads_doesnt_wait(g):
-    """asyncio.to_thread / run_in_executor(None, ...) run on executor threads, which are user code too."""
-    took = []
+    """asyncio.to_thread / run_in_executor(None, ...) run on executor threads, which are map2 threads too: calls
+    that only wait raise RuntimeError there, calls that do something queue and return None."""
+    took, raised, returned = [], [], []
 
     async def cb(key, state):
         if state != "down":
             return None
         start = time.monotonic()
-        await asyncio.to_thread(g.m.sync, BIG)  # the node is awaiting this very coroutine
-        await asyncio.get_running_loop().run_in_executor(None, lambda: g.w.flush(BIG))
+        for call in (
+            lambda: asyncio.to_thread(g.m.sync, BIG),  # the node is awaiting this very coroutine
+            lambda: asyncio.get_running_loop().run_in_executor(None, lambda: g.w.flush(BIG)),
+        ):
+            try:
+                await call()
+            except RuntimeError as e:
+                raised.append(str(e))
+        returned.append(await asyncio.to_thread(lambda: g.m.reset(timeout=BIG)))
+        returned.append(await asyncio.to_thread(lambda: map2.reset_all(timeout=BIG)))
         took.append(time.monotonic() - start)
         return None
 
@@ -128,6 +137,8 @@ def test_coroutine_on_executor_threads_doesnt_wait(g):
     t.push(g.r, "+f1 -f1")
     t.settle()
     assert took and took[0] < PROMPT, took
+    assert len(raised) == 2 and all("map2 thread" in e for e in raised), raised
+    assert returned == [None, None]
 
 
 def test_two_chained_async_mappers_calling_each_other():
@@ -183,13 +194,13 @@ def test_feedback_between_async_callbacks_terminates():
         if state == "down" and len(rounds) < 20:
             rounds.append("a")
             b.send("{f2}")
-            b.sync(timeout=BIG)
+            b.reset(timeout=BIG)  # queued, returns at once
 
     async def pong(key, state):
         if state == "down" and len(rounds) < 20:
             rounds.append("b")
             a.send("{f1}")
-            a.sync(timeout=BIG)
+            a.reset(timeout=BIG)
 
     a.map("f1", ping)
     b.map("f2", pong)
@@ -381,6 +392,82 @@ def test_ctrl_c_during_shutdown_with_a_stuck_coroutine_exits():
     proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=10)
     assert time.monotonic() - start < 8
     assert proc.returncode == 130, (proc.returncode, proc.stdout, proc.stderr)
+
+
+# --- the slow-callback watchdog ------------------------------------------------------------------------------------
+#
+# The watchdog reports user code running on a map2 thread for more than 2 s. A coroutine has its own bound (the node
+# gives up after the async timeout and reports it), so coroutine bodies (on the loop thread) and executor work aren't
+# watched: no second, irrelevant report. The synchronous part of a callback (up to returning the coroutine) is.
+
+
+@pytest.mark.timeout(20)
+def test_watchdog_ignores_a_coroutine_running_longer_than_2s(io):
+    t._set_async_timeout(4)
+    x = io(map2.Mapper())
+
+    async def slow(key, state):
+        if state == "down":
+            await asyncio.sleep(2.3)
+        return True
+
+    x.nodes[0].map("a", slow)
+    t.push(x.r, "+a -a")
+    assert errors_of(lambda: t.settle(timeout=10)) == []
+    assert x() == "+a -a"
+
+
+@pytest.mark.timeout(20)
+def test_watchdog_ignores_a_coroutine_blocking_the_loop_longer_than_2s(io):
+    t._set_async_timeout(4)
+    x = io(map2.Mapper())
+
+    async def blocking(key, state):
+        if state == "down":
+            time.sleep(2.3)
+        return True
+
+    x.nodes[0].map("a", blocking)
+    t.push(x.r, "+a")
+    assert errors_of(lambda: t.settle(timeout=10)) == []
+    assert x() == "+a"
+
+
+@pytest.mark.timeout(20)
+def test_watchdog_ignores_executor_work_of_a_timed_out_coroutine(io):
+    """Only the node's timeout is reported, not the executor work that outlives the cancelled coroutine."""
+    t._set_async_timeout(0.3)
+    x = io(map2.Mapper())
+
+    async def slow(key, state):
+        if state == "down":
+            await asyncio.to_thread(time.sleep, 2.5)
+
+    x.nodes[0].map("a", slow)
+    t.push(x.r, "+a")
+    errs = errors_of(t.settle)
+    time.sleep(2.7)
+    errs += errors_of(t.settle)
+    assert len(errs) == 1 and "still running after 0.3 s" in errs[0], errs
+
+
+@pytest.mark.timeout(20)
+def test_watchdog_reports_the_synchronous_part_of_an_async_callback(io):
+    x = io(map2.Mapper(name="half"))
+
+    async def body():
+        return True
+
+    def cb(key, state):
+        if state == "down":
+            time.sleep(2.4)  # before handing over the coroutine: runs on the node's thread
+        return body()
+
+    x.nodes[0].map("a", cb)
+    t.push(x.r, "+a")
+    errs = errors_of(lambda: t.settle(timeout=10))
+    assert len(errs) == 1 and "callback of 'half' for 'a' (down) has been running for 2" in errs[0], errs
+    assert x() == "+a"
 
 
 def test_blocked_loop_keeps_map2_responsive(io):
@@ -589,7 +676,8 @@ def test_reset_all_and_snapshot_restore_while_awaiting():
     time.sleep(0.05)
     # from the main thread: bounded by the timeout, reports that the node didn't finish
     start = time.monotonic()
-    assert map2.reset_all(timeout=0.3) is False
+    with pytest.raises(map2.Timeout):
+        map2.reset_all(timeout=0.3)
     assert time.monotonic() - start < 1
     # the mapping table isn't locked while a coroutine is awaited
     snap = m.snapshot()
