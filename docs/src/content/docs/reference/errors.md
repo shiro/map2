@@ -26,7 +26,7 @@ mapper = map2.Mapper()
 try:
     mapper.map("lefmeta", "a")
 except map2.ParseError as e:
-    print(e.input, e.position, e.hint)   # lefmeta 0 did you mean: leftmeta, left_meta, lmeta?
+    print(e.input, e.position, e.hint)   # lefmeta 0 did you mean: left_meta, lmeta, left?
 ```
 
 ## Hierarchy
@@ -72,7 +72,7 @@ Attributes:
 
 - `input`: the full string that failed to parse (`None` if unknown).
 - `position`: 0-based character offset of the problem, or `None`.
-- `hint`: a suggestion such as "did you mean 'leftmeta'?", or `None`.
+- `hint`: a suggestion such as "did you mean 'left_meta'?", or `None`.
 
 ## `DeviceError`
 

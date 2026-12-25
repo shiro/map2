@@ -713,12 +713,16 @@ pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
             candidates.push((d, display));
         }
     };
-    for (alias, _) in key_alias_list() {
+    for (alias, key) in key_alias_list() {
+        // `leftctrl` is just `left_ctrl` without the underscore: suggest the canonical spelling only.
+        let canonical = key.canonical_name();
+        if alias != canonical && normalize_name(alias) == normalize_name(&canonical) && key.as_modifier().is_some() {
+            continue;
+        }
         push(alias.to_string());
     }
-    for (_, name) in all_ev_keys() {
-        let lower = name.to_lowercase();
-        push(lower.strip_prefix("key_").map(|s| s.to_string()).unwrap_or(lower));
+    for (key, _) in all_ev_keys() {
+        push(Key::from(key).canonical_name());
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
     candidates.into_iter().take(n).map(|(_, s)| s).collect()

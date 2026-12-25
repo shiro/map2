@@ -230,7 +230,7 @@ class ParseError(Error, ValueError):
     Attributes:
         input: The full string that failed to parse (None if unknown).
         position: 0-based character offset of the problem, or None.
-        hint: A suggestion such as "did you mean 'leftmeta'?", or None.
+        hint: A suggestion such as "did you mean 'left_meta'?", or None.
     """
 
     input: str | None

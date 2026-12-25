@@ -45,7 +45,8 @@ def test_unknown_key_in_map_suggests():
     e = ei.value
     assert isinstance(e, ValueError)
     assert (e.input, e.position) == ("leftmetaa", 0)
-    assert "leftmeta" in e.hint
+    assert "left_meta" in e.hint
+    assert "leftmeta" not in e.hint.replace("leftmetaa", "")
     assert "leftmetaa" in str(e)
 
 

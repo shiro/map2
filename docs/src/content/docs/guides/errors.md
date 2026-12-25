@@ -57,7 +57,7 @@ try:
     mapper.map("lft_ctrl", "a")
 except map2.ParseError as e:
     print(e.input, e.position, e.hint)
-    # lft_ctrl 0 did you mean: leftctrl, left_ctrl, lctrl?
+    # lft_ctrl 0 did you mean: left_ctrl, lctrl, ctrl?
 ```
 
 ### `DeviceError`
