@@ -2,7 +2,7 @@
 title: Per-application mappings
 description: React to the focused window with map2.Window and switch mappings per application.
 sidebar:
-  order: 13
+  order: 9
 ---
 
 `map2.Window` watches which window has the focus and calls your functions when that changes. The

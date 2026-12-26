@@ -2,7 +2,7 @@
 title: Autostart
 description: Start map2 scripts automatically with systemd, restart them on failure and read their logs.
 sidebar:
-  order: 18
+  order: 16
 ---
 
 Most people want their remapping script to run all the time, starting at login or at boot. On most

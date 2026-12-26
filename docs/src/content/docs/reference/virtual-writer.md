@@ -2,7 +2,7 @@
 title: VirtualWriter
 description: Types arbitrary text through the Wayland virtual-keyboard protocol.
 sidebar:
-  order: 11
+  order: 12
 ---
 
 A `VirtualWriter` types text through the Wayland compositor's virtual-keyboard protocol

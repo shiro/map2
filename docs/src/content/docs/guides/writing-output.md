@@ -2,7 +2,7 @@
 title: Writing output
 description: Create virtual keyboards, mice and gamepads with Writer, send events yourself, and type any text with VirtualWriter.
 sidebar:
-  order: 7
+  order: 12
 ---
 
 Everything map2 emits ends up in a **Writer**: a virtual input device (created through

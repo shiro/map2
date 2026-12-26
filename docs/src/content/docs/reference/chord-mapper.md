@@ -2,7 +2,7 @@
 title: ChordMapper
 description: Maps chords, keys pressed together, to key sequences or callbacks.
 sidebar:
-  order: 7
+  order: 8
 ---
 
 A `ChordMapper` maps chords (keys pressed together within 50 ms by default) to key sequences or callbacks. Keys that

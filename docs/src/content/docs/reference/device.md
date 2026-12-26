@@ -2,7 +2,7 @@
 title: Device
 description: Device (one open input device), DeviceInfo (a device description) and list_devices().
 sidebar:
-  order: 3
+  order: 4
 ---
 
 A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get their

@@ -2,7 +2,7 @@
 title: Watcher
 description: Reports input devices as they connect and disconnect, without opening or grabbing them.
 sidebar:
-  order: 4
+  order: 5
 ---
 
 A `Watcher` reports input devices as they are plugged in and out, **without** opening or grabbing them.

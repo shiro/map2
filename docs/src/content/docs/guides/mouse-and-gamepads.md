@@ -2,7 +2,7 @@
 title: Mice and gamepads
 description: Remap mouse motion and gamepad axes, emit motion from keys, and build virtual mice and controllers.
 sidebar:
-  order: 12
+  order: 8
 ---
 
 map2 handles more than keys. Mouse buttons and gamepad buttons are keys too (`btn_left`,

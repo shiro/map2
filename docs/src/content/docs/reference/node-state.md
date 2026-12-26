@@ -2,7 +2,7 @@
 title: NodeState
 description: The immutable state snapshot returned by state() of every mapper, and its ActiveKey entries.
 sidebar:
-  order: 9
+  order: 10
 ---
 
 A `NodeState` is an immutable, internally consistent snapshot of a mapper, taken after it finished

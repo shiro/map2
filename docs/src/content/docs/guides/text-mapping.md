@@ -2,7 +2,7 @@
 title: Text mapping (hotstrings)
 description: Replace typed words with other text, or run a function when you type them, with TextMapper.
 sidebar:
-  order: 11
+  order: 7
 ---
 
 A `TextMapper` watches what you type. When the typed text ends with a string you mapped, map2 erases

@@ -2,7 +2,7 @@
 title: Custom modifiers
 description: Turn any key, such as capslock or tab, into an extra modifier with ModifierMapper.
 sidebar:
-  order: 8
+  order: 5
 ---
 
 A `ModifierMapper` turns one key, the *trigger*, into a modifier of your own. While you hold the

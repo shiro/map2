@@ -2,7 +2,7 @@
 title: Chords
 description: Trigger mappings by pressing several keys at the same time with ChordMapper.
 sidebar:
-  order: 10
+  order: 6
 ---
 
 A chord is a set of keys you press at (almost) the same time, like j and k together. A

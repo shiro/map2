@@ -2,7 +2,7 @@
 title: Reader
 description: Reads input events from the devices that match a filter, including hotplugged ones.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 A `Reader` is a live group of [Devices](/map2/reference/device/): it opens every input device

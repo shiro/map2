@@ -2,7 +2,7 @@
 title: Window
 description: Calls functions when the active window changes (Hyprland, X11, Sway and other wlroots compositors).
 sidebar:
-  order: 12
+  order: 13
 ---
 
 A `Window` watches the desktop's active window and calls your functions when it changes, typically to

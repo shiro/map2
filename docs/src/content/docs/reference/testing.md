@@ -2,7 +2,7 @@
 title: map2.testing
 description: Deterministic test utilities, in-memory devices, a virtual clock and event helpers.
 sidebar:
-  order: 14
+  order: 15
 ---
 
 `map2.testing` runs map2 scripts without hardware. Inside `with map2.testing.session():` every Reader,

@@ -2,7 +2,7 @@
 title: TextMapper
 description: Hotstrings, typed text that is replaced by a key sequence or runs a callback.
 sidebar:
-  order: 8
+  order: 9
 ---
 
 A `TextMapper` maps hotstrings: when the typed text ends with a mapped string, the text is erased with

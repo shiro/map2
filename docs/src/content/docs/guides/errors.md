@@ -1,8 +1,8 @@
 ---
-title: Errors
+title: Handling errors
 description: Which exceptions map2 raises, where, and how to handle errors from callbacks running in the background.
 sidebar:
-  order: 14
+  order: 17
 ---
 
 map2 reports problems with ordinary Python exceptions, in two places:

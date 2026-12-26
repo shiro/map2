@@ -2,7 +2,7 @@
 title: Mapper
 description: Remaps keys, buttons and axes; also documents the methods all mappers share.
 sidebar:
-  order: 5
+  order: 6
 ---
 
 A `Mapper` is a mapping layer: it receives events from the nodes linked to it, changes them according to

@@ -2,7 +2,7 @@
 title: Errors
 description: The map2 exception classes, their builtin bases and attributes, and where each is raised.
 sidebar:
-  order: 13
+  order: 14
 ---
 
 map2 raises normal Python exceptions at the call that caused them: constructors, `map()`, `link()`,

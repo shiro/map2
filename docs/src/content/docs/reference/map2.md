@@ -2,7 +2,7 @@
 title: map2 (module)
 description: Module-level functions, the Session context manager, type aliases, the command line and environment variables.
 sidebar:
-  order: 1
+  order: 2
 ---
 
 The `map2` module holds the node classes (documented on their own pages) and a handful of functions that

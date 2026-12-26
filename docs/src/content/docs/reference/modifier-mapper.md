@@ -2,7 +2,7 @@
 title: ModifierMapper
 description: Turns a key into a custom modifier with its own mappings and a tap action.
 sidebar:
-  order: 6
+  order: 7
 ---
 
 A `ModifierMapper` turns a key into a modifier of its own. While the trigger key is held, other keys use

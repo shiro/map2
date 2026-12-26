@@ -2,7 +2,7 @@
 title: Writer
 description: Writes events into a virtual output device (uinput) that the desktop sees as a real device.
 sidebar:
-  order: 10
+  order: 11
 ---
 
 A `Writer` creates a virtual input device (through `/dev/uinput`) and writes the events it receives into
