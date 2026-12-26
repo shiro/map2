@@ -311,7 +311,7 @@ pub fn install_signal_handlers(py: Python) {
 }
 
 /// Blocks until one of `signals` arrives, `map2.exit()` is called from a callback, or `timeout`
-/// seconds pass.
+/// milliseconds pass.
 ///
 /// Returns the signal name (e.g. `"SIGINT"`) or `None` on timeout. After `map2.exit(code)` from a
 /// callback, shuts down and raises `SystemExit(code)`. With `raise_errors=True`, the first

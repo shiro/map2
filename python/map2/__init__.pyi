@@ -834,7 +834,7 @@ class Reader:
         reading it, releases its held keys, ungrabs and closes it, and ``on_disconnect`` is not
         called for it. ``None`` removes the callback.
 
-        ``device.grab()``, ``device.ungrab()`` and ``device.inject()`` can be called inside it; they
+        ``device.grab()``, ``device.ungrab()`` and ``device.send()`` can be called inside it; they
         take effect before the first event is delivered.
 
         Raises:

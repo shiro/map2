@@ -69,7 +69,7 @@ impl NodeState {
 
     /// The held input keys and what they are doing: a tuple of dicts with `key`, `source`, `trigger` (mapping
     /// source in key syntax, or None), `kind` (`"passthrough"`, `"hold"`, `"consumed"`, `"callback"`,
-    /// `"swallowed"`), `outputs` (keys it holds downstream) and `held_for` (seconds).
+    /// `"swallowed"`), `outputs` (keys it holds downstream) and `held_for` (milliseconds).
     #[getter]
     fn active(&self, py: Python) -> PyResult<PyObject> {
         let now = crate::testing::now();

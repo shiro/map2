@@ -676,7 +676,7 @@ impl Writer {
 
     /// Releases every key this writer holds, whoever holds it (after the events already queued), and
     /// forgets the holds. Returns once the releases are written; raises `map2.Timeout` after `timeout`
-    /// seconds. In a callback it queues the releases and returns at once.
+    /// milliseconds. In a callback it queues the releases and returns at once.
     #[pyo3(signature = (timeout=1000.0))]
     pub fn release_all(&self, py: Python, timeout: f64) -> PyResult<()> {
         self.enqueue(WriterMsg::ReleaseAll)?;
