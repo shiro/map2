@@ -22,7 +22,8 @@ mapper.map("f12", lambda key, state: print(key, state))  # key -> function
 map2.wait()
 ```
 
-The strings use the [key syntax](/map2/guides/keys-and-sequences/).
+The strings use the [key syntax](/map2/guides/keys-and-sequences/), and every key name is in the
+[key list](/map2/reference/keys/).
 
 ## `map()`
 
@@ -82,6 +83,127 @@ mapper = map2.Mapper()
 mapper.nop("insert")
 mapper.nop("^q")   # no more accidental ctrl+q; plain q still works
 ```
+
+## Common mappings
+
+Short examples to copy from. Each one assumes the reader, mapper and writer from the top of this page,
+unless it creates its own.
+
+**Key to key.** The new key is held as long as the old one. Write `*` in front if it should also work with
+shift, ctrl and other modifiers held:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("*capslock", "{esc}")  # swap capslock and escape
+mapper.map("*esc", "{capslock}")
+```
+
+**Key to combo.** Use `map_key()` and prefixes:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map_key("f1", "^c")      # ctrl+c
+mapper.map_key("f2", "!{tab}")  # alt+tab
+```
+
+**Combo to key, combo to combo.** The modifiers you hold are lifted, so the application sees only the
+result:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("^h", "{backspace}")            # ctrl+h is backspace
+mapper.map("^+{left}", "{home}")           # ctrl+shift+left is home
+mapper.map("{right_alt}j", "{down}")       # right alt only
+mapper.map_key("!c", "^c")                 # alt+c is ctrl+c
+```
+
+**Modifier keys.** A key can become a modifier. If it should also do something when tapped, use a
+[ModifierMapper](/map2/guides/modifier-mapper/#dual-role-keys-tap-for-one-key-hold-for-another):
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map_key("*capslock", "left_ctrl")
+```
+
+**Key to sequence.** Text, special keys and combos can be mixed:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("f3", "Kind regards,{enter}Alex")
+mapper.map("f4", "{ctrl down}ac{ctrl up}")  # select all, then copy
+mapper.map("f5", "{home}{shift down}{end}{shift up}{delete}")  # clear the line
+```
+
+**Mouse buttons.** They are keys, so everything above works for them. The mouse needs a Reader, and the
+Writer needs mouse buttons, which a default `Writer()` has and a copy of a keyboard doesn't:
+
+```python
+import map2
+
+reader = map2.Reader(filter=["/dev/input/by-id/my-keyboard", "/dev/input/by-id/my-mouse"])
+mapper = map2.Mapper()
+writer = map2.Writer()  # a keyboard and mouse in one
+map2.link([reader, mapper, writer])
+
+mapper.map("btn_extra", "{enter}")           # button to key
+mapper.map_key("btn_side", "^w")             # button to combo
+mapper.map("^{btn_left}", "{btn_middle}")    # ctrl+click is a middle click
+mapper.map("f7", "{btn_right}")              # key to button
+
+map2.wait()
+```
+
+**Only when something is true.** Map to a function and return what the key should do. `True` keeps the
+original key:
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.nop("capslock")  # only used as a switch here
+
+def on_j(key, state):
+    if not mapper.is_held("capslock"):
+        return True
+    return "{down}" if state != "up" else None
+
+mapper.map("j", on_j)  # down while capslock is held, j otherwise
+```
+
+**On one keyboard only.** Give each device its own Reader and Mapper:
+
+```python
+import map2
+
+laptop = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+numpad = map2.Reader(filter={"name": "My Numpad"})
+laptop_keys, numpad_keys = map2.Mapper(), map2.Mapper()
+writer = map2.Writer()
+map2.link([laptop, laptop_keys, writer])
+map2.link([numpad, numpad_keys, writer])
+
+laptop_keys.map("*capslock", "{esc}")
+numpad_keys.map_key("kp1", "^c")  # only on the numpad
+
+map2.wait()
+```
+
+There is more on this in [Choosing devices](/map2/guides/devices/#several-keyboards).
+
+**In one application only.** See [Per-application mappings](/map2/guides/windows/#switching-mappings-per-application).
+
+**While another key is held, or two keys at once.** See [Custom modifiers](/map2/guides/modifier-mapper/)
+and [Chords](/map2/guides/chords/).
 
 ## Exact modifier matching
 
@@ -160,10 +282,10 @@ import map2
 mapper = map2.Mapper()
 mapper.map("capslock", "{esc}")
 
-def only_letters(key, state):
-    return len(key) == 1  # forward a-z and digits, drop everything else
+def only_text(key, state):
+    return len(key) == 1  # forward keys that type a character, drop the rest
 
-mapper.map_fallback(only_letters)
+mapper.map_fallback(only_text)
 ```
 
 Mapped keys never reach the fallback. Return values are explained in
