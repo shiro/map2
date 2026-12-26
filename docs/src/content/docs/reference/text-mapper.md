@@ -85,7 +85,7 @@ text = map2.TextMapper(callback_delay=30)
 
 ## Properties
 
-`modifiers`, `pressed_keys`, `output_keys`, `name`, `next` and `prev`, as for
+`modifiers`, `pressed_keys`, `output_keys`, `name`, `next`, `prev` and `closed`, as for
 [Mapper](/map2/reference/mapper/#properties). Its [`state()`](/map2/reference/node-state/) also reports
 the typed-text `buffer`.
 

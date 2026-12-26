@@ -52,7 +52,8 @@ class Error(Exception)
 ```
 
 Base class of all map2 errors. Raised directly for failures that fit no subclass, e.g.
-[`VirtualWriter.send`](/map2/reference/virtual-writer/#sendval) failing or an input queue overflowing.
+[`VirtualWriter.send`](/map2/reference/virtual-writer/#sendval) failing. A callback that runs longer than
+[`slow_callback`](/map2/reference/map2/#defaultoptions) is reported as an `Error` too.
 
 ## `ParseError`
 
@@ -104,8 +105,8 @@ class DeviceNotFound(DeviceError)
 ```
 
 No such device (or it is not an input device), or nothing matches a filter. Raised by `Device.open` when
-no device matches, by `Writer(clone_from=reader)` when the Reader has no open device, and by device
-operations failing with ENOENT/ENXIO/ENOTTY.
+no device matches, by `Writer(clone_from=reader)` when the Reader has no open device, by `Writer(...)` when
+`/dev/uinput` is missing, and by device operations failing with ENOENT/ENXIO/ENOTTY.
 
 ## `DevicePermissionError`
 
@@ -114,7 +115,7 @@ class DevicePermissionError(DeviceError, PermissionError)
 ```
 
 Permission denied: add your user to the `input` group or see [Running without root](/map2/guides/secure-setup/).
-Raised when opening or grabbing a device fails with EACCES/EPERM.
+Raised when opening or grabbing a device, or creating a virtual one, fails with EACCES/EPERM.
 
 ## `DeviceBusy`
 
@@ -131,7 +132,8 @@ EBUSY.
 class DeviceDisconnected(DeviceError)
 ```
 
-The device went away (ENODEV), e.g. it was unplugged while being opened or grabbed.
+The device went away (ENODEV), e.g. it was unplugged while being opened or grabbed. Also raised by
+[`Device.send`](/map2/reference/device/#sendval) on a closed or unplugged device.
 
 ## `BackendUnavailable`
 

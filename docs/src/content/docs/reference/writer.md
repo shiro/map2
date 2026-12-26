@@ -50,7 +50,8 @@ Raises:
 - `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
   `capabilities`.
 - `ValueError`: invalid axis in `capabilities`, invalid keyboard layout, or a negative `close_delay`.
-- `DeviceNotFound`: `clone_from` is a Reader without an open device, or a path that doesn't exist.
+- `DeviceNotFound`: `clone_from` is a Reader without an open device or a path that doesn't exist, or
+  `/dev/uinput` is missing (load the `uinput` kernel module).
 - `DevicePermissionError`: no access to `/dev/uinput` (or the `clone_from` device).
 - `DeviceError`: the virtual device can't be created for another reason.
 
@@ -67,8 +68,8 @@ Which events the virtual device can emit.
 - `buttons`: mouse and gamepad buttons (`btn_left`, `btn_south`, ...).
 - `rel`: relative axes (mouse motion, wheels).
 - `abs`: absolute axes (gamepad sticks and triggers, tablets). `True` enables every non-multitouch axis
-  with the range 0-255. A dict enables specific axes (`"X"`, `"HAT0X"`, ...), `True` for the default range
-  or an `AbsSpec` with the keys `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (all `int`, default
+  with the range 0-255, starting at 128. A dict enables specific axes (`"X"`, `"HAT0X"`, ...): `True` for that
+  range, or an `AbsSpec` with the keys `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (all `int`, default
   0). Multitouch axes need an explicit range.
 
 Can't be combined with [`clone_from`](#clone_from). See
@@ -192,7 +193,7 @@ releases are written. In a callback it queues them and returns at once.
 Raises:
 
 - `NodeClosed`: the writer was closed.
-- `Timeout`: the releases weren't written within `timeout` seconds.
+- `Timeout`: the releases weren't written within `timeout` milliseconds.
 
 ### `flush(timeout=1000)`
 
@@ -201,7 +202,7 @@ Waits until every event queued so far is written. Returns `None`.
 Raises:
 
 - `NodeClosed`: the writer was closed.
-- `Timeout`: the events weren't written within `timeout` seconds.
+- `Timeout`: the events weren't written within `timeout` milliseconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
 ### `close(timeout=1000)`

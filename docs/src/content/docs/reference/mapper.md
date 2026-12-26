@@ -59,13 +59,6 @@ Raises:
 
 ## Options
 
-### `closed`
-
-- Type: `bool`
-
-Whether map2 shut down. The [sending and control methods](#sending-and-control-methods) raise `NodeClosed`
-once it is `True`.
-
 ### `name`
 
 - Type: `str | None`
@@ -143,6 +136,22 @@ The nodes this node is linked to (a new list; change links with [`link_to`](#lin
 
 The nodes linked to this node (a new list; change links with [`link_from`](#link_fromtarget)/
 [`unlink_from`](#unlink_fromtarget)).
+
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+print(mapper.prev, mapper.next)  # [<Reader ...>] [<Writer ...>]
+```
+
+### `closed`
+
+- Type: `bool`
+
+Whether map2 shut down. The [sending and control methods](#sending-and-control-methods) raise `NodeClosed`
+once it is `True`.
 
 ## Mapping methods
 
@@ -387,7 +396,7 @@ Returns `None`. In a callback the reset is queued in order and the call returns 
 Raises:
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
-- `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
+- `Timeout`: `wait` is true and the node didn't finish within `timeout` milliseconds.
 
 ### `release_all(*, wait=True, timeout=1000)`
 
@@ -399,7 +408,18 @@ Returns `None`. In a callback it is queued in order and returns at once.
 Raises:
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
-- `Timeout`: `wait` is true and the node didn't finish within `timeout` seconds.
+- `Timeout`: `wait` is true and the node didn't finish within `timeout` milliseconds.
+
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+mapper.press("left_shift")
+mapper.release_all()   # shift is up again, mappings stay
+mapper.reset()         # the same, and also clears buffers and pending taps
+```
 
 ### `press(key)`
 
@@ -448,7 +468,7 @@ Blocks until every event queued to this node before the call has been processed.
 Raises:
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
-- `Timeout`: the node didn't finish within `timeout` seconds.
+- `Timeout`: the node didn't finish within `timeout` milliseconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
 ## Routing methods

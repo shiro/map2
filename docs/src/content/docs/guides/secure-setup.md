@@ -21,9 +21,9 @@ This page shows two setups. Both need root once, for the setup itself.
 | [Your user in the `input` group](#option-1-your-user-in-the-input-group) | low | every program you run |
 | [A dedicated `map2` user](#option-2-a-dedicated-user) | medium | only scripts run as that user |
 
-A missing permission raises [`map2.DevicePermissionError`](/map2/guides/errors/) (a
-`PermissionError`) when a Reader opens a device, and a `RuntimeError` when a Writer can't create its
-device.
+A missing permission raises [`map2.DevicePermissionError`](/map2/guides/errors/) (a `PermissionError`),
+both when a Reader opens a device and when a Writer creates one. A missing `/dev/uinput` raises
+`map2.DeviceNotFound`.
 
 ## Make sure uinput is loaded
 

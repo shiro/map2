@@ -205,7 +205,7 @@ import map2
 
 reader = map2.Reader(filter=["/dev/input/by-id/my-keyboard", "/dev/input/by-id/my-mouse"])
 caps = map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=300)
-writer = map2.Writer(clone_from=reader)
+writer = map2.Writer()  # a keyboard and mouse; clone_from would copy only the first device
 map2.link([reader, caps, writer])
 
 caps.map_click("{esc}")

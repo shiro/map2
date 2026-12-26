@@ -28,6 +28,6 @@ it is a good first check that map2 can create virtual devices on your system. It
 ## Try it
 
 Focus a text editor and run `python examples/hello_world.py`. There is no device filter to change.
-If you get a `PermissionError`, or a `RuntimeError` about `/dev/uinput`, see
+If you get a `DevicePermissionError` or `DeviceNotFound` for `/dev/uinput`, see
 [running without root](/map2/guides/secure-setup/). If your desktop doesn't use a US layout, change
 `layout="us"` to yours, otherwise some characters come out wrong.

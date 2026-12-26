@@ -44,6 +44,7 @@ Most functions take events as a string:
 | `=key` | key repeat |
 | `key` | tap (down + up) |
 | `TYPE:CODE:VALUE` | any event, e.g. `rel:x:-15`, `abs:hat0x:1` |
+| `+&nav`, `%launch` | a [virtual modifier or key](/map2/guides/virtual-keys/) |
 | `\|` | `SYN_REPORT` (end of a frame) |
 
 Key names are map2's own key names, as reported by `pressed_keys` (`left_ctrl`, `btn_left`): case-insensitive, `_` and `-` interchangeable, same aliases as in key sequences. Events print with the canonical names.
@@ -88,7 +89,8 @@ class Session:
 
 The context manager returned by `session()`. On exit it settles and fails if background errors were
 collected, or (with `strict`) if events were dropped or a node panicked. `clock`, `errors` and `strict`
-hold the options; `exit_codes` lists the exit codes passed to `map2.exit()` during the session.
+hold the options; `exit_codes` lists the exit codes passed to `map2.exit()`. It is filled in when the session
+ends.
 
 ### `active()`
 
@@ -269,6 +271,11 @@ Event with the same type/code/value, or to a string in the event notation descri
 - `value`: the event value (keys: 0 up, 1 down, 2 repeat).
 - `name`: the evdev code name, e.g. `"KEY_A"`.
 
+Raises:
+
+- `ValueError`: `spec` is invalid notation or describes more than one event (`"a"` is two: down and up).
+- `TypeError`: neither a notation string nor all of `type`, `code` and `value` given.
+
 ```python
 from map2 import testing as t
 
@@ -321,7 +328,7 @@ error (e.g. `errno.EACCES`).
 Raises:
 
 - `RuntimeError`: no testing session is active.
-- `TypeError`: `kind` isn't a str or a list of str.
+- `TypeError`: `kind` isn't a `str` or a list of `str`.
 
 ```python
 import errno
@@ -414,9 +421,11 @@ seen = []
 window = map2.Window()
 window.on("focus", lambda info: seen.append(info["class"]))
 
+window.on("blur", lambda info: seen.append("none"))
 t.focus("firefox", title="Mozilla Firefox")
+t.blur()
 t.settle()
-assert seen == ["firefox"]
+assert seen == ["firefox", "none"]
 ```
 
 ## Diagnostics

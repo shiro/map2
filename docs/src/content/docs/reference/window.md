@@ -59,7 +59,7 @@ and map2 keeps running.
 
 ### `on(event, callback)`
 
-Calls `callback(window)` on `"focus"` or `"blur"`:
+Calls `callback(info)` on `"focus"` or `"blur"`, with the [dict described above](#callbacks):
 
 - `"focus"`: a window got focus. A new focus callback is also called right away with the current window.
 - `"blur"`: focus moved to no window (e.g. the last window was closed). The callback gets the window that

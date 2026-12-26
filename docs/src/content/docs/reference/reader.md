@@ -54,11 +54,10 @@ Raises:
 
 - `TypeError`: unknown keyword argument, invalid filter, a non-`str` `name`,
   `grab`/`grab_immediately` not a bool, or a timeout that isn't a number.
-- `ValueError`: `grab=False, grab_immediately=True`, unknown `kind` in a dict filter, or a negative
-  timeout.
+- `ValueError`: `grab=False, grab_immediately=True`, unknown `kind` in a dict filter, a negative timeout
+  or an invalid keyboard layout.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
   `DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or `DeviceBusy`.
-- `ValueError`: invalid keyboard layout.
 
 Devices that fail to open later (hotplugged, or while others worked) are reported through the `logging`
 logger `"map2"`.
@@ -217,7 +216,7 @@ Keys currently held on any of the reader's devices, as canonical names, e.g.
 Sets the callback `handler(device)` for devices that connect. It is called right away for devices that
 are already connected. Device events are held back until it returns (at most
 [`on_connect_timeout`](#on_connect_timeout)), so you can link the device first.
-Inside it, `device.grab()`, `device.ungrab()` and `device.inject()` work and take effect before the first
+Inside it, `device.grab()`, `device.ungrab()` and `device.send()` work and take effect before the first
 event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
 Returning `False` (exactly `False`) rejects the device, whether it was already open or connects later:
 it is released, ungrabbed and closed, and `on_disconnect` isn't called for it. `None` removes the
@@ -331,6 +330,10 @@ reader.send("{ctrl down}a{ctrl up}")
 ### `is_pressed(key)`
 
 Whether `key` is held on any of the reader's devices.
+
+A name without a side (`"ctrl"`) means the left key
+here, unlike in [`is_held()`](/map2/reference/mapper/#is_heldkey--sideinput). Only key names work, not
+characters such as `"!"`.
 
 Raises:
 

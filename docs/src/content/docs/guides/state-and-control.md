@@ -93,7 +93,7 @@ The node-specific fields are `None` on other node types.
 
 A snapshot isn't synchronised with events still on their way. Call `node.sync()` first when you
 need everything sent so far to be included: it blocks until the node has processed every event
-queued before the call (`False` on timeout).
+queued before the call, and raises [`map2.Timeout`](/map2/reference/errors/#timeout) if that takes too long.
 
 :::note[Inside callbacks]
 In a callback, the node's state describes things as they were **before** the current event: in

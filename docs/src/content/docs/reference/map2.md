@@ -311,7 +311,7 @@ at once.
 
 Raises:
 
-- `Timeout`: some node didn't finish within `timeout` seconds.
+- `Timeout`: some node didn't finish within `timeout` milliseconds.
 
 ```python
 import map2

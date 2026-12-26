@@ -129,8 +129,9 @@ the device can emit with `capabilities=`:
 | `rel` | `bool` | relative axes (`X`, `Y`, `WHEEL`, `HWHEEL`, ...) |
 | `abs` | `bool` or `dict` | absolute axes |
 
-`"abs": True` enables every non-multitouch axis with the range 0-255. A dict enables specific axes.
-Each value is `True` (range 0-255) or an `AbsSpec` dict with any of `value` (initial value), `min`,
+`"abs": True` enables every non-multitouch axis with the range 0-255, starting at 128. A dict enables
+specific axes. Each value is `True` (the same range and start) or an `AbsSpec` dict with any of `value`
+(initial value), `min`,
 `max`, `fuzz`, `flat` and `resolution`, all integers that default to 0:
 
 ```python

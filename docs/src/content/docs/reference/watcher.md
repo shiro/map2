@@ -25,7 +25,6 @@ map2.Watcher(
     *,
     filter: DeviceFilter | None = None,
     name: str = ...,
-    filters: DeviceFilter | None = None,
 ) -> Watcher
 ```
 

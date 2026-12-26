@@ -187,6 +187,10 @@ The nodes this device is linked to (a new list; change links with [`link_to`](#l
 
 Whether `key` is held on the device.
 
+A name without a side (`"ctrl"`) means the left key
+here, unlike in [`is_held()`](/map2/reference/mapper/#is_heldkey--sideinput). Only key names work, not
+characters such as `"!"`.
+
 Raises:
 
 - `ParseError`: unknown key name.
@@ -242,11 +246,13 @@ Raises:
 
 #### `send(val)`
 
-Injects a [key sequence](/map2/guides/keys-and-sequences/) as if this device sent it.
+Injects a [key sequence](/map2/guides/keys-and-sequences/) as if this device sent it. Characters use the
+[`map2.default()`](/map2/reference/map2/#defaultoptions) layout, not the Reader's.
 
 Raises:
 
 - `ParseError`: invalid key sequence.
+- `DeviceDisconnected`: the device was closed or unplugged.
 
 #### `link_to(target)`
 
