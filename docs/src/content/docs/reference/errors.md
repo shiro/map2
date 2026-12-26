@@ -85,10 +85,11 @@ class DeviceError(Error, OSError):
     def __init__(self, message: str, errno: int | None = None, path: str | None = None) -> None
 ```
 
-A device could not be opened, grabbed, created or used. Raised by `Reader(...)` (when devices match but
-none could be opened), [`Device.open`](/map2/reference/device/#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000),
-and `grab()`/`ungrab()` of [Reader](/map2/reference/reader/) and [Device](/map2/reference/device/). The
-subclass is chosen from the OS error (errno); the original `OSError` is chained as `__cause__`.
+A device could not be opened, grabbed, created or used. Raised by `Reader(...)` (when devices match
+but none could be opened),
+[`Device.open`](/map2/reference/device/#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000),
+and `grab()`/`ungrab()` of [Reader](/map2/reference/reader/) and [Device](/map2/reference/device/).
+The subclass is chosen from the OS error (errno); the original `OSError` is chained as `__cause__`.
 
 Attributes:
 

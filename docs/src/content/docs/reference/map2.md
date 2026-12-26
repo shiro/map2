@@ -5,9 +5,9 @@ sidebar:
   order: 2
 ---
 
-The `map2` module holds the node classes (documented on their own pages) and a handful of functions that
-work on the whole script: linking nodes, waiting for a signal, shutting down cleanly and handling errors
-raised in the background. See [How it works](/map2/getting-started/how-it-works/) for the overall model.
+These functions work on the whole script: they link nodes, wait for a signal, shut down and handle
+background errors. The node classes have their own pages. See
+[How it works](/map2/getting-started/how-it-works/) for the overall model.
 
 ```python
 import map2
@@ -227,11 +227,11 @@ map2.wait()
 
 Releases every key map2 pressed, ungrabs all devices and destroys all virtual devices. Runs the
 [`on_shutdown`](#on_shutdowncallback) hooks, closes every Reader (held keys are released through the
-graph), waits for the mappers, then closes every Writer. Finally every existing node is closed: Readers
-and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and the other
-methods that feed or drive them (configuring them with `map()` still works). Nodes created afterwards
-are open. Idempotent. Runs automatically at interpreter exit, so you rarely call it yourself. See
-[Running and stopping](/map2/guides/shutdown/).
+graph), waits for the mappers, then closes every Writer. Finally every existing node is closed:
+Readers and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and
+the other methods that feed or drive them (configuring them with `map()` still works). Nodes created
+afterwards are open. Calling it again does nothing. It runs by itself when the script ends, so you
+rarely need it. See [Running and stopping](/map2/guides/shutdown/).
 
 - `timeout`: upper bound in milliseconds for the whole sequence. `None` uses
   [`map2.default(shutdown_timeout=...)`](#defaultoptions), 1000 unless changed; the shutdowns map2 runs
@@ -316,9 +316,9 @@ map2.on_error(report)
 
 ### `reset_all(timeout=1000)`
 
-Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout1000) on every live node (mappers first,
-writers last) and waits for them. Returns `None`. In a callback the resets are queued in order and the call returns
-at once.
+Calls [`reset()`](/map2/reference/mapper/#reset-waittrue-timeout1000) on every live node (mappers
+first, writers last) and waits for them. Returns `None`. In a callback the resets are queued in
+order and the call returns at once.
 
 Raises:
 
@@ -341,10 +341,9 @@ map2.wait()
 
 ### `trace(enabled=True, *, nodes=None)`
 
-Turns the debug trace on or off. While it is on, every node logs one line per event it handles: the
-event it got (in the [`map2.testing` notation](/map2/guides/testing/#event-notation)), what it sent on
-and how it decided (passthrough, the mapping that matched, what a callback returned, break-outs,
-swallowed keys):
+Turns the debug trace on or off. While it is on, every node logs one line per event: what it got,
+what it sent on and why. Events are written in the
+[`map2.testing` notation](/map2/guides/testing/#event-notation):
 
 ```text
 [Reader 'kbd' <- My Keyboard (/dev/input/event3)] +a

@@ -5,9 +5,9 @@ sidebar:
   order: 8
 ---
 
-A `ChordMapper` maps chords (keys pressed together within 50 ms by default) to key sequences or callbacks. Keys that
-don't form a chord pass through. Chord callbacks are called once when the chord fires, as
-`callback(chord, state)`, e.g. `("j+k", "down")`. See [Chords](/map2/guides/chords/).
+A `ChordMapper` maps chords (keys pressed together within 50 ms by default) to key sequences or
+callbacks. Keys that don't form a chord pass through. Chord callbacks are called once when the chord
+fires, as `callback(chord, state)`, e.g. `("j+k", "down")`. See [Chords](/map2/guides/chords/).
 
 ```python
 import map2
@@ -99,8 +99,10 @@ As everywhere, a multi-character string is typed: `"esc"` types e-s-c, `"{esc}"`
 Raises:
 
 - `ParseError`: invalid key name or key sequence.
-- `ValueError`: fewer than 2 different keys, or a modifier key (also a virtual modifier) in the chord.
-- `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
+- `ValueError`: fewer than 2 different keys, or a modifier key (also a virtual modifier) in the
+  chord.
+- `TypeError`: `to` is neither a string nor a callable, or is an async generator function
+  (`async def` with `yield`).
 
 ### `snapshot(existing=None)`
 

@@ -96,8 +96,9 @@ mapper = map2.Mapper(name="per-keyboard", modifier_scope="physical")
 ## Properties
 
 These properties exist on every mapper type ([ModifierMapper](/map2/reference/modifier-mapper/),
-[ChordMapper](/map2/reference/chord-mapper/), [TextMapper](/map2/reference/text-mapper/)). Key names are
-canonical, e.g. `"left_ctrl"`; virtual keys and modifiers are `"%launch"` and `"&nav"`. See [State and control](/map2/guides/state-and-control/).
+[ChordMapper](/map2/reference/chord-mapper/), [TextMapper](/map2/reference/text-mapper/)). Key names
+are canonical, e.g. `"left_ctrl"`; virtual keys and modifiers are `"%launch"` and `"&nav"`. See
+[State and control](/map2/guides/state-and-control/).
 
 ### `modifiers`
 
@@ -161,8 +162,9 @@ Maps `src` to a key sequence string or a callable.
 
 - `src`: a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`,
   `"{&nav}h"`, `"%launch"`. A leading `*` (`"*^h"`) also matches while extra modifiers are held. See
-  [Keys and key sequences](/map2/guides/keys-and-sequences/), [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-)
-  and [virtual keys and modifiers](/map2/guides/virtual-keys/).
+  [Keys and key sequences](/map2/guides/keys-and-sequences/),
+  [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-) and
+  [virtual keys and modifiers](/map2/guides/virtual-keys/).
 - `dst`: a key sequence (`str`) or a [callback](/map2/guides/callbacks/).
 
 A key without state mapped to a single key holds that key while the source is held; mapped to a longer
@@ -178,7 +180,8 @@ a key sequence string (emit) or `True` (forward the event).
 Raises:
 
 - `ParseError`: invalid `src` or `dst` key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function
+  (`async def` with `yield`).
 
 ```python
 import map2
@@ -409,11 +412,10 @@ mapper.map("j", on_j)
 
 ### `reset(*, wait=True, timeout=1000)`
 
-Releases every key this node holds downstream and clears transient state. Keys currently held on the
-input are ignored until they are pressed again, and the text buffer, pending chord and pending tap are
-cleared. Mappings are kept (see [`clear_mappings()`](#clear_mappings)). Doesn't wait when called from
-this node's own callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every
-node.
+Releases every key this node holds downstream, and clears the text buffer, the pending chord and the
+pending tap. Keys currently held on the input are ignored until they are pressed again. Mappings are
+kept (see [`clear_mappings()`](#clear_mappings)). Doesn't wait when called from this node's own
+callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every node.
 
 Returns `None`. In a callback the reset is queued in order and the call returns at once.
 

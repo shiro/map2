@@ -5,10 +5,10 @@ sidebar:
   order: 3
 ---
 
-A `Reader` is a live group of [Devices](/map2/reference/device/): it opens every input device
-(`/dev/input/event*`) that matches its filter when the constructor returns, opens matching devices that
-are plugged in later, and passes their events to the nodes it is linked to. By default the devices are
-*grabbed*, so the desktop only sees what map2 sends through a [Writer](/map2/reference/writer/). See
+A `Reader` reads every input device (`/dev/input/event*`) that matches its filter, including ones
+plugged in later, and passes their events to the nodes it is linked to. The devices it has open are
+[Device](/map2/reference/device/) objects. By default the devices are *grabbed*, so the desktop only
+sees what map2 sends through a [Writer](/map2/reference/writer/). See
 [Choosing devices](/map2/guides/devices/) for filters and grabbing.
 
 In the examples, replace the filter with one that matches your own device (`print(map2.list_devices())`
@@ -120,9 +120,9 @@ Name of this node, used in error messages. It is not a device filter: to match d
 - Default: `True`
 
 Grab the devices, so only map2 sees their events. The grab waits until no key is held on the device
-(at most [`grab_timeout`](#grab_timeout)), so a key held while the script starts (Enter in the terminal) doesn't get stuck.
-`False`: read-only, events are not consumed and other programs still receive them; don't link such a
-Reader to a Writer, or keys arrive twice.
+(at most [`grab_timeout`](#grab_timeout)), so a key held while the script starts (Enter in the
+terminal) doesn't get stuck. `False`: read-only, events are not consumed and other programs still
+receive them; don't link such a Reader to a Writer, or keys arrive twice.
 
 ```python
 import map2
@@ -396,10 +396,11 @@ mapper.map("^!p", pause)
 
 ### `close(timeout=1000)`
 
-Stops reading: releases keys held on the devices, ungrabs and closes them, and stops watching for new
-devices. Idempotent. Waits at most `timeout` milliseconds for the releases to go out, then removes the
-Reader's links; past the timeout the Reader finishes closing in the background. In a callback it
-returns at once. A Reader stays alive until `close()` or shutdown even without a variable holding it.
+Stops reading: releases keys held on the devices, ungrabs and closes them, and stops watching for
+new devices. Calling it again does nothing. Waits at most `timeout` milliseconds for the releases to
+go out, then removes the Reader's links; past the timeout the Reader finishes closing in the
+background. In a callback it returns at once. A Reader stays alive until `close()` or shutdown even
+without a variable holding it.
 
 ```python
 import map2

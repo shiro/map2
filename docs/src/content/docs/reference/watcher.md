@@ -100,7 +100,7 @@ Raises:
 
 ### `close()`
 
-Stops watching. Idempotent.
+Stops watching. Calling it again does nothing.
 
 ```python
 import map2

@@ -59,7 +59,9 @@ Raises:
 
 ### `capabilities`
 
-- Type: `Capabilities` (`{"keys": bool, "buttons": bool, "rel": bool, "abs": bool | dict[str, bool | AbsSpec]}`, every key optional)
+- Type: `Capabilities`
+  (`{"keys": bool, "buttons": bool, "rel": bool, "abs": bool | dict[str, bool | AbsSpec]}`, every
+  key optional)
 - Default: keys, buttons and relative axes
 
 Which events the virtual device can emit.
@@ -123,9 +125,10 @@ Node name used in error messages.
 - Type: `int`
 - Default: `20`
 
-When the Writer [closes](#closetimeout1000) (also at shutdown), it releases its held keys, then waits
-this many milliseconds before it destroys the virtual device, so programs that read the device directly
-(games, other remappers) see the releases. `0` destroys it right away.
+How many milliseconds the Writer waits between releasing its held keys and destroying the virtual
+device when it [closes](#closetimeout1000) or map2 shuts down. This gives programs that read the
+device directly, such as games and other remappers, time to see the releases. `0` destroys it right
+away.
 
 ### `model`, `layout`, `variant`, `options`
 
@@ -208,8 +211,9 @@ Raises:
 ### `close(timeout=1000)`
 
 Writes what is queued, releases every held key and destroys the virtual device (after
-[`close_delay`](#close_delay) if it released keys). Idempotent; afterwards `send()` raises
-`NodeClosed`. Waits at most `timeout` milliseconds; in a callback it returns at once.
+[`close_delay`](#close_delay) if it released keys). Calling it again does nothing. Afterwards
+`send()` raises `NodeClosed`. Waits at most `timeout` milliseconds; in a callback it returns at
+once.
 
 `flush()`, `release_all()` and `close()` together:
 

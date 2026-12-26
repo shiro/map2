@@ -71,10 +71,10 @@ XKB keyboard layout, used to know which characters keys type. Defaults as for
 - Type: `int`
 - Default: `10`
 
-When a hotstring mapped to a callback matches, the typed text is erased with backspaces first; the
-callback then runs after this many milliseconds per erased character, so applications have processed
-the backspaces before it types anything. The node keeps handling input meanwhile. `0` runs the
-callback right away. Hotstrings mapped to a key sequence aren't delayed.
+How long a callback waits after its hotstring was erased, in milliseconds per erased character. This
+gives applications time to process the backspaces before the callback types anything. The node keeps
+handling input meanwhile. `0` runs the callback right away. Hotstrings mapped to a key sequence
+aren't delayed.
 
 ```python
 import map2
@@ -100,8 +100,10 @@ positional-only.
 Raises:
 
 - `ValueError`: `text` is empty.
-- `ParseError`: `text` contains a character the layout can't type, or `to` is an invalid key sequence.
-- `TypeError`: `to` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
+- `ParseError`: `text` contains a character the layout can't type, or `to` is an invalid key
+  sequence.
+- `TypeError`: `to` is neither a string nor a callable, or is an async generator function
+  (`async def` with `yield`).
 
 The replacement must be typeable on the layout too. For characters outside it, call a
 [VirtualWriter](/map2/reference/virtual-writer/) from a callback:

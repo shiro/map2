@@ -5,11 +5,11 @@ sidebar:
   order: 4
 ---
 
-A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get their
-devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
-[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000) opens a single device directly. A
-Device is a link source: linking it routes only this device's events. A `DeviceInfo` describes a device
-without opening it. See [Choosing devices](/map2/guides/devices/).
+A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get
+their devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
+[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000) opens a single
+device directly. A Device is a link source: linking it routes only this device's events. A
+`DeviceInfo` describes a device without opening it. See [Choosing devices](/map2/guides/devices/).
 
 Use your own device in the filters below.
 
@@ -222,9 +222,9 @@ print(pad.abs_value("X"))  # None if the device has no X axis
 
 #### `grab(*, immediately=False)`
 
-Grabs the device (other programs stop receiving its events). By default the grab waits until no key is
-held on the device (at most `grab_timeout`: the one given to `Device.open()` or the Reader, 2000 ms
-by default; events keep being forwarded meanwhile, so keys held now still release correctly);
+Grabs the device (other programs stop receiving its events). By default the grab waits until no key
+is held on the device, but no longer than the `grab_timeout` given to `Device.open()` or the Reader
+(2000 ms by default). Events are still forwarded meanwhile, so keys held now release correctly.
 `immediately=True` grabs right away. Does nothing if the device is already grabbed.
 
 Raises:
@@ -250,8 +250,9 @@ keyboard.ungrab()  # and see them again
 
 #### `close(timeout=1000)`
 
-Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits at most `timeout`
-milliseconds until that is done, except in a callback, where it returns at once.
+Stops reading: releases held keys, ungrabs and closes the device. Calling it again does nothing.
+Waits at most `timeout` milliseconds until that is done, except in a callback, where it returns at
+once.
 
 #### `on_disconnect(callback)`
 

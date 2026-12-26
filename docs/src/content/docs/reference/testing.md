@@ -5,12 +5,15 @@ sidebar:
   order: 15
 ---
 
-`map2.testing` runs map2 scripts without hardware. Inside `with map2.testing.session():` every Reader,
-Writer, Device and Watcher uses in-memory backends (no devices are opened or grabbed, no uinput devices
-are created), time is virtual, and errors raised in the background (callbacks, timers, device tasks) are
-collected and re-raised from [`settle()`](#settletimeout5000)/[`advance()`](#advancems--timeout5000).
-`settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time). Untracked
-concurrency (threads or asyncio tasks started by your code) is not covered by `settle()`. See
+`map2.testing` runs map2 scripts without hardware. Inside `with map2.testing.session():`
+
+- devices are fake: nothing is opened, grabbed or created on your system,
+- time is virtual and moves only when you say so,
+- background errors, such as an exception in a callback, are raised by the next
+  [`settle()`](#settletimeout5000) or [`advance()`](#advancems--timeout5000).
+
+`settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time).
+It doesn't wait for threads or asyncio tasks that your code starts. See
 [Testing your scripts](/map2/guides/testing/).
 
 ```py title="test_remap.py"
@@ -47,7 +50,9 @@ Most functions take events as a string:
 | `+&nav`, `%launch` | a [virtual modifier or key](/map2/guides/virtual-keys/) |
 | `\|` | `SYN_REPORT` (end of a frame) |
 
-Key names are map2's own key names, as reported by `pressed_keys` (`left_ctrl`, `btn_left`): case-insensitive, `_` and `-` interchangeable, same aliases as in key sequences. Events print with the canonical names.
+Key names are map2's own key names, as reported by `pressed_keys` (`left_ctrl`, `btn_left`):
+case-insensitive, `_` and `-` interchangeable, same aliases as in key sequences. Events print with
+the canonical names.
 
 ## Sessions
 
@@ -147,15 +152,16 @@ assert t.drain(writer) == ""
 
 ### `settle(timeout=5000)`
 
-Blocks until every event pushed or sent so far has been fully processed, including transitive effects
-and Python callbacks, but not work parked on the virtual clock (use `advance()`/`run_timers()` for that).
+Blocks until every event pushed or sent so far has been processed, including callbacks and
+everything they send. It doesn't run timers. Use `advance()` or `run_timers()` for those.
 
 Raises:
 
-- `Exception`: the first background error (e.g. the exception a callback raised), re-raised as-is with a
-  note saying where it happened; all collected errors (that one first) are in its `errors` attribute.
+- `Exception`: the first background error (e.g. the exception a callback raised), re-raised as-is
+  with a note saying where it happened; all collected errors (that one first) are in its `errors`
+  attribute.
 - `CallbackError`: the first background error wasn't a Python exception.
-- `SettleTimeout`: quiescence wasn't reached within `timeout` milliseconds.
+- `SettleTimeout`: map2 was still busy after `timeout` milliseconds.
 - `RuntimeError`: called from inside a map2 callback.
 
 ```python
@@ -397,8 +403,8 @@ Raises:
 
 #### `unplug()`
 
-Unplugs the device: watchers get a removal, readers see the device vanish (and send synthetic releases for
-keys they forwarded). Idempotent.
+Unplugs the device: watchers get a removal, readers see the device vanish (and send releases for the
+keys they forwarded). Calling it again does nothing.
 
 ```python
 import map2
@@ -517,4 +523,4 @@ and so are the errors for invalid callback return values (`TypeError` for an uns
 class SettleTimeout(map2.Timeout)
 ```
 
-`settle()` did not reach quiescence before its timeout (a callback is blocked, or work is stuck).
+`settle()` timed out because map2 was still busy, for example because a callback is blocked.

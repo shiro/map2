@@ -67,12 +67,13 @@ The trigger (positional): a plain key such as `"tab"`, `"capslock"` or a
 - Default: `None`
 
 Makes the trigger a dual-role key. `hold` is a single key (`"left_ctrl"`, `"ctrl"`, `"left_meta"`,
-`"{f13}"`, a [virtual modifier](/map2/guides/virtual-keys/) such as `"&nav"`, ...). When a key that has no mapping in this node (and no [fallback](#map_fallbackhandler) is
-set) is pressed while the trigger is held, `hold` is pressed downstream and the key is forwarded; `hold`
-stays down for further keys and key repeat until the trigger is released. A tap without another key
-still runs the click action. Explicit mappings win and run with `hold` lifted; a mapping that is still held when `hold` engages is
-released first. Regular modifiers don't
-engage `hold`. `reset()`, `release_all()` and unplugging release it. See
+`"{f13}"`, a [virtual modifier](/map2/guides/virtual-keys/) such as `"&nav"`, ...). When a key that
+has no mapping in this node (and no [fallback](#map_fallbackhandler) is set) is pressed while the
+trigger is held, `hold` is pressed downstream and the key is forwarded; `hold` stays down for
+further keys and key repeat until the trigger is released. A tap without another key still runs the
+click action. Explicit mappings win and run with `hold` lifted; a mapping that is still held when
+`hold` engages is released first. Regular modifiers don't engage `hold`. `reset()`, `release_all()`
+and unplugging release it. See
 [dual-role keys](/map2/guides/modifier-mapper/#dual-role-keys-tap-for-one-key-hold-for-another).
 
 ```python
@@ -137,13 +138,14 @@ See [Mapper](/map2/reference/mapper/#modifier_scope).
 
 ### `map(src, dst)`
 
-Maps `src` to `dst` while the trigger is held (same syntax and semantics as
-[`Mapper.map`](/map2/reference/mapper/#mapsrc-dst)).
+Maps `src` to `dst` while the trigger is held. It works like
+[`Mapper.map`](/map2/reference/mapper/#mapsrc-dst).
 
 Raises:
 
 - `ParseError`: invalid `src` or `dst` key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function
+  (`async def` with `yield`).
 
 ### `map_key(src, dst)`
 
@@ -162,7 +164,8 @@ What tapping the trigger alone does: a key sequence string or a callable. The ca
 Raises:
 
 - `ParseError`: invalid key sequence.
-- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function (`async def` with `yield`).
+- `TypeError`: `dst` is neither a string nor a callable, or is an async generator function
+  (`async def` with `yield`).
 
 ```python
 import map2
