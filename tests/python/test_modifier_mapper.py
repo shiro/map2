@@ -454,3 +454,152 @@ def test_tap_duration(io):
 def test_tap_duration_validation(ms):
     with pytest.raises(ValueError, match="tap_duration"):
         map2.ModifierMapper("tab", tap_duration=ms)
+
+
+# --- interrupt(): act as if another key was pressed ----------------------------------------------------------
+
+
+def test_interrupt_cancels_click(io):
+    x = io(map2.ModifierMapper("capslock"))
+    m = x.nodes[0]
+    m.map_click("{esc}")
+    m.map("a", "b")
+    assert x("+capslock") == ""
+    m.interrupt()
+    assert x() == ""
+    assert m.state().tap_pending is False
+    # only the click is gone: the layer stays active until the trigger is released
+    assert m.state().trigger_down is True
+    assert x("a") == "b"
+    assert x("-capslock") == ""
+    assert x("a") == "a"
+    # the next tap clicks again
+    assert x("+capslock -capslock") == "esc"
+
+
+def test_interrupt_engages_hold(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock") == ""
+    m.interrupt()
+    assert esc_ctrl() == "+leftctrl"
+    assert m.state().holding is True
+    # ctrl stays held while the trigger is held, released only with the trigger
+    assert esc_ctrl("b") == "b"
+    assert m.is_held("left_ctrl", side="output")
+    # a second interrupt and further keys don't press it again
+    m.interrupt()
+    assert esc_ctrl("a -capslock") == "a -leftctrl"
+
+
+def test_interrupt_while_trigger_up_does_nothing(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    m.interrupt()
+    assert esc_ctrl() == ""
+    assert esc_ctrl("+capslock -capslock") == "esc"
+
+
+def test_interrupt_from_another_device():
+    """A mouse click on another device (through its own chain) interrupts the keyboard's trigger."""
+    kbd, mouse = t.add_device("K"), t.add_device("M", kind="mouse")
+    caps = map2.ModifierMapper("capslock")
+    caps.map_click("{esc}")
+    kr, kw = map2.Reader(filter=kbd.path), map2.Writer()
+    mr, mm, mw = map2.Reader(filter=mouse.path), map2.Mapper(), map2.Writer()
+
+    def on_mouse(key, state):
+        if state == "down":
+            caps.interrupt()
+        return True
+
+    mm.map_fallback(on_mouse)
+    map2.link([kr, caps, kw])
+    map2.link([mr, mm, mw])
+    t.settle()
+    kbd.write("+capslock")
+    t.settle()
+    mouse.write("btn_left")
+    t.settle()
+    kbd.write("-capslock")
+    t.settle()
+    assert t.drain(mw) == "btn_left"
+    assert t.drain(kw) == ""
+
+
+def test_interrupt_during_click_in_flight_does_nothing(io):
+    """The trigger is up and its default click still holds the key for tap_duration: no-op, the click finishes
+    normally."""
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl"))
+    m = x.nodes[0]
+    assert x("+capslock -capslock") == "+capslock"
+    m.interrupt()
+    assert x() == ""
+    assert m.state().holding is False
+    assert x(advance=TAP_MS) == "-capslock"
+
+
+def test_interrupt_after_click_ran_does_nothing(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock -capslock") == "esc"
+    m.interrupt()
+    assert esc_ctrl("a") == "a"
+
+
+def test_interrupt_when_already_holding_does_nothing(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock a") == "+leftctrl a"
+    m.interrupt()
+    assert esc_ctrl() == ""
+    assert esc_ctrl("-capslock") == "-leftctrl"
+
+
+def test_interrupt_after_mapped_key_engages_hold_like_an_unmapped_key(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock h") == "left"
+    m.interrupt()
+    assert esc_ctrl() == "+leftctrl"
+    assert esc_ctrl("-capslock") == "-leftctrl"
+
+
+def test_interrupt_breaks_out_of_a_held_layer_mapping(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    assert esc_ctrl("+capslock +h") == "+left"
+    m.interrupt()
+    assert esc_ctrl() == "-left +leftctrl"
+    assert esc_ctrl("-h -capslock") == "-leftctrl"
+
+
+def test_interrupt_before_hold_after_engages_early(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=200))
+    m = x.nodes[0]
+    m.map_click("{esc}")
+    assert x("+capslock", advance=50) == ""
+    m.interrupt()
+    assert x() == "+leftctrl"
+    # the hold_after timer is stale now
+    assert x(advance=500) == ""
+    assert x("-capslock") == "-leftctrl"
+
+
+def test_interrupt_after_reset_does_nothing(esc_ctrl):
+    m = esc_ctrl.nodes[0]
+    esc_ctrl("+capslock")
+    m.reset()
+    m.interrupt()
+    assert esc_ctrl() == ""
+    assert esc_ctrl("-capslock a") == "a"
+
+
+def test_interrupt_with_trigger_held_on_two_sources():
+    r, m, w = map2.Reader(filter={"kind": "keyboard"}), map2.ModifierMapper("capslock"), map2.Writer()
+    m.map_click("{esc}")
+    map2.link([r, m, w])
+    k1, k2 = t.add_device("K1"), t.add_device("K2")
+    t.settle()
+    k1.write("+capslock")
+    k2.write("+capslock")
+    t.settle()
+    m.interrupt()
+    k1.write("-capslock")
+    k2.write("-capslock")
+    t.settle()
+    assert t.drain(w) == ""

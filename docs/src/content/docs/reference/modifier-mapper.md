@@ -196,6 +196,38 @@ Raises:
 
 - `ParseError`: invalid `src`.
 
+### `interrupt()`
+
+Acts as if another key was pressed while the trigger is held. Only the click is cancelled: the trigger
+keeps acting as a modifier until it is released, it just won't run the click action then. With
+[`hold`](#hold), the trigger starts acting as its hold key right away (pressed now, released with the
+trigger). Does nothing while the trigger is up, including while the default click is still holding the
+trigger key.
+
+Use it to let input that doesn't pass through this node count, e.g. a mouse click on another device.
+It is queued in order with the node's input and never waits, so it is safe in callbacks.
+
+Raises:
+
+- `NodeClosed`: map2 shut down.
+
+```python
+import map2
+
+caps = map2.ModifierMapper("capslock")
+caps.map("h", "{left}")
+caps.map_click("{esc}")
+
+mouse = map2.Mapper()
+
+def on_mouse(key, state):
+    if state == "down":
+        caps.interrupt()  # capslock + click: no escape on release
+    return True  # forward the click
+
+mouse.map_fallback(on_mouse)
+```
+
 ### `snapshot(existing=None)`
 
 Without an argument, returns an opaque snapshot of the mappings and handlers; with a snapshot, restores

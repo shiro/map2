@@ -294,7 +294,7 @@ impl NodeCore for TextCore {
                             self.script.control(&mut self.emitter, &c)
                         }
                         Control::Timer(id) => self.run_callback(shared, id).await,
-                        Control::Sync => {}
+                        Control::Sync | Control::Interrupt => {}
                     }
                     self.emitter.settle();
                 }

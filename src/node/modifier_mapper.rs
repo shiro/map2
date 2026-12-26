@@ -276,6 +276,16 @@ impl NodeCore for ModifierMapperCore {
                         self.release_tap();
                     }
                 }
+                NodeMsg::Control(Control::Interrupt, _) => {
+                    // the same as an unmapped key pressed while the trigger is held
+                    if self.trigger_down {
+                        self.tap_pending = false;
+                        if self.hold.is_some() && !self.holding {
+                            self.engine.emitter.source = SourceId::SCRIPT;
+                            self.engage_hold(shared).await;
+                        }
+                    }
+                }
                 NodeMsg::Control(c, _) => {
                     if matches!(c, Control::Reset | Control::ReleaseAll) {
                         self.tap_key_held = false;
@@ -431,6 +441,13 @@ impl ModifierMapper {
     pub fn nop(&self, src: &str) -> PyResult<()> {
         let src = parse_source(src, &self.link.transformer)?;
         edit(&self.link.table, |t| insert_nop(&mut t.mappings, src)).map(drop)
+    }
+
+    /// Act as if another key was pressed while the trigger is held: the release no longer clicks and, with
+    /// `hold`, the trigger starts acting as its hold key. Does nothing while the trigger is up. Queued in order with
+    /// the node's input; never waits.
+    pub fn interrupt(&self, py: Python) -> PyResult<()> {
+        self.link.control(py, Control::Interrupt, false, 0.0, "", "")
     }
 
     /// Mapping snapshot (see `Mapper.snapshot`).

@@ -79,6 +79,9 @@ pub enum Control {
     EmitSeq(Vec<KeyActionWithMods>),
     /// Barrier: replies once everything queued before it has been handled.
     Sync,
+    /// ModifierMapper: act as if another key was pressed while the trigger is held (cancels the click, engages
+    /// `hold`). Other nodes ignore it.
+    Interrupt,
     /// A node timer fired (chord timeout, tap release). The id lets the node ignore stale timers.
     Timer(u64),
 }

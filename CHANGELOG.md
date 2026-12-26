@@ -43,6 +43,11 @@ Timings that were fixed are now arguments with the old values as defaults (all i
 - `Writer(close_delay=20)`: how long a closing Writer keeps its device after releasing its keys.
 - `Reader.close(timeout=1000)` and `Device.close(timeout=1000)`, like `Writer.close()`.
 
+`ModifierMapper.interrupt()` acts as if another key was pressed while the trigger is held: the
+release doesn't run the click action and, with `hold`, the trigger starts acting as its hold key.
+It lets input that doesn't pass through the node, such as a mouse click on another device, cancel
+the click.
+
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.

@@ -1360,6 +1360,29 @@ class ModifierMapper(_MapperBase):
         Raises:
             ParseError: Invalid ``src``.
         """
+    def interrupt(self) -> None:
+        """Act as if another key was pressed while the trigger is held.
+
+        Only the click is cancelled: the trigger keeps acting as a modifier until it is released,
+        it just won't run the click action then. With ``hold``, the trigger starts acting as its
+        hold key right away (pressed now, released with the trigger). Does nothing while the
+        trigger is up. Use it to let input that doesn't pass through this node count, e.g. a mouse
+        click on another device::
+
+            caps = map2.ModifierMapper("capslock", hold="left_ctrl")
+            caps.map_click("{esc}")
+            def on_mouse(key, state):
+                if state == "down":
+                    caps.interrupt()
+                return True  # forward the click
+
+            mouse_mapper.map_fallback(on_mouse)
+
+        Queued in order with the node's input; never waits, so it is safe in callbacks.
+
+        Raises:
+            NodeClosed: map2 shut down (see ``closed``).
+        """
     @overload
     def snapshot(self, existing: None = None) -> _ModifierMapperSnapshot:
         """Return a snapshot of the mappings and handlers (see ``Mapper.snapshot``)."""

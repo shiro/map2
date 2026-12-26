@@ -687,7 +687,7 @@ impl KeyEngine {
             Control::Press(..) | Control::Release(..) | Control::Tap(..) | Control::EmitSeq(..) => {
                 self.script.control(&mut self.emitter, c)
             }
-            Control::Sync | Control::Timer(_) => {}
+            Control::Sync | Control::Timer(_) | Control::Interrupt => {}
         }
         self.emitter.settle();
         true

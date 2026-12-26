@@ -584,9 +584,12 @@ fn over_limit(msg: &mut NodeMsg) -> (bool, Option<String>) {
                 let report = first.map(|k| format!("send_after() of {k}"));
                 (!seq.is_empty(), report)
             }
-            Control::Release(_) | Control::Reset | Control::ReleaseAll | Control::Sync | Control::Timer(_) => {
-                (true, None)
-            }
+            Control::Release(_)
+            | Control::Reset
+            | Control::ReleaseAll
+            | Control::Sync
+            | Control::Timer(_)
+            | Control::Interrupt => (true, None),
         },
         NodeMsg::SourceGone(_) | NodeMsg::SourceClosing(_) | NodeMsg::Handover(..) => (true, None),
     }
@@ -612,6 +615,7 @@ fn trace_input(msg: &NodeMsg) -> Option<(String, bool)> {
             Control::EmitSeq(_) => ("send_after()".to_string(), false),
             Control::Sync => ("sync()".to_string(), true),
             Control::Timer(_) => ("timer".to_string(), true),
+            Control::Interrupt => ("interrupt()".to_string(), false),
         },
         NodeMsg::SourceGone(src) => (format!("{} disconnected", crate::device::sources::label(*src)), true),
         NodeMsg::SourceClosing(src) => (format!("{} closing", crate::device::sources::label(*src)), true),
