@@ -5,8 +5,8 @@ sidebar:
   order: 16
 ---
 
-Most people want their remapping script to run all the time, starting at login or at boot. On most
-distributions systemd does that. This page shows two setups:
+You usually want a remapping script to run all the time, starting at login or at boot. On most
+distributions, systemd does that. This page shows two setups:
 
 - a **user service** that runs as you, when you log in. Use it if your user is in the `input` group
   ([option 1 of the secure setup](/map2/guides/secure-setup/#option-1-your-user-in-the-input-group)).
@@ -22,7 +22,7 @@ services as root.
 
 A script that ends with `map2.wait()` is ready to run as a service. `wait()` returns on `SIGTERM`,
 which is what `systemctl stop` sends, and map2 then releases all keys and removes its virtual
-devices. Two details make services more robust:
+devices. Two more things help:
 
 **Don't depend on the device being present at startup.** A Reader whose filter matches nothing
 isn't an error. It opens the device as soon as it is plugged in (hotplug), and again after it was
@@ -86,9 +86,10 @@ systemctl --user enable --now map2
 ```
 
 For `map2.Window`, the service needs your desktop's environment variables (`DISPLAY`,
-`HYPRLAND_INSTANCE_SIGNATURE` or `WAYLAND_DISPLAY`). Desktops that activate `graphical-session.target` usually import
-them into the systemd user manager. If `Window()` raises `map2.BackendUnavailable` in the service but not
-in a terminal, import them from your desktop's startup (in Hyprland, e.g.
+`HYPRLAND_INSTANCE_SIGNATURE` or `WAYLAND_DISPLAY`). Desktops that activate
+`graphical-session.target` usually import them into the systemd user manager. If `Window()` raises
+`map2.BackendUnavailable` in the service but not in a terminal, import them from your desktop's
+startup (in Hyprland, e.g.
 `exec-once = systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE DISPLAY WAYLAND_DISPLAY`)
 and restart the service.
 

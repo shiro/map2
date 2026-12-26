@@ -103,7 +103,7 @@ that mapper's input. See [Routing](/map2/guides/routing/).
 | `pressed_keys` | the keys the virtual device currently holds (canonical names such as `"left_ctrl"`) |
 | `flush(timeout=1000)` | waits until everything queued so far is written (`map2.Timeout` past `timeout`) |
 | `release_all(timeout=1000)` | releases every held key, whoever holds it (after what is already queued), and waits for it |
-| `close(timeout=1000)` | writes what is queued, releases every held key and removes the device; idempotent |
+| `close(timeout=1000)` | writes what is queued, releases every held key and removes the device; calling it again does nothing |
 | `closed` | whether `close()` was called |
 
 You rarely need these. At shutdown (the end of the script, Ctrl+C, `SIGTERM`, `map2.exit()`), map2

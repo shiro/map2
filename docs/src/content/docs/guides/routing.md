@@ -46,7 +46,7 @@ at a time:
 | `m.insert_before(x)` | mappers | puts mapper `x` between `m` and everything linked to `m` |
 
 `map2.link()` and `map2.unlink()` raise `TypeError` for a node in the wrong position (a Writer as a
-source, a Reader as a destination); a Writer simply has no `link_to()` method and a Reader no
+source, a Reader as a destination); a Writer has no `link_to()` method and a Reader no
 `link_from()`. Linking twice is harmless.
 
 `insert_after()` and `insert_before()` add a layer to a running graph without knowing its
@@ -159,12 +159,11 @@ setups, but an event can then go around forever. map2 stops that with a **hop li
 Every event counts the nodes it has passed through:
 
 - Events from a device (or from `send()` in your main code) start at 0.
-- Each node that handles an event adds 1 to whatever it emits because of it: the key passed through,
-  a remapped key, a typed sequence, what a callback returns, keys released for it later.
-- Keys a callback sends (`send()`, `press()`, `tap()`, `send_after()`, `Reader.send()`,
-  `Device.send()`) continue the count of the key that called the callback, also from an
-  `async def` callback and from tasks or `asyncio.to_thread()` calls it starts. Each call starts at
-  the same value, so sending three keys in one callback doesn't count three times.
+- Each node that handles an event adds 1 to everything it sends because of it. That includes the key
+  passed through, a remapped key, a typed sequence, what a callback returns and later releases.
+- Keys that a callback sends, for example with `send()` or `press()`, continue the count of the key
+  that called it. This also holds for `async def` callbacks, and for tasks and `asyncio.to_thread()`
+  calls they start. Sending three keys in one callback doesn't count three times.
 
 When an event reaches the limit (64 nodes by default), the node that would handle it drops it and
 reports a [`map2.LoopError`](/map2/reference/errors/#looperror) through the normal error handling
@@ -204,9 +203,9 @@ map2.default(max_hops=16)    # long chains or deep loops: raise it; tight setups
 map2.default(max_hops=None)  # back to 64
 ```
 
-The hop limit bounds how deep a loop goes, not how wide: a loop whose nodes send out more events than
-come in multiplies them at every pass. So a node also accepts only `max_loop_events` (1000) events
-that went around a loop per burst, and drops the rest of it with a `map2.LoopError`:
+The hop limit stops long loops, but not growing ones. If nodes in a loop send out more events than
+come in, the events multiply with every pass. So a node also accepts only `max_loop_events` (1000)
+events that went around a loop per burst, and drops the rest of it with a `map2.LoopError`:
 
 ```python
 import map2
@@ -216,16 +215,15 @@ map2.default(max_loop_events=None)  # no breadth check
 ```
 
 What the hop count can't follow: keys sent from threads you start yourself (`threading.Thread`)
-start at 0 again, like keys sent from your main code. A loop that goes through your own thread
-(a callback starts a thread that sends a key that calls the callback again) is never cut, so
-avoid it, or pass the work back through map2 instead (`asyncio.to_thread()` from an `async def`
-callback keeps the count).
+start at 0 again, like keys sent from your main code. If a callback starts a thread that sends a key
+that calls the callback again, that loop is never cut. Avoid it, or use `asyncio.to_thread()` in an
+`async def` callback, which keeps the count.
 
 ## Nodes stay alive while linked
 
-You don't need a variable for every node. A Reader with a `filter=` is kept alive by map2 until it
-is closed or the script ends, and a node is kept alive by the nodes linked to it, so the whole
-chain behind a Reader stays in place:
+You don't need a variable for every node. map2 keeps a Reader with a `filter=` alive until it is
+closed or the script ends. A node stays alive as long as another one links to it. So the whole chain
+behind a Reader stays in place:
 
 ```python
 import map2

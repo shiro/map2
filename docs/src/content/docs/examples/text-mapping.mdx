@@ -10,19 +10,20 @@ import source from '../../../../../examples/text_mapping.py?raw';
 
 Typing "hello" replaces it with "bye", "LaSeRs" becomes "lAsErS", and typing "Something" calls a
 function that counts how often you typed it. It shows the
-[TextMapper](/map2/reference/text-mapper/), explained in [Text mapping (hotstrings)](/map2/guides/text-mapping/).
+[TextMapper](/map2/reference/text-mapper/), explained in
+[Text mapping (hotstrings)](/map2/guides/text-mapping/).
 
 <Code code={source} lang="python" title="examples/text_mapping.py" />
 
 ## How it works
 
 - `map2.TextMapper()` lets every key through and remembers what you typed.
-- `mapper.map("hello", "bye")`: when the typed text ends with "hello", map2 sends five backspaces and
-  types "bye".
+- `mapper.map("hello", "bye")`: when the typed text ends with "hello", map2 sends five backspaces
+  and types "bye".
 - Matching is case-sensitive, and characters typed with shift count, so "LaSeRs" only matches with
   exactly that capitalization.
 - The `increment` callback runs once per match as `callback(text, state)`, after the typed word was
-  erased. It returns `None`, so the word is simply gone.
+  erased. It returns `None`, so the word is gone.
 - Shortcuts (keys typed with ctrl, meta or left alt), Enter, Tab, Escape, the arrow keys and mouse
   clicks reset what the TextMapper remembers.
 

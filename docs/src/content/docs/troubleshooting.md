@@ -66,9 +66,11 @@ The script runs without errors but your mappings have no effect:
   use `map("+a", ...)` for that. A callback that returns `None` drops the key.
 - **The script ended.** Without `map2.wait()` at the end, the script exits and map2 cleans up.
 
-[Tracing](#tracing-events) shows which of these it is: no `Reader` line means no device delivers
-events, a `Mapper` line with `no mapping: passthrough` means your mapping didn't match, no `Writer`
-line means the chain is broken after that node.
+[Tracing](#tracing-events) shows which of these it is:
+
+- no `Reader` line: no device delivers events
+- a `Mapper` line with `no mapping: passthrough`: your mapping didn't match
+- no `Writer` line: the chain is broken after the last node you see
 
 ## Tracing events
 
@@ -111,10 +113,11 @@ what a device delivered, a writer line is what was written to the virtual device
 and scan code (`MSC`) events are left out. The notes in parentheses tell you:
 
 - `no mapping: passthrough`: no mapping matched; the key went through unchanged.
-- `mapping "^h": hold {left}`, `mapping "x": sequence`, `mapping "z": nop`: the mapping that
-  matched (its trigger in key syntax) and what kind it is. Releases and repeats name the mapping
-  their press used.
-- `mapping "c": callback; callback returned True: passthrough`: a callback ran, and what it returned.
+- `mapping "^h": hold {left}`, `mapping "x": sequence`, `mapping "z": nop`: the mapping that matched
+  (its trigger in key syntax) and what kind it is. Releases and repeats name the mapping their press
+  used.
+- `mapping "c": callback; callback returned True: passthrough`: a callback ran, and what it
+  returned.
 - `break-out of mapping "^a" (its modifiers changed)`: a held mapping was released early, see
   [Releasing a modifier while the key is held](/map2/guides/mapping-keys/#releasing-a-modifier-while-the-key-is-held).
 - `swallowed: ...`: the key was held across `reset()` or a break-out and is ignored until released.
@@ -154,23 +157,24 @@ assert lines == ['[Mapper \'nav\'] +a => +b  (mapping "a": hold b)']
 
 ## Keys are typed twice
 
-You see both the original and the mapped key. The reader isn't grabbing the device, so your
-desktop still gets the original events while the writer adds the mapped ones. This happens with
-`grab=False`, or when another program (or a second map2 script or `Reader`) grabbed the device
-first. map2 then can't grab it: creating the Reader raises `map2.DeviceBusy`, or, if the grab had to
-wait for held keys, a warning saying another program has grabbed it is logged. Use the default
-`grab=True` and stop the other program.
+You see both the original and the mapped key. The reader isn't grabbing the device, so your desktop
+still gets the original events while the writer adds the mapped ones. There are two causes:
+
+- **The Reader has `grab=False`.** Remove it, the default is `True`.
+- **Something else grabbed the device first**, such as another program, a second map2 script or
+  another `Reader`. Creating the Reader then raises `map2.DeviceBusy`. If the grab had to wait for
+  held keys, map2 logs a warning instead. Stop the other program.
 
 ## A key is stuck
 
-This shouldn't happen: map2 releases a key exactly as it pressed it, also when modifiers change, a
-device is unplugged or the script exits. If a key is held down anyway:
+This shouldn't happen. map2 releases every key it pressed, even when modifiers change, a device is
+unplugged or the script exits. If a key is stuck anyway:
 
 - Press and release it on the keyboard; that usually clears it.
 - From your script, `map2.reset_all()` releases everything every node holds (mappings are kept).
 - Stopping the script releases everything its writers hold.
 
-Please [open an issue](https://github.com/shiro/map2/issues) with a script that reproduces it.
+If you can reproduce it, [open an issue](https://github.com/shiro/map2/issues) with the script.
 
 ## Wrong characters on non-US layouts
 
@@ -248,10 +252,10 @@ Chord and hotstring callbacks run once. See [Callbacks](/map2/guides/callbacks/)
 
 ## Logging and debugging
 
-map2 reports problems (a device that couldn't be grabbed, an exception in a callback with its
-traceback) through Python's `logging` module, logger `"map2"`. map2 itself only logs warnings and
-errors, and Python prints those to stderr even without any setup. Configure logging to get
-timestamps and to see your own debug messages next to map2's:
+map2 reports problems through Python's `logging` module, logger `"map2"`: a device that couldn't be
+grabbed, for example, or the traceback of an exception in a callback. It only logs warnings and
+errors, and Python prints those to stderr without any setup. Configure logging to get timestamps and
+to see your own debug messages next to map2's:
 
 ```python
 import logging

@@ -63,10 +63,10 @@ chords.map(["j", "k"], "{esc}")
   as you hold it. If you release it before the window ends, it is typed as a normal tap.
 - Keys that aren't part of any chord pass through without a delay.
 
-This means that keys used in chords reach applications up to one window late. With 50 ms that is
-rarely noticeable, but it's a reason not to put frequent letters in chords if you type fast and roll
-keys: rolling j into k within the window fires the chord. A shorter `timeout` helps with that; a
-longer one makes chords easier to hit but delays those keys more.
+So keys used in chords reach applications up to one window late. You'll rarely notice 50 ms. But if
+you type fast, keep frequent letters out of chords: pressing k before you've let go of j can fire
+j+k. A shorter `timeout` helps with that. A longer one makes chords easier to hit and delays those
+keys more.
 
 After a chord fires, its keys are "used up": their auto-repeat and release are swallowed. You must
 release a key and press it again to start a new chord.

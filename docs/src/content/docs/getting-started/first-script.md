@@ -64,7 +64,7 @@ mapper.map("f12", "hello world!")  # f12 types a sentence
 A single key maps as a key: holding capslock holds esc. A longer string is a key sequence, typed
 when you press the key. Special keys go in braces (`"{esc}"`, `"{left}"`): a plain `"esc"` would
 type the three letters. In the key you map *from*, `^`, `!`, `+` and `#` stand for ctrl, alt, shift
-and meta (`"^h"` is ctrl+h); in a sequence they are typed as characters, so to send a combo use
+and meta, so `"^h"` is ctrl+h. In a sequence they are plain characters. To send a combo, use
 `map_key("^!u", "#+w")` or `"{ctrl down}c{ctrl up}"`. The full syntax is in
 [Keys and key sequences](/map2/guides/keys-and-sequences/).
 
@@ -146,7 +146,7 @@ If you get a `map2.DevicePermissionError`, revisit the permission step of
 [Installation](/map2/getting-started/installation/).
 
 Press Ctrl+C in the terminal to stop. `map2.wait()` returns and the script ends; on the way out map2
-releases every key it was holding, ungrabs your keyboard and removes the virtual device, so your
+releases every key it was holding, ungrabs your keyboard and removes the virtual device. Your
 keyboard works normally again right away. The same cleanup runs when the script is killed with
 SIGTERM or crashes with an exception.
 

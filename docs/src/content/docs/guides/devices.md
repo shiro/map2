@@ -114,8 +114,7 @@ A filter callable that raises counts as "no match", and the exception is reporte
 [background errors](/map2/guides/errors/#errors-in-callbacks).
 
 :::caution
-`filter=` is the only way to select devices. `name=` is the node's own name for error messages, not
-a device filter.
+Only `filter=` selects devices. `name=` is the node's own name, used in error messages.
 :::
 
 ## Grab
@@ -130,10 +129,10 @@ replace a key instead of adding to it.
 | `grab_immediately=True` | grabs right away |
 | `grab=False` | read-only: map2 sees the events, and so does every other program |
 
-The default waits because you usually start a script by pressing Enter in a terminal: grabbing
-while Enter is still down would leave it stuck on the desktop. If a key is still held after
-`grab_timeout` milliseconds, map2 logs a warning and grabs anyway. Raise it if you tend to keep a key down
-while a script starts, lower it (or use `grab_immediately`) to take the keyboard sooner:
+The default waits because you usually start a script by pressing Enter in a terminal: grabbing while
+Enter is still down would leave it stuck on the desktop. If a key is still held after `grab_timeout`
+milliseconds, map2 logs a warning and grabs anyway. Raise the timeout if you tend to keep a key down
+while a script starts. Lower it, or use `grab_immediately`, to take the keyboard sooner:
 
 ```python
 import map2
@@ -141,7 +140,7 @@ import map2
 reader = map2.Reader(filter={"kind": "keyboard"}, grab_timeout=5000)
 ```
 
-`grab=False, grab_immediately=True` is contradictory and raises `ValueError`.
+`grab=False` together with `grab_immediately=True` makes no sense and raises `ValueError`.
 
 A read-only Reader suits hotkeys that run code without changing what you type. Don't link it to a
 Writer, or every key arrives twice:
@@ -277,15 +276,16 @@ for device in reader.devices:
     print(device.name, device.pressed_keys, device.is_pressed("btn_south"), device.abs_value("X"))
 ```
 
-`pressed_keys` is a `frozenset` of canonical key names (`{"left_ctrl", "a"}`); `abs_value(axis)`
-returns the last value of an absolute axis, or `None` if the device has no such axis.
+`pressed_keys` is a `frozenset` of [key names](/map2/reference/keys/) such as `{"left_ctrl", "a"}`.
+`abs_value(axis)` returns the last value of an absolute axis, or `None` if the device has no such
+axis.
 
 ### Opening one device directly
 
 `map2.Device.open(filter)` opens exactly one device without a Reader. It raises
-`map2.DeviceNotFound` if nothing matches and `ValueError` if several devices match. It takes `grab=`,
-`grab_immediately=` and `grab_timeout=` like a Reader. It is not hotplug-aware: when the device is unplugged, the
-Device ends for good.
+`map2.DeviceNotFound` if nothing matches and `ValueError` if several devices match. It takes
+`grab=`, `grab_immediately=` and `grab_timeout=` like a Reader. It is not hotplug-aware: when the
+device is unplugged, the Device ends for good.
 
 ```python
 import re
@@ -336,4 +336,5 @@ source.send("a")  # the writer types "b"
 
 - [Routing](/map2/guides/routing/)
 - [Running without root](/map2/guides/secure-setup/)
-- [Reader reference](/map2/reference/reader/), [Device reference](/map2/reference/device/), [Watcher reference](/map2/reference/watcher/)
+- [Reader reference](/map2/reference/reader/), [Device reference](/map2/reference/device/),
+  [Watcher reference](/map2/reference/watcher/)

@@ -7,9 +7,9 @@ sidebar:
 
 `map2.testing` runs your mappings without touching real hardware. Inside a testing session, every
 Reader, Writer and Window uses an in-memory backend. No device is opened or grabbed, and no uinput
-device is created, so tests run anywhere, without root, in CI. Time is virtual, so timing-dependent
-behavior (taps, chords) is deterministic. An exception raised in a callback fails the test instead
-of being logged.
+device is created, so tests run anywhere, without root, in CI. Time is virtual, so tests of taps and
+chords give the same result every time. An exception raised in a callback fails the test instead of
+being logged.
 
 ```py title="test_remap.py"
 import map2
@@ -137,8 +137,8 @@ devices that are plugged in.
 
 ## The virtual clock: taps, chords and timers
 
-In a session, time stands still until you move it. Work scheduled for later (a ModifierMapper tap,
-a pending chord, a delayed hotstring callback) only happens when you call:
+In a session, time stands still until you move it. Anything scheduled for later, such as the end of
+a tap, a pending chord or a delayed hotstring callback, happens only when you call:
 
 - `t.advance(ms)`: move the clock forward by `ms` milliseconds and fire the timers that become due,
   in order.

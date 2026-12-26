@@ -28,7 +28,8 @@ mapper.reset()                # release what the mapper holds
 
 ## Properties
 
-All key sets are `frozenset`s of canonical key names (`"left_ctrl"`, `"a"`, `"btn_left"`).
+All key sets are `frozenset`s of map2's own [key names](/map2/reference/keys/), such as `"left_ctrl"`, `"a"`
+and `"btn_left"`. Aliases don't appear in them.
 
 | Property | On | Meaning |
 | --- | --- | --- |

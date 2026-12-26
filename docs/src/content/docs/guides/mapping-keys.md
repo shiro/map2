@@ -200,7 +200,8 @@ map2.wait()
 
 There is more on this in [Choosing devices](/map2/guides/devices/#several-keyboards).
 
-**In one application only.** See [Per-application mappings](/map2/guides/windows/#switching-mappings-per-application).
+**In one application only.** See
+[Per-application mappings](/map2/guides/windows/#switching-mappings-per-application).
 
 **While another key is held, or two keys at once.** See [Custom modifiers](/map2/guides/modifier-mapper/)
 and [Chords](/map2/guides/chords/).
@@ -243,13 +244,13 @@ mapper.map("*^h", "{left}")  # ctrl+h, and ctrl+shift+h
 - If several `*` mappings match, the one that needs the most modifiers wins.
 - To a single key, the extra modifiers are kept: with the mappings above, ctrl+shift+h sends
   shift+left (ctrl is used up by the mapping, shift is extra). A sequence is typed without them.
-- A held `*` mapping breaks out when a modifier its source **requires** is released, like a mapping
-  without `*`: hold ctrl+h with `"*^h"`, release ctrl, and left is released and the rest of that
-  `h` press is ignored. Modifiers the source doesn't require can come and go: they go through
-  (press shift while holding ctrl+h and you get shift+left). Virtual modifiers count like real
-  ones, and `"*^h"` stays on while either ctrl is held, while `"*{left_ctrl}h"` needs the left one.
-- `*` only works at the very start of a mapping source (`"*^h"`, not `"^*h"`). Alone, `"*"` is
-  still the `*` key.
+- A held `*` mapping ends when you release a modifier its source **requires**, like a mapping
+  without `*`. Hold ctrl+h with `"*^h"`, then release ctrl: left is released, and the rest of that
+  `h` press is ignored. Other modifiers can come and go. Press shift while holding ctrl+h and you
+  get shift+left. Virtual modifiers count like real ones, and `"*^h"` stays on while either ctrl is
+  held, while `"*{left_ctrl}h"` needs the left one.
+- `*` only works at the very start of a mapping source (`"*^h"`, not `"^*h"`). Alone, `"*"` is still
+  the `*` key.
 
 This is handy for [virtual modifier](/map2/guides/virtual-keys/) layers: `"*{&nav}h"` keeps working
 with shift held.
@@ -267,9 +268,10 @@ mapper.map("f1 down", "{mute}")   # the press taps mute; f1's repeats and releas
 mapper.map("f2 up", "{esc}")      # f2 itself still goes through; its release also taps esc
 ```
 
-The rest of the key's events follow what its press did (see
-[below](#press-and-release-stay-together)): a mapped `"down"` consumes the whole press, while with
-only `"up"` or `"repeat"` mapped the key passes through and the mapping is emitted in addition.
+The rest of the key's events follow what its press did, see
+[below](#press-and-release-stay-together). If you map `"down"`, the key itself no longer goes
+through. If you map only `"up"` or `"repeat"`, the key goes through as usual and the mapping is sent
+as well.
 
 ## Fallback for unmapped keys
 
@@ -300,9 +302,9 @@ next press. Keys can't get stuck because of a remap.
 
 ### Releasing a modifier while the key is held
 
-With `map("^a", "b")`: hold ctrl, press `a` (`b` goes down), then let go of ctrl while still
-holding `a`. ctrl+a no longer matches, so `b` is released right away, and the rest of that press
-of `a` (its repeats and its release) is ignored. Press `a` again to type an `a`.
+Say you have `map("^a", "b")`. You hold ctrl and press `a`, and `b` goes down. Then you let go of
+ctrl while still holding `a`. Ctrl+a no longer matches, so `b` is released right away. The repeats
+and the release of that `a` are ignored. Press `a` again to type an `a`.
 
 Mappings without modifiers are not affected by modifier changes: with `map("x", "y")`, pressing or
 releasing shift while `x` is held changes nothing about the held `y`.

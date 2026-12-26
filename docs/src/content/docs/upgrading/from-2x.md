@@ -127,10 +127,9 @@ See [Callbacks](/map2/guides/callbacks/).
 
 - Like regular callbacks, they are called on every key state as `callback(key, state)`; check
   `state` to act once per press.
-- 2.x started the coroutine and moved on. 3.x waits for it before the node handles the next key,
-  and uses its return value like a regular callback's (return a string to type it, `True` to
-  forward the key). A coroutine that sleeps for two seconds now holds up the keys behind it for
-  two seconds, so start long-running work as a task:
+- 2.x started the coroutine and moved on. In 3.x the node waits for it before it handles the next
+  key, and uses its return value like a regular callback's. A coroutine that sleeps for two seconds
+  now holds up the keys behind it for two seconds. Start long work as a task instead:
 
 ```python
 import asyncio
@@ -294,8 +293,8 @@ mapper.map_relative(on_move)
 ## Grabbing waits for released keys
 
 2.x grabbed devices as soon as the Reader was created, so the Enter key you pressed to start the
-script could get stuck. 3.x waits until no key on the device is held, then grabs (at most 2000
-ms, `grab_timeout`). Options:
+script could get stuck. 3.x first waits until no key on the device is held, for up to 2000 ms
+(`grab_timeout`). Options:
 
 ```python
 import map2
@@ -309,7 +308,7 @@ With `grab=False` other programs keep receiving the original events, useful for 
 watch input. `reader.grab()` and `reader.ungrab()` switch at runtime.
 
 Writers emit events in the frames they arrive in, without the 1 ms delay 2.x added after every key.
-If an application relied on keys arriving slowly, please
+If an application relied on keys arriving slowly,
 [open an issue](https://github.com/shiro/map2/issues).
 
 ## Other changes

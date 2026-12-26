@@ -7,8 +7,8 @@ sidebar:
 
 map2 handles more than keys. Mouse buttons and gamepad buttons are keys too (`btn_left`,
 `btn_south`), so `map()` works for them. Mouse motion, scroll wheels and gamepad sticks are *axes*.
-You handle them with `map_relative()` and `map_absolute()`, and emit them with `{relative ...}` and
-`{absolute ...}` in key sequences.
+`map_relative()` and `map_absolute()` react to them, and `{relative ...}` and `{absolute ...}` in a
+key sequence send them.
 
 ## Buttons
 
@@ -255,8 +255,9 @@ map2.wait()
 ```
 
 `Writer.send()` is safe to call from any thread. Mark the threads `daemon=True` so they don't keep
-the script alive after `map2.wait()` returns. The [WASD mouse control
-example](/map2/examples/wasd-mouse-control/) does the same with a small `setInterval` helper class.
+the script alive after `map2.wait()` returns. The
+[WASD mouse control example](/map2/examples/wasd-mouse-control/) does the same with a small
+`setInterval` helper class.
 
 ## See also
 

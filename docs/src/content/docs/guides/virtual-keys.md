@@ -43,7 +43,8 @@ map2.wait()
   applications never see it.
 - The `*` in front means "also when other modifiers are held", and those modifiers are kept: with
   shift held, `*{&nav}h` sends shift+left. Releasing `capslock` (so `&nav`) while `h` is held
-  releases `left`, but pressing or releasing shift doesn't. See [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-).
+  releases `left`, but pressing or releasing shift doesn't. See
+  [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-).
 - While `&nav` is held, keys without a `{&nav}…` mapping in the layer node pass through unchanged.
 - Mappers that never mention `&nav` ignore it: their mappings keep working while the layer is on.
 

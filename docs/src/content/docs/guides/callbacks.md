@@ -125,21 +125,21 @@ Any other return value (a number, a list), an unparsable string or an exception 
 
 ## Axis, chord and text callbacks
 
-- `mapper.map_relative(handler)` and `mapper.map_absolute(handler)` call `handler(axis, value)`
-  for mouse movement, scroll wheels, sticks and touch input, e.g. `("rel_x", 5)`. Same arity rules,
-  `ctx` and return values; return `True` to forward the movement. See
-  [Mice and gamepads](/map2/guides/mouse-and-gamepads/).
-- [ChordMapper](/map2/reference/chord-mapper/) and [TextMapper](/map2/reference/text-mapper/) callbacks run
-  **once** per chord or hotstring, with state `"down"`: `callback("j+k", "down")`,
+- `mapper.map_relative(handler)` and `mapper.map_absolute(handler)` call `handler(axis, value)` for
+  mouse movement, scroll wheels, sticks and touch input, e.g. `("rel_x", 5)`. They can take fewer
+  parameters or `ctx`, and return the same values as key callbacks. Return `True` to forward the
+  movement. See [Mice and gamepads](/map2/guides/mouse-and-gamepads/).
+- [ChordMapper](/map2/reference/chord-mapper/) and [TextMapper](/map2/reference/text-mapper/)
+  callbacks run **once** per chord or hotstring, with state `"down"`: `callback("j+k", "down")`,
   `callback("btw", "down")`.
 
 ## Slow work and `async`
 
-Callbacks run in the background, one at a time per node. While a callback runs, its node
-processes no other events: a callback that sleeps for a second freezes your keyboard for a second.
-Each call may run on a different one of map2's threads, so data in a `threading.local()` doesn't carry
-over from one call to the next; keep state in ordinary variables (a global, a closure, an object).
-Keep callbacks short and start anything slow in a thread:
+Callbacks run in the background, one at a time per node. While a callback runs, its node processes
+no other events: a callback that sleeps for a second freezes your keyboard for a second. Calls can
+run on different threads, so data in a `threading.local()` doesn't carry over from one call to the
+next. Keep state in ordinary variables: a global, a closure or an object. Keep callbacks short and
+start anything slow in a thread:
 
 ```python
 import subprocess
@@ -157,9 +157,9 @@ mapper.map("#enter", open_terminal)
 
 `subprocess.Popen(["kitty"])` also works: it returns without waiting for the program.
 
-A callback that never returns (for example one that waits for something only its own node would
-do) freezes its node for good. If a callback runs longer than 2000 ms, map2 reports it as an
-[error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
+A callback that never returns freezes its node for good. That happens, for example, when it waits
+for something only its own node can do. If a callback runs longer than 2000 ms, map2 reports it as
+an [error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
 script whose callbacks are slow on purpose can move that threshold with
 [`map2.default(slow_callback=...)`](/map2/reference/map2/#defaultoptions):
 
@@ -171,10 +171,9 @@ map2.default(slow_callback=10_000)  # only report callbacks that take more than 
 
 ### `async def` callbacks
 
-An `async def` function can be mapped like any other callback: it is called with the same
-arguments, and its return value works the same way (`None` drops the event, a string is typed,
-`True` forwards the event). The coroutine runs on an asyncio event loop that map2 starts in a
-daemon thread the first time it's needed, so you can `await` asyncio APIs:
+You can map an `async def` function like any other callback. It gets the same arguments and returns
+the same values. The coroutine runs on an asyncio event loop, which map2 starts in a daemon thread
+the first time it's needed, so you can `await` asyncio APIs:
 
 ```python
 import asyncio
@@ -193,36 +192,33 @@ async def lookup(key, state):
 mapper.map("f5", lookup)
 ```
 
-- **The node waits for the coroutine.** It handles its next event only after the coroutine
-  finished, so the order of keys through it is kept, but a coroutine that takes 100 ms delays
-  every key behind it by 100 ms, like a slow regular callback. Other nodes keep running. For
-  long work, start a task with `asyncio.create_task(...)` and return right away (the task isn't
-  awaited by the node; keep a reference to it).
-- **At most 5000 ms.** A coroutine still running after 5000 ms is cancelled, its event is
-  dropped and an [error is reported](#errors-in-callbacks); the node goes on with its next event.
-  So a coroutine can't freeze a node for good, even one that waits for something only the same
-  node could deliver (its next key). Change the limit with
+- **The node waits for the coroutine.** It handles its next event only after the coroutine has
+  finished. That keeps keys in order, but a coroutine that takes 100 ms delays every key behind it
+  by 100 ms. Other nodes keep running. For long work, start a task with `asyncio.create_task(...)`,
+  keep a reference to it and return right away. The node doesn't wait for the task.
+- **At most 5000 ms.** A coroutine still running after 5000 ms is cancelled, its event is dropped
+  and an [error is reported](#errors-in-callbacks); the node goes on with its next event. So a
+  coroutine can't freeze a node for good, even if it waits for a key that only the same node can
+  deliver. Change the limit with
   [`map2.default(async_timeout=...)`](/map2/reference/map2/#defaultoptions), e.g.
   `async_timeout=15_000` for a coroutine that asks a slow web service.
 - All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)
-  holds up every coroutine. Use `await asyncio.to_thread(...)` for those. While the loop is
-  blocked, async callbacks of other keys are dropped with an error instead of waiting; nodes
-  without async callbacks aren't affected.
-- Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is
-  dropped, as for regular callbacks.
+  holds up every coroutine. Use `await asyncio.to_thread(...)` for those. While the loop is blocked,
+  async callbacks of other keys are dropped with an error. Nodes without async callbacks aren't
+  affected.
+- Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is dropped,
+  as for regular callbacks.
 - A coroutine is a callback too: map2 calls made from it
-  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)`
-  (calls that only wait, such as `sync()` and `writer.flush()`, raise `RuntimeError` there).
-- The report for slow callbacks (`slow_callback`) doesn't apply to coroutines: the
-  `async_timeout` limit above covers them. The code before the coroutine is handed over (a regular function that returns a
-  coroutine) is reported like any callback.
-- `asyncio.to_thread(...)` and `run_in_executor(None, ...)` run on map2's own daemon threads:
-  work still running there doesn't delay the end of your script or map2's cleanup.
-- If the event loop is stopped or broken by your code (`loop.stop()`, an exception escaping a
-  loop callback), the coroutines it was running are dropped with an error, and the next one
-  starts a new loop.
-- At shutdown, coroutines that are still running get a short grace period, then they are
-  cancelled (`asyncio.CancelledError`; their events are dropped) and the loop is stopped.
+  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)` (calls
+  that only wait, such as `sync()` and `writer.flush()`, raise `RuntimeError` there).
+- `slow_callback` doesn't apply to coroutines, because the `async_timeout` limit above covers them.
+  A regular function that returns a coroutine is still reported if the function itself is slow.
+- `asyncio.to_thread(...)` and `run_in_executor(None, ...)` run on map2's own daemon threads: work
+  still running there doesn't delay the end of your script or map2's cleanup.
+- If your code stops or breaks the event loop, for example with `loop.stop()`, the coroutines it was
+  running are dropped with an error. The next one starts a new loop.
+- At shutdown, coroutines that are still running get a short grace period, then they are cancelled
+  (`asyncio.CancelledError`; their events are dropped) and the loop is stopped.
 - In tests, [`settle()`](/map2/reference/testing/) waits until running coroutines have finished.
   `asyncio.sleep` uses real time (the virtual clock doesn't apply to it), so keep the sleeps in
   tested coroutines short.

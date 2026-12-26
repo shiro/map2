@@ -56,9 +56,9 @@ map2.link([mouse, writer])  # mouse events go straight to the writer
 map2.wait()
 ```
 
-Links can be changed while the script runs (`unlink`, `insert_after`, ...), and may form loops
-(a hop limit stops events that would go around forever). Linked nodes stay alive even without a variable. See
-[Routing](/map2/guides/routing/).
+You can change links while the script runs, with `unlink`, `insert_after` and others. Links may form
+loops: a limit stops events that would go around forever. Linked nodes stay alive even without a
+variable. See [Routing](/map2/guides/routing/).
 
 ## Grabbing
 
@@ -109,17 +109,18 @@ is dropped. See [Handling errors](/map2/guides/errors/).
 
 ## Defaults and tuning
 
-Every timing and limit map2 uses has a default that suits most setups, and none of them is fixed.
-Settings that belong to one node are arguments of its constructor: how close together chord keys must
-be (`ChordMapper(timeout=...)`), how long a grab waits for held keys (`Reader(grab_timeout=...)`),
-how long a tap of a custom modifier lasts (`ModifierMapper(tap_duration=...)`), and so on; the
-guides introduce each one where it matters. Settings for the whole script, such as the keyboard
-layout, the loop limits and the callback and shutdown timeouts, go through
-[`map2.default()`](/map2/reference/map2/#defaultoptions).
+The default timings and limits suit most setups, and you can change all of them.
 
-Every duration in map2 is a number of milliseconds: the chord window (`timeout=50`), the timeout of
-a call that waits (`sync(timeout=500)`), the time a key has been held (`held_for`) and the virtual clock
-in tests (`advance(50)`).
+- **Settings of one node** are arguments of its constructor. For example, `ChordMapper(timeout=...)`
+  sets how close together chord keys must be, and `Reader(grab_timeout=...)` how long a grab waits
+  for held keys. The guides introduce each one where it matters.
+- **Settings of the whole script** go through
+  [`map2.default()`](/map2/reference/map2/#defaultoptions): the keyboard layout, the loop limits,
+  and the callback and shutdown timeouts.
+
+Every duration in map2 is in milliseconds. That goes for options (`timeout=50`), calls that wait
+(`sync(timeout=500)`), how long a key has been held (`held_for`) and the clock in tests
+(`advance(50)`).
 
 ## Next steps
 

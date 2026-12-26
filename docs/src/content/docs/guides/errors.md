@@ -7,8 +7,8 @@ sidebar:
 
 map2 reports problems with ordinary Python exceptions, in two places:
 
-- **At the call that caused them.** Constructors, `map()`, `link()`, `send()` and the rest check
-  their arguments right away, so a typo in a key name fails at that line, not later while you type.
+- **At the call that caused them.** Constructors, `map()`, `link()` and `send()` check their
+  arguments right away. A typo in a key name fails at that line, not later while you type.
 - **In the background.** Your callbacks run later, on map2's threads. Their exceptions are logged
   (or passed to your handler) and map2 keeps running.
 
@@ -34,10 +34,10 @@ builtin exception, so `except ValueError` or `except OSError` catches them as we
 | `map2.LoopError` | | reported, never raised: an event went around a loop until the hop limit, see [Cycles](/map2/guides/routing/#cycles) |
 
 Plain builtin exceptions are used for programming mistakes: `TypeError` for wrong argument types,
-unknown keyword arguments, invalid filters and links in the wrong direction (with a "did you
-mean" hint for typos); `ValueError` for invalid values such as an unknown `modifier_scope`,
-contradictory options (`grab=False, grab_immediately=True`).
-The [reference](/map2/reference/errors/) lists what each function raises.
+unknown keyword arguments, invalid filters and links in the wrong direction (with a "did you mean"
+hint for typos); `ValueError` for invalid values, such as an unknown `modifier_scope`, and for
+options that don't go together, such as `grab=False, grab_immediately=True`. The
+[reference](/map2/reference/errors/) lists what each function raises.
 
 ### `ParseError`
 
@@ -103,9 +103,9 @@ hooks. When one of them raises (or a mapping callback returns something invalid)
 2. drops the event that caused it,
 3. keeps running.
 
-An event that goes around a loop of linked nodes (or of callbacks sending keys) until the hop limit
-is reported the same way, as a [`map2.LoopError`](/map2/reference/errors/#looperror) with `ctx`
-holding `context` and `node`; see [Cycles](/map2/guides/routing/#cycles).
+An event that goes around a loop until it reaches the hop limit is reported the same way, as a
+[`map2.LoopError`](/map2/reference/errors/#looperror). Its `ctx` has `context` and `node`. See
+[Cycles](/map2/guides/routing/#cycles).
 
 ### Your own handler
 

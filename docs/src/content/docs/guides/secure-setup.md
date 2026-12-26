@@ -123,7 +123,8 @@ Run the script as that user:
 sudo -u map2 /home/map2/venv/bin/python /home/map2/my-script.py
 ```
 
-To start it automatically, use a system service: see [Autostart](/map2/guides/autostart/#a-system-service-for-a-dedicated-user).
+To start it automatically, use a system service: see
+[Autostart](/map2/guides/autostart/#a-system-service-for-a-dedicated-user).
 
 :::note[Window needs your desktop session]
 [`map2.Window`](/map2/reference/window/) talks to your desktop (the Hyprland socket, the X11

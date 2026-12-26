@@ -31,10 +31,11 @@ Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/d
 
 ## What triggers a hotstring
 
-Every key you type passes through unchanged. The TextMapper also remembers the characters you
-typed (the last 32, or as many as the longest hotstring has). A hotstring fires on the key press that completes it: as soon as you type the
-w of "btw", map2 releases that w, sends three backspaces and then "by the way". The rest of that
-key press (its repeats and release) is ignored, so holding the w a bit longer types nothing extra.
+Every key you type passes through unchanged. The TextMapper also remembers the characters you typed
+(the last 32, or as many as the longest hotstring has). A hotstring fires on the key press that
+completes it: as soon as you type the w of "btw", map2 releases that w, sends three backspaces and
+then "by the way". The rest of that key press (its repeats and release) is ignored, so holding the w
+a bit longer types nothing extra.
 
 - **Matching is on the end of the typed text**, even in the middle of a word: typing "subtwo" fires
   "btw". Start hotstrings with a character you don't otherwise type in that position, such as `;`
@@ -46,7 +47,8 @@ key press (its repeats and release) is ignored, so holding the w a bit longer ty
 - **After a match, the buffer is cleared**, so the replacement can't trigger another hotstring.
 
 The arguments of `map(text, to)` are positional. `text` is plain text, taken literally (`{` is a
-brace here, not a key name), of any length, and can't be empty (`ValueError`). `to` is a [key sequence](/map2/guides/keys-and-sequences/) or a callable.
+brace here, not a key name), of any length, and can't be empty (`ValueError`). `to` is a
+[key sequence](/map2/guides/keys-and-sequences/) or a callable.
 
 ## What resets the buffer
 
@@ -67,10 +69,10 @@ Backspace, one more deletion), so the buffer stays equal to the text on screen.
 ## Calling a function
 
 A callable runs once per match as `callback(text, state)`, with the matched text and `"down"`. It
-runs after the backspaces, with a short delay so applications have processed them first: 10 ms per
-erased character, set with `TextMapper(callback_delay=...)` (an application that lags behind
-needs more, `0` runs the callback right away). Return a key sequence to type it, or `None` to type
-nothing:
+runs after the backspaces, with a delay of 10 ms per erased character so applications can keep up.
+Change the delay with `TextMapper(callback_delay=...)`: raise it for an application that lags
+behind, or use `0` to run the callback right away. Return a key sequence to type it, or `None` to
+type nothing:
 
 ```python
 import datetime

@@ -16,7 +16,7 @@ to no window, it prints the window that lost it. It is the quickest way to find 
 
 ## How it works
 
-- `map2.Window()` connects to the desktop (Hyprland, X11, or Sway and other wlroots
+- `map2.Window()` connects to the desktop (Hyprland, X11, or Sway and other wlroots-based
   compositors). On other desktops it raises
   `map2.BackendUnavailable`.
 - `window.on("focus", on_focus)` calls `on_focus` with a dict with `class`, `instance` and `title`.
