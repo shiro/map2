@@ -66,7 +66,7 @@ Event numbers (`event3`) can change between boots. Prefer the stable symlinks in
 
 | Form | Matches |
 | --- | --- |
-| `str` | an exact device path; symlinks such as `/dev/input/by-id/...` are resolved. Not a regex. |
+| `str` | an exact device path. Symlinks such as `/dev/input/by-id/...` are followed, also when the device is plugged in later or gets another number. Not a regex. |
 | `re.Pattern` | the device **name**, with `re.search` (unanchored) |
 | `dict` | every given key must match |
 | callable | `filter(info)` returns true for the devices to use |

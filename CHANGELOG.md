@@ -48,6 +48,12 @@ release doesn't run the click action and, with `hold`, the trigger starts acting
 It lets input that doesn't pass through the node, such as a mouse click on another device, cancel
 the click.
 
+### Fixed
+
+- A symlink in `filter=` such as `/dev/input/by-id/...` is followed each time a device appears, not only
+  when the Reader or Watcher is created. The device now opens when it is plugged in later or gets another
+  event number, and another device that takes over the old number no longer matches.
+
 ## [3.0.0] - 2026-12-25
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.

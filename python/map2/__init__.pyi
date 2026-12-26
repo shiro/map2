@@ -159,7 +159,8 @@ _SingleDeviceFilter: TypeAlias = str | re.Pattern[str] | DeviceMatcher | Callabl
 DeviceFilter: TypeAlias = _SingleDeviceFilter | list[_SingleDeviceFilter] | tuple[_SingleDeviceFilter, ...]
 """Which devices to use.
 
-- ``str``: a device path (symlinks such as ``/dev/input/by-id/...`` are resolved),
+- ``str``: a device path (symlinks such as ``/dev/input/by-id/...`` are followed each time a device is
+  plugged in),
 - ``re.Pattern``: searched in the device name,
 - :class:`DeviceMatcher` dict: all keys must match,
 - ``callable(DeviceInfo) -> bool``: a filter that raises counts as "no match" (and is reported),

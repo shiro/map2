@@ -21,7 +21,7 @@ import map2
 # every keyboard, including ones plugged in later
 keyboards = map2.Reader(filter={"kind": "keyboard"})
 
-# one specific device (symlinks such as /dev/input/by-id/... are resolved)
+# one specific device (symlinks such as /dev/input/by-id/... are followed)
 mouse = map2.Reader(filter="/dev/input/by-id/my-mouse")
 
 # a regex searched in the device name
@@ -73,8 +73,9 @@ logger `"map2"`.
 Which devices to read. This is the only way to select devices; see
 [Choosing devices](/map2/guides/devices/#filter) for a walkthrough.
 
-- `str`: a device path, e.g. `"/dev/input/event3"`; symlinks such as `/dev/input/by-id/...` are resolved.
-  Not a regular expression.
+- `str`: a device path, e.g. `"/dev/input/event3"`. Not a regular expression. Symlinks such as
+  `/dev/input/by-id/...` are followed each time a device is plugged in, so the filter keeps matching when the
+  device gets another event number.
 - `re.Pattern`: searched (`re.search`) in the device name.
 - `dict` ([`DeviceMatcher`](/map2/reference/map2/#type-aliases)): every given key must match. Values are
   an exact `str` or an `re.Pattern`, an `int` for `vendor`/`product`/`bustype`, a device kind for `kind`.

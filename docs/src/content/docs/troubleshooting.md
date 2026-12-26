@@ -44,7 +44,7 @@ print(map2.list_devices("/dev/input/by-id/my-keyboard"))  # what your filter mat
 print(map2.list_devices({"kind": "keyboard"}))  # all keyboards
 ```
 
-- A `str` filter is a path; it must be exact (symlinks are resolved). Use `re.compile(...)` to
+- A `str` filter is a path; it must be exact (symlinks are followed). Use `re.compile(...)` to
   search the device name.
 - Many keyboards show up as several devices (one for keys, one for media keys, ...). A name or
   `{"kind": "keyboard"}` filter picks up all of them.

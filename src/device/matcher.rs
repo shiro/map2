@@ -1,7 +1,7 @@
 //! Device filters: which devices a Reader opens or a Watcher reports.
 //!
 //! ```python
-//! filter="/dev/input/event3"                          # exact path (symlinks are resolved)
+//! filter="/dev/input/event3"                          # exact path (symlinks are followed)
 //! filter=re.compile("Keychron")                         # device name (search)
 //! filter={"name": re.compile("Keychron"), "kind": "keyboard"}
 //! filter=lambda info: "Gaming" in info.name             # callable(DeviceInfo) -> bool
@@ -9,8 +9,11 @@
 //! ```
 //! A list matches if any filter matches. Within a dict matcher all keys must match. Unknown
 //! keys and empty matchers raise `TypeError` (an empty matcher would match every device).
+//!
+//! A path is kept as given and its symlinks are followed at each match: udev points `/dev/input/by-id/...` at another
+//! `eventN` when the device is plugged in again, and the link doesn't exist while the device is away.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use pyo3::types::PyList;
 
@@ -70,13 +73,21 @@ fn opt_match(m: &Option<MatcherValue>, value: Option<&str>) -> bool {
     }
 }
 
+/// `path` is the device's real node; a symlink in the filter is resolved now, not when the filter was made.
+fn path_match(m: &Option<MatcherValue>, path: &Path) -> bool {
+    match m {
+        Some(MatcherValue::Str(s)) => canonicalize_device_path(s) == path,
+        _ => opt_match(m, path.to_str()),
+    }
+}
+
 impl DeviceMatcher {
     pub fn is_match(&self, info: &DeviceInfo) -> bool {
         self.vendor.is_none_or(|v| v == info.vendor)
             && self.product.is_none_or(|v| v == info.product)
             && self.bustype.is_none_or(|v| v == info.bustype)
             && self.kind.as_ref().is_none_or(|k| info.kinds().contains(&k.as_str()))
-            && opt_match(&self.path, info.path.to_str())
+            && path_match(&self.path, &info.path)
             && opt_match(&self.name, info.name.as_deref())
             && opt_match(&self.phys, info.phys.as_deref())
             && opt_match(&self.uniq, info.uniq.as_deref())
@@ -108,12 +119,7 @@ impl DeviceMatcher {
             })
         };
         match key {
-            "path" => {
-                self.path = Some(match MatcherValue::extract(key, value)? {
-                    MatcherValue::Str(s) => MatcherValue::Str(canonicalize_device_path(&s).to_string_lossy().into()),
-                    v => v,
-                })
-            }
+            "path" => self.path = Some(MatcherValue::extract(key, value)?),
             "name" => self.name = Some(MatcherValue::extract(key, value)?),
             "phys" => self.phys = Some(MatcherValue::extract(key, value)?),
             "uniq" => self.uniq = Some(MatcherValue::extract(key, value)?),
@@ -216,11 +222,7 @@ impl DeviceFilter {
 
 fn parse_one(item: &Bound<PyAny>) -> PyResult<DeviceFilter> {
     if let Ok(path) = item.extract::<String>() {
-        let path: PathBuf = canonicalize_device_path(&path);
-        return Ok(DeviceFilter::Matcher(DeviceMatcher {
-            path: Some(MatcherValue::Str(path.to_string_lossy().into())),
-            ..Default::default()
-        }));
+        return Ok(DeviceFilter::Matcher(DeviceMatcher { path: Some(MatcherValue::Str(path)), ..Default::default() }));
     }
     if let Ok(dict) = item.downcast::<PyDict>() {
         return Ok(DeviceFilter::Matcher(DeviceMatcher::from_dict(dict)?));

@@ -285,6 +285,45 @@ def test_on_connect_non_false_falsy_keeps_open_device(kbd):
     assert len(r.devices) == 1 and kbd.grabbed
 
 
+@pytest.fixture
+def by_id(tmp_path):
+    """A stable symlink like udev's /dev/input/by-id/...: `plug(n)` adds the device as event<n> and points it there."""
+    link = tmp_path / "by-id-kbd"
+
+    def plug(n):
+        node = tmp_path / f"event{n}"
+        node.touch()
+        link.unlink(missing_ok=True)
+        link.symlink_to(node)
+        dev = t.add_device("Fake Keyboard", path=str(node))
+        t.settle()
+        return dev
+
+    plug.link = str(link)
+    return plug
+
+
+@pytest.mark.parametrize("as_filter", [lambda p: p, lambda p: {"path": p}, lambda p: [p, "/dev/input/none"]])
+def test_symlink_filter_opens_device_plugged_in_later(by_id, as_filter):
+    r = map2.Reader(filter=as_filter(by_id.link))
+    dev = by_id(5)
+    assert [d.path for d in r.devices] == [dev.path]
+
+
+def test_symlink_filter_follows_replug_under_another_number(by_id, tmp_path):
+    first = by_id(5)
+    r, w = map2.Reader(filter=by_id.link), map2.Watcher(filter=by_id.link)
+    first.unplug()
+    t.settle()
+    assert r.devices == []
+    second = by_id(7)
+    assert [d.path for d in r.devices] == [d.path for d in w.devices] == [second.path]
+    # another device that gets the old number doesn't match
+    t.add_device("Other", path=str(tmp_path / "event5"))
+    t.settle()
+    assert [d.path for d in r.devices] == [d.path for d in w.devices] == [second.path]
+
+
 def test_unplug_with_key_held_sends_synthetic_release(kbd):
     r, w = read_chain(filter=kbd.path)
     gone = []
