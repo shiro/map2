@@ -616,10 +616,10 @@ impl Reader {
         crate::device::py::key_name_set(py, keys)
     }
 
-    /// Whether `key` is held on any of the reader's devices.
+    /// Whether `key` is held on any of the reader's devices. A modifier without a side (`"ctrl"`) matches either side.
     pub fn is_pressed(&self, key: &str) -> PyResult<bool> {
-        let code = crate::device::py::parse_key_code(key)?;
-        Ok(self.inner.device_shared().iter().any(|d| d.pressed_keys().contains(&code)))
+        let codes = crate::device::py::parse_key_codes(key)?;
+        Ok(self.inner.device_shared().iter().any(|d| d.pressed_keys().iter().any(|k| codes.contains(k))))
     }
 
     /// Grabs every device (once no key is held on it, or right away with `immediately=True`);

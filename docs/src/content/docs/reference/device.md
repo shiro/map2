@@ -196,9 +196,7 @@ print(keyboard.pressed_keys, keyboard.is_pressed("left_ctrl"))
 
 Whether `key` is held on the device.
 
-A name without a side (`"ctrl"`) means the left key
-here, unlike in [`is_held()`](/map2/reference/mapper/#is_heldkey--sideinput). Only key names work, not
-characters such as `"!"`.
+A name without a side (`"ctrl"`) matches either side. Only key names work, not characters such as `"!"`.
 
 Raises:
 

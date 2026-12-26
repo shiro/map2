@@ -44,15 +44,18 @@ pub fn key_name_set(py: Python, codes: impl IntoIterator<Item = u16>) -> PyResul
     Ok(pyo3::types::PyFrozenSet::new(py, &names)?.into_any().unbind())
 }
 
-/// Parses a key name for `is_pressed()`.
-pub fn parse_key_code(name: &str) -> PyResult<u16> {
+/// Parses a key name for `is_pressed()`: any of the returned keys counts. A modifier without a side (`"ctrl"`) is both.
+pub fn parse_key_codes(name: &str) -> PyResult<Vec<u16>> {
+    if let Some(kind) = crate::modifier::ModifierKind::from_name(name) {
+        return Ok(kind.both().iter().filter_map(|m| m.ev_key()).map(|k| k as u16).collect());
+    }
     let key = crate::key_defs::key_from_name(name).ok_or_else(|| {
         let suggestions = crate::key_defs::suggest_key_names(name, 1);
         let hint = suggestions.first().map(|s| format!("; did you mean '{s}'?")).unwrap_or_default();
         crate::error::parse_error(format!("unknown key '{name}'{hint}"), name, None, None)
     })?;
     match key.event_code {
-        EventCode::EV_KEY(k) => Ok(k as u16),
+        EventCode::EV_KEY(k) => Ok(vec![k as u16]),
         _ => Err(PyValueError::new_err(format!("'{name}' is not a key or button"))),
     }
 }
@@ -504,10 +507,10 @@ impl DevicePy {
         key_name_set(py, self.shared().pressed_keys())
     }
 
-    /// Whether `key` is held on the device.
+    /// Whether `key` is held on the device. A modifier without a side (`"ctrl"`) matches either side.
     fn is_pressed(&self, key: &str) -> PyResult<bool> {
-        let code = parse_key_code(key)?;
-        Ok(self.shared().pressed_keys().contains(&code))
+        let codes = parse_key_codes(key)?;
+        Ok(self.shared().pressed_keys().iter().any(|k| codes.contains(k)))
     }
 
     /// Last value of an absolute axis (e.g. "X", "HAT0X"), or None if the device has no such axis.

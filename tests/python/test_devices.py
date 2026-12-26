@@ -363,6 +363,21 @@ def test_reader_pressed_keys_and_is_pressed(kbd):
     t.settle()
 
 
+@pytest.mark.parametrize("held", ["left_ctrl", "right_ctrl"])
+def test_is_pressed_modifier_kind_matches_either_side(kbd, held):
+    r, _ = read_chain(filter=kbd.path)
+    kbd.write("+" + held)
+    t.settle()
+    for node in (r, r.devices[0]):
+        assert node.is_pressed("ctrl") and node.is_pressed("Control")
+        assert node.is_pressed(held)
+        assert node.is_pressed("left_ctrl") == (held == "left_ctrl")
+        assert not node.is_pressed("shift")
+    kbd.write("-" + held)
+    t.settle()
+    assert not r.is_pressed("ctrl")
+
+
 def test_read_only_state_is_properties_with_frozensets(kbd):
     """3.0: cheap read-only state is a property everywhere; key sets are frozensets of canonical names."""
     r = map2.Reader(filter=kbd.path, name="r")

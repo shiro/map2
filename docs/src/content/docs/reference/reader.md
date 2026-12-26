@@ -354,9 +354,7 @@ reader.send("{ctrl down}a{ctrl up}")
 
 Whether `key` is held on any of the reader's devices.
 
-A name without a side (`"ctrl"`) means the left key
-here, unlike in [`is_held()`](/map2/reference/mapper/#is_heldkey--sideinput). Only key names work, not
-characters such as `"!"`.
+A name without a side (`"ctrl"`) matches either side. Only key names work, not characters such as `"!"`.
 
 Raises:
 

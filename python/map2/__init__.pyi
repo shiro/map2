@@ -692,6 +692,8 @@ class Device:
     def is_pressed(self, key: str) -> bool:
         """Whether ``key`` is held on the device.
 
+        A modifier without a side (``"ctrl"``) matches either side.
+
         Raises:
             ParseError: Unknown key name.
             ValueError: ``key`` is not a key or button.
@@ -875,6 +877,8 @@ class Reader:
         """
     def is_pressed(self, key: str) -> bool:
         """Whether ``key`` is held on any of the reader's devices.
+
+        A modifier without a side (``"ctrl"``) matches either side.
 
         Raises:
             ParseError: Unknown key name.
