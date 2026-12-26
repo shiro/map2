@@ -92,6 +92,8 @@ pub(crate) struct ReaderInner {
     /// Link id (`Reader.id`).
     id: Uuid,
     name: String,
+    /// keyboard layout for `send()`, here and on the devices
+    transformer: Arc<XKBTransformer>,
     /// Grab mode for devices opened from now on (`grab()`/`ungrab()` change it).
     mode: Mutex<GrabMode>,
     /// `grab_timeout=` / `on_connect_timeout=`, for every device the reader opens.
@@ -207,8 +209,12 @@ fn control_loop(
                         scan.opened += 1;
                     }
                     let conn = CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
-                    let shared =
-                        DeviceShared::new(info.clone(), Some((inner.id, inner.next.clone())), Some(inner.name.clone()));
+                    let shared = DeviceShared::new(
+                        info.clone(),
+                        Some((inner.id, inner.next.clone())),
+                        Some(inner.name.clone()),
+                        Some(inner.transformer.clone()),
+                    );
                     let ended_tx = ctl_tx.clone();
                     let sys_path = info.sys_path.clone();
                     let on_end = Box::new(move |reason| {
@@ -359,7 +365,6 @@ pub struct Reader {
     pub id: Uuid,
     pub link: Arc<ReaderLink>,
     inner: Arc<ReaderInner>,
-    transformer: Arc<XKBTransformer>,
 }
 
 const READER_KWARGS: &[&str] = &[
@@ -410,6 +415,7 @@ impl Reader {
         let inner = Arc::new(ReaderInner {
             id,
             name,
+            transformer,
             mode: Mutex::new(mode),
             timeouts,
             next: Arc::new(ArcSwap::from_pointee(HashMap::new())),
@@ -424,7 +430,7 @@ impl Reader {
         let link = Arc::new(ReaderLink { id, inner: inner.clone() });
         lock(&ALL_READERS).push(Arc::downgrade(&inner));
 
-        let reader = Py::new(py, Self { id, link, inner: inner.clone(), transformer })?;
+        let reader = Py::new(py, Self { id, link, inner: inner.clone() })?;
         let weak = PyWeakrefReference::new(reader.bind(py))?;
         let _ = inner.py_weak.set(weak.unbind());
 
@@ -584,7 +590,7 @@ impl Reader {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(crate::error::node_closed(format!("Reader '{}'", self.inner.name)));
         }
-        let actions = parse_key_sequence(val.as_str(), Some(&self.transformer))
+        let actions = parse_key_sequence(val.as_str(), Some(&self.inner.transformer))
             .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();
 

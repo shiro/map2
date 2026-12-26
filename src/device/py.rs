@@ -442,7 +442,7 @@ impl DevicePy {
         let (dev, grabbed) =
             py.allow_threads(|| reading::open_device(&*backend, &info, mode, true)).map_err(|err| err.to_py())?;
 
-        let shared = DeviceShared::new(info, None, None);
+        let shared = DeviceShared::new(info, None, None, None);
         let device = DevicePy::new_py(py, shared.clone())?;
         let ended_device = device.clone_ref(py);
         let ended_shared = shared.clone();
@@ -573,11 +573,15 @@ impl DevicePy {
         Ok(())
     }
 
-    /// Injects a key sequence as if this device sent it.
+    /// Injects a key sequence as if this device sent it. Characters use the Reader's layout, or the `map2.default()`
+    /// one for a device opened with `Device.open()`.
     fn send(&self, py: Python, val: String) -> PyResult<()> {
-        let transformer = crate::xkb_transformer_registry::XKB_TRANSFORMER_REGISTRY
-            .get(&crate::xkb_transformer_registry::TransformerParams::new(None, None, None, None))
-            .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?;
+        let transformer = match &self.shared().transformer {
+            Some(transformer) => transformer.clone(),
+            None => crate::xkb_transformer_registry::XKB_TRANSFORMER_REGISTRY
+                .get(&crate::xkb_transformer_registry::TransformerParams::new(None, None, None, None))
+                .map_err(|err| PyValueError::new_err(format!("invalid keyboard layout: {err}")))?,
+        };
         let actions = crate::parse_key_sequence(val.as_str(), Some(&transformer))
             .map_err(crate::node::callback::parse_anyhow_to_py)?
             .to_key_actions();

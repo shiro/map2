@@ -271,7 +271,8 @@ keyboard.on_disconnect(lambda device: print(device.name, "is gone"))
 #### `send(val)`
 
 Injects a [key sequence](/map2/guides/keys-and-sequences/) as if this device sent it. Characters use the
-[`map2.default()`](/map2/reference/map2/#defaultoptions) layout, not the Reader's.
+Reader's layout. A device opened with `Device.open()` uses the
+[`map2.default()`](/map2/reference/map2/#defaultoptions) layout.
 
 Raises:
 

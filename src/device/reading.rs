@@ -294,6 +294,8 @@ pub struct DeviceShared {
     pub source: SourceId,
     /// Name of the Reader that opened the device (None for `map2.Device`), for trace lines.
     pub owner: Option<String>,
+    /// The keyboard layout of that Reader, for `Device.send()` (None for `map2.Device`).
+    pub transformer: Option<Arc<crate::xkb::XKBTransformer>>,
     /// `"My Keyboard (/dev/input/event3)"`, for trace lines.
     pub label: String,
     pub connected: AtomicBool,
@@ -318,11 +320,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl DeviceShared {
-    /// `owner`: the name of the Reader that opened the device (shown in trace lines).
+    /// `owner`, `transformer`: the name (shown in trace lines) and layout of the Reader that opened the device.
     pub fn new(
         info: DeviceInfo,
         group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>,
         owner: Option<String>,
+        transformer: Option<Arc<crate::xkb::XKBTransformer>>,
     ) -> Arc<Self> {
         let label = format!("{} ({})", info.name.as_deref().unwrap_or("unnamed device"), info.path.display());
         let source = crate::device::sources::allocate(&info.physical_id, label.clone());
@@ -330,6 +333,7 @@ impl DeviceShared {
             info,
             source,
             owner,
+            transformer,
             label,
             connected: AtomicBool::new(true),
             grabbed: AtomicBool::new(false),
@@ -906,7 +910,7 @@ mod tests {
         });
         // linking the same node to the device too must not duplicate events
         shared_link(&group, &rec);
-        let shared = DeviceShared::new(info(), Some((uuid::Uuid::new_v4(), group.clone())), None);
+        let shared = DeviceShared::new(info(), Some((uuid::Uuid::new_v4(), group.clone())), None, None);
         shared.next.rcu(|m| {
             let mut m = (**m).clone();
             m.insert(*rec.id(), rec.clone());

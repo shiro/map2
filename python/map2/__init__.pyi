@@ -737,6 +737,8 @@ class Device:
     def send(self, val: str) -> None:
         """Injects a key sequence as if this device sent it.
 
+        Characters use the Reader's layout, or the :func:`map2.default` one for a device opened with :meth:`open`.
+
         Raises:
             ParseError: Invalid key sequence.
         """

@@ -120,6 +120,25 @@ def test_reader_without_filter_only_sends(kbd):
     assert t.drain(w) == "a"
 
 
+def test_device_send_uses_the_readers_layout(kbd):
+    def send(dev, w, keys):
+        """settle() doesn't wait for Device.send(): poll until something arrives."""
+        dev.send(keys)
+        deadline = time.monotonic() + 5
+        while not (out := t.drain(w)) and time.monotonic() < deadline:
+            time.sleep(0.005)
+            t.settle()
+        return out
+
+    r, w = read_chain(filter=kbd.path, layout="de")
+    assert send(r.devices[0], w, "z") == "y"  # z is on the y key
+    r.close()
+    # a device opened on its own has no layout of its own: map2.default()
+    d, w = map2.Device.open(kbd.path), map2.Writer()
+    d.link_to(w)
+    assert send(d, w, "z") == "z"
+
+
 def test_filter_callable_that_raises_is_no_match_and_reported(kbd):
     def bad(info):
         raise RuntimeError("bad filter")

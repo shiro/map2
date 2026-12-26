@@ -71,6 +71,8 @@ the click.
   printed the character they type, which means another key when you use it in `map()`.
 - `is_pressed("ctrl")` on a Reader or Device matches either side, like `is_held("ctrl")`. It only looked at
   the left key.
+- `Device.send()` on a Reader's device uses the Reader's layout. With `Reader(layout="de")`, `send("z")`
+  typed y.
 
 ## [3.0.0] - 2026-12-25
 
