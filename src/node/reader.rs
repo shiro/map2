@@ -71,6 +71,23 @@ struct ScanResult {
     errors: Vec<reading::DeviceOpenError>,
 }
 
+impl ScanResult {
+    /// Logs what the constructor doesn't raise.
+    fn report(self, name: &str) {
+        if self.opened == 0 && self.errors.is_empty() {
+            // the most common setup mistake (wrong path or name) would otherwise look like a script that
+            // does nothing; still valid for devices that are plugged in later
+            crate::logging::warn(format!(
+                "Reader '{name}': no input device matches the filter yet; waiting for one to be plugged in (see \
+                 map2.list_devices() for the devices and their names)"
+            ));
+        }
+        for err in self.errors {
+            crate::logging::warn(format!("Reader '{name}': {err}"));
+        }
+    }
+}
+
 pub(crate) struct ReaderInner {
     /// Link id (`Reader.id`).
     id: Uuid,
@@ -172,7 +189,10 @@ fn control_loop(
                         break 'msg;
                     }
                     let mode = *lock(&inner.mode);
-                    let (dev, grabbed) = match reading::open_device(&*backend, &info, mode) {
+                    // The constructor waits for the initial scan. If the permissions didn't come for one device, they
+                    // won't for the next: waiting for each would add up.
+                    let wait_for_access = scan.as_ref().is_none_or(|s| !s.errors.iter().any(|e| e.is_access()));
+                    let (dev, grabbed) = match reading::open_device(&*backend, &info, mode, wait_for_access) {
                         Ok(v) => v,
                         Err(err) => {
                             match scan.as_mut() {
@@ -242,11 +262,12 @@ fn control_loop(
                     }
                 }
                 Ctl::InitialScanDone(ack) => {
-                    // nobody waits for the result when the Reader was created in a callback
-                    if let Err(unsent) = ack.send(scan.take().unwrap_or_default()) {
-                        for err in unsent.0.errors {
-                            crate::logging::warn(format!("Reader '{}': {err}", inner.name));
-                        }
+                    // nobody waits for the result when the Reader was created in a callback, or any more when the
+                    // constructor gave up waiting
+                    if let Err(unsent) = ack.send(scan.take().unwrap_or_default())
+                        && !inner.closed.load(Ordering::SeqCst)
+                    {
+                        unsent.0.report(&inner.name);
                     }
                 }
                 Ctl::Ended { sys_path, conn, reason, _token } => {
@@ -444,29 +465,20 @@ impl Reader {
                     })?
                 }
                 None => None,
-            }
-            .unwrap_or_default();
-            if scan.opened == 0 && !scan.errors.is_empty() {
-                // nothing usable: raise the first error instead of silently waiting for hotplug
-                inner.close(false);
-                let mut err = scan.errors[0].to_py();
-                if scan.errors.len() > 1 {
-                    let others: Vec<String> = scan.errors[1..].iter().map(|e| e.to_string()).collect();
-                    err = crate::error::with_note(err, &format!("also failed: {}", others.join("; ")));
+            };
+            // without a result (in a callback, or not done in time) the control thread reports it once it's there
+            if let Some(scan) = scan {
+                if scan.opened == 0 && !scan.errors.is_empty() {
+                    // nothing usable: raise the first error instead of silently waiting for hotplug
+                    inner.close(false);
+                    let mut err = scan.errors[0].to_py();
+                    if scan.errors.len() > 1 {
+                        let others: Vec<String> = scan.errors[1..].iter().map(|e| e.to_string()).collect();
+                        err = crate::error::with_note(err, &format!("also failed: {}", others.join("; ")));
+                    }
+                    return Err(err);
                 }
-                return Err(err);
-            }
-            if scan.opened == 0 && scan.errors.is_empty() {
-                // the most common setup mistake (wrong path or name) would otherwise look like a script that
-                // does nothing; still valid for devices that are plugged in later
-                crate::logging::warn(format!(
-                    "Reader '{}': no input device matches the filter yet; waiting for one to be plugged in (see \
-                     map2.list_devices() for the devices and their names)",
-                    inner.name
-                ));
-            }
-            for err in scan.errors {
-                crate::logging::warn(format!("Reader '{}': {err}", inner.name));
+                scan.report(&inner.name);
             }
             lock(&OPEN_READERS).push((inner, reader.clone_ref(py).into_any()));
         }

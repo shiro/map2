@@ -57,7 +57,8 @@ Raises:
 - `ValueError`: `grab=False, grab_immediately=True`, unknown `kind` in a dict filter, a negative timeout
   or an invalid keyboard layout.
 - `DeviceError`: devices match but none could be opened (the first error; subclass by errno), e.g.
-  `DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or `DeviceBusy`.
+  `DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or `DeviceBusy`. A missing
+  permission raises after about 1.5 seconds, because udev may grant it a moment after the device appears.
 
 Devices that fail to open later (hotplugged, or while others worked) are reported through the `logging`
 logger `"map2"`.

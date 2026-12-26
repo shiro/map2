@@ -3,6 +3,7 @@ settle() (see test_testing_api.py) and go to map2.on_error()."""
 
 import errno
 import logging
+import time
 
 import pytest
 
@@ -215,6 +216,31 @@ def test_reader_raises_if_no_matching_device_could_be_opened():
     d = t.add_device("Locked", open_errno=errno.EACCES)
     with pytest.raises(map2.DevicePermissionError):
         map2.Reader(filter=d.path)
+
+
+def test_reader_waits_once_for_permissions_of_all_devices():
+    # udev may set the permissions a moment after a device appears; the retries must not add up per device
+    devices = [t.add_device(f"Locked {i}", kind="keyboard", open_errno=errno.EACCES) for i in range(4)]
+    start = time.monotonic()
+    with pytest.raises(map2.DevicePermissionError) as ei:
+        map2.Reader(filter={"kind": "keyboard"})
+    assert time.monotonic() - start < 3
+    text = str(ei.value) + "".join(ei.value.__notes__)
+    assert all(d.path in text for d in devices)
+
+
+@pytest.mark.parametrize("filter, warns", [({"kind": "keyboard"}, False), ("/dev/input/none", True)])
+def test_reader_created_in_a_callback_reports_no_match_only_if_nothing_matches(caplog, filter, warns):
+    t.add_device("Fake Keyboard", kind="keyboard")
+    r, m, w = map2.Reader(), map2.Mapper(), map2.Writer()
+    created = []
+    m.map("a", lambda: created.append(map2.Reader(filter=filter)))
+    map2.link([r, m, w])
+    with caplog.at_level("WARNING", logger="map2"):
+        t.push(r, "+a")
+        t.settle()
+    assert len(created) == 1
+    assert any("no input device matches" in rec.getMessage() for rec in caplog.records) == warns
 
 
 # --- closed nodes -----------------------------------------------------------------------------------------

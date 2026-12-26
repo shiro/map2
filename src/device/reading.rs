@@ -126,31 +126,38 @@ impl std::fmt::Display for DeviceOpenError {
 }
 
 impl DeviceOpenError {
+    /// No permission for the device node.
+    pub fn is_access(&self) -> bool {
+        is_access_error(&self.source)
+    }
+
     pub fn to_py(&self) -> PyErr {
         crate::error::device_err_from_io(self.what, &self.path, &self.source)
     }
+}
+
+fn is_access_error(err: &io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM))
 }
 
 fn grab_error(info: &DeviceInfo, err: io::Error) -> DeviceOpenError {
     DeviceOpenError { what: "failed to grab", path: info.path.clone(), source: err }
 }
 
-/// Opens (and for `Immediate`, or `WhenIdle` with no key held, grabs) a device. Retries a few
-/// times on `EACCES`: udev/logind may apply permissions a moment after the device appears.
+/// Opens (and for `Immediate`, or `WhenIdle` with no key held, grabs) a device. With `wait_for_access`, retries a few
+/// times on `EACCES` (1.55 s in all): udev/logind may apply permissions a moment after the device appears.
 /// Returns the device and whether it is grabbed.
 pub fn open_device(
     backend: &dyn InputBackend,
     info: &DeviceInfo,
     mode: GrabMode,
+    wait_for_access: bool,
 ) -> Result<(Box<dyn InputDevice>, bool), DeviceOpenError> {
     let mut delay = Duration::from_millis(50);
     let mut dev = loop {
         match backend.open(info) {
             Ok(dev) => break dev,
-            Err(err)
-                if matches!(err.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM))
-                    && delay <= Duration::from_millis(800) =>
-            {
+            Err(err) if wait_for_access && is_access_error(&err) && delay <= Duration::from_millis(800) => {
                 std::thread::sleep(delay);
                 delay *= 2;
             }
@@ -888,7 +895,7 @@ mod tests {
         *state.pressed.lock().unwrap() = pressed;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let backend = FakeBackend { dev: Mutex::new(Some(FakeDevice { state: state.clone(), rx })) };
-        let (dev, grabbed) = open_device(&backend, &info(), mode).unwrap();
+        let (dev, grabbed) = open_device(&backend, &info(), mode, true).unwrap();
         let out = Arc::new(Mutex::new(vec![]));
         let group: Arc<ArcSwap<Next>> = Arc::new(ArcSwap::from_pointee(Default::default()));
         let rec: Arc<dyn crate::node::LinkDst> = Arc::new(Recorder { id: uuid::Uuid::new_v4(), out: out.clone() });
@@ -1019,7 +1026,7 @@ mod tests {
     #[test]
     fn open_error_keeps_errno() {
         let backend = FakeBackend { dev: Mutex::new(None) };
-        let err = open_device(&backend, &info(), GrabMode::Immediate).err().unwrap();
+        let err = open_device(&backend, &info(), GrabMode::Immediate, true).err().unwrap();
         assert_eq!(err.source.raw_os_error(), Some(libc::EBUSY));
         assert!(err.to_string().contains("/dev/input/event9"), "{err}");
         assert!(err.to_string().contains("grabbed"), "{err}");

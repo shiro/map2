@@ -437,7 +437,7 @@ impl DevicePy {
         crate::shutdown::install_signal_handlers(py);
         let backend = backend::input_backend();
         let (dev, grabbed) =
-            py.allow_threads(|| reading::open_device(&*backend, &info, mode)).map_err(|err| err.to_py())?;
+            py.allow_threads(|| reading::open_device(&*backend, &info, mode, true)).map_err(|err| err.to_py())?;
 
         let shared = DeviceShared::new(info, None, None);
         let device = DevicePy::new_py(py, shared.clone())?;

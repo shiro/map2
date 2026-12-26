@@ -53,6 +53,10 @@ the click.
 - A symlink in `filter=` such as `/dev/input/by-id/...` is followed each time a device appears, not only
   when the Reader or Watcher is created. The device now opens when it is plugged in later or gets another
   event number, and another device that takes over the old number no longer matches.
+- A Reader that has no permission for any matching device raises after about 1.5 seconds, however many
+  devices match. With seven or more it waited 10 seconds, then raised nothing and logged "no input device
+  matches the filter yet". That warning also no longer appears for a Reader created in a callback when a
+  device does match.
 
 ## [3.0.0] - 2026-12-25
 
