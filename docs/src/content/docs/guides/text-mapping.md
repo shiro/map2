@@ -27,7 +27,7 @@ text.map(";sig", "Best regards,{enter}Me")
 map2.wait()
 ```
 
-Replace the filter with your own keyboard (see [devices](/map2/guides/devices/)).
+Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/devices/)).
 
 ## What triggers a hotstring
 
@@ -93,7 +93,7 @@ text.map(";hi", hello)
 map2.wait()
 ```
 
-See [callbacks](/map2/guides/callbacks/) for the general rules.
+See [Callbacks](/map2/guides/callbacks/) for the general rules.
 
 ## Keyboard layouts and non-ASCII text
 
@@ -140,7 +140,7 @@ map2.wait()
 ## State
 
 `state().buffer` is the text the TextMapper remembers right now. `reset()` clears it. See
-[state and control](/map2/guides/state-and-control/).
+[State and control](/map2/guides/state-and-control/).
 
 ## See also
 

@@ -9,8 +9,8 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/a_to_b.py?raw';
 
 The classic first remap: a types b, and meta+q types t. It shows the basic chain of a
-[Reader](/map2/guides/devices/), a [Mapper](/map2/guides/mapping-keys/) and a cloned
-[Writer](/map2/guides/writing-output/).
+[Reader](/map2/reference/reader/), a [Mapper](/map2/reference/mapper/) and a cloned
+[Writer](/map2/reference/writer/). See also [Mapping keys](/map2/guides/mapping-keys/).
 
 <Code code={source} lang="python" title="examples/a_to_b.py" />
 
@@ -21,7 +21,7 @@ The classic first remap: a types b, and meta+q types t. It shows the basic chain
 - `Writer(clone_from=reader)` creates a virtual keyboard with the same keys as the real one.
 - `map2.link([reader, mapper, writer])` routes the events through the mapper into the Writer.
 - `mapper.map("a", "b")` maps one key to one key, so b is held for as long as you hold a.
-- `"#q"` is q with meta (either side) held (see [keys and sequences](/map2/guides/keys-and-sequences/)).
+- `"#q"` is q with meta (either side) held (see [Keys and key sequences](/map2/guides/keys-and-sequences/)).
   The output `"t"` is a plain t, so map2 lifts meta while it types t.
 - All other keys pass through unchanged.
 
@@ -29,4 +29,4 @@ The classic first remap: a types b, and meta+q types t. It shows the basic chain
 
 Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
 `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[devices](/map2/guides/devices/)). Run the script, type a, then meta+q. Stop it with Ctrl+C.
+[Choosing devices](/map2/guides/devices/)). Run the script, type a, then meta+q. Stop it with Ctrl+C.

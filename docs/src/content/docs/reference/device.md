@@ -9,7 +9,7 @@ A `Device` is one open input device node (`/dev/input/eventN`) for one connectio
 devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
 [`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000) opens a single device directly. A
 Device is a link source: linking it routes only this device's events. A `DeviceInfo` describes a device
-without opening it. See [Devices](/map2/guides/devices/).
+without opening it. See [Choosing devices](/map2/guides/devices/).
 
 Use your own device in the filters below.
 
@@ -114,7 +114,7 @@ Opens exactly one device matching `filter`. Not hotplug-aware: the Device ends w
 unplugged; use a Reader to follow re-plugs.
 
 - `filter`: which device to open (required), same forms as
-  [`Reader(filter=...)`](/map2/reference/reader/#filter) (see [Devices](/map2/guides/devices/#filter)).
+  [`Reader(filter=...)`](/map2/reference/reader/#filter) (see [Choosing devices](/map2/guides/devices/#filter)).
 - `grab`: grab the device (default). `False`: read-only, its events still reach other programs.
 - `grab_immediately`: grab right away instead of waiting until no key is held.
 - `grab_timeout`: milliseconds a grab waits for held keys to be released before it grabs anyway

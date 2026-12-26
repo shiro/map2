@@ -241,3 +241,9 @@ map2.wait()
 Links don't keep the node they come *from* alive: keep a variable for a filterless
 `map2.Reader()` you `send()` into. Once you unlink a node and drop your last reference, it is
 freed. To change a node later, keep a reference, or find it again through `next`/`prev`.
+
+## See also
+
+- [How it works](/map2/getting-started/how-it-works/)
+- [State and control](/map2/guides/state-and-control/)
+- [Routing methods](/map2/reference/mapper/#routing-methods) in the Mapper reference

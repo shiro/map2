@@ -9,7 +9,8 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/text_mapping.py?raw';
 
 Typing "hello" replaces it with "bye", "LaSeRs" becomes "lAsErS", and typing "Something" calls a
-function that counts how often you typed it. It shows the [TextMapper](/map2/guides/text-mapping/).
+function that counts how often you typed it. It shows the
+[TextMapper](/map2/reference/text-mapper/), explained in [Text mapping (hotstrings)](/map2/guides/text-mapping/).
 
 <Code code={source} lang="python" title="examples/text_mapping.py" />
 
@@ -29,6 +30,6 @@ function that counts how often you typed it. It shows the [TextMapper](/map2/gui
 
 Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
 `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[devices](/map2/guides/devices/)). Open a text editor and type "hello". If your desktop doesn't use
+[Choosing devices](/map2/guides/devices/)). Open a text editor and type "hello". If your desktop doesn't use
 a US layout, call `map2.default(layout="...")` before creating the nodes (see
 [keyboard layouts](/map2/guides/text-mapping/#keyboard-layouts-and-non-ascii-text)).

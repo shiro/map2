@@ -51,7 +51,7 @@ be combined with `capabilities=` (`TypeError`).
 A dict with `keys`, `buttons`, `rel` (all `bool`) and `abs` (`bool`, or a dict of axes with their
 ranges). The default is `{"keys": True, "buttons": True, "rel": True}`. Absolute axes are needed
 for gamepads and tablets. They are explained in
-[mice and gamepads](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities).
+[Mice and gamepads](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities).
 
 ### Names
 
@@ -94,7 +94,7 @@ who holds them.
 
 Sending to the Writer bypasses the mappers. To feed events *through* the mappings, send to a source
 node instead: `reader.send(...)` acts as if a device had produced them, and `mapper.send(...)` feeds
-that mapper's input. See [routing](/map2/guides/routing/).
+that mapper's input. See [Routing](/map2/guides/routing/).
 
 ## Flushing, releasing and closing
 
@@ -108,7 +108,7 @@ that mapper's input. See [routing](/map2/guides/routing/).
 
 You rarely need these. At shutdown (the end of the script, Ctrl+C, `SIGTERM`, `map2.exit()`), map2
 releases every key it holds and removes all virtual devices by itself, so keys don't get stuck. See
-[shutdown](/map2/guides/shutdown/).
+[Running and stopping](/map2/guides/shutdown/).
 
 A short script that only types something and exits should end inside
 [`with map2.session():`](/map2/guides/shutdown/), which flushes everything and removes the device

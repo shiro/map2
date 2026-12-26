@@ -31,7 +31,7 @@ print("stopped by", signal)
 - a callback calls [`map2.exit()`](#exiting-from-a-callback): it shuts down and raises
   `SystemExit`;
 - with `raise_errors=True`, a callback raises: the exception is re-raised, see
-  [Errors](/map2/guides/errors/#stopping-on-the-first-error).
+  [Handling errors](/map2/guides/errors/#stopping-on-the-first-error).
 
 | Argument | Default | Meaning |
 |---|---|---|
@@ -177,3 +177,8 @@ print("done")
 To start a script at login or boot and restart it when it fails, run it as a systemd service; see
 [Autostart](/map2/guides/autostart/). Stopping the service sends SIGTERM, which ends `wait()`, and
 cleanup runs as described above.
+
+## See also
+
+- [Autostart](/map2/guides/autostart/)
+- [Module reference](/map2/reference/map2/)

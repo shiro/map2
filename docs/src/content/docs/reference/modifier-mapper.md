@@ -58,8 +58,8 @@ Raises:
 
 - Type: `str`
 
-The trigger key (positional): a plain key such as `"tab"`, `"capslock"` or a
-[virtual key](/map2/guides/virtual-keys/) (`"%layer"`), without modifier flags or state.
+The trigger (positional): a plain key such as `"tab"`, `"capslock"` or a
+[virtual key](/map2/guides/virtual-keys/) (`"%layer"`), without modifier prefixes or state.
 
 ### `hold`
 

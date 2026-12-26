@@ -121,7 +121,7 @@ a device filter.
 ## Grab
 
 By default a Reader **grabs** its devices: map2 takes them for itself, and the desktop only sees
-what map2 writes through a [Writer](/map2/guides/writing-output/). That's what lets a mapping
+what map2 writes through a [Writer](/map2/reference/writer/). That's what lets a mapping
 replace a key instead of adding to it.
 
 | Arguments | What happens |
@@ -331,3 +331,9 @@ map2.link([source, mapper, writer])
 mapper.map("a", "b")
 source.send("a")  # the writer types "b"
 ```
+
+## See also
+
+- [Routing](/map2/guides/routing/)
+- [Running without root](/map2/guides/secure-setup/)
+- [Reader reference](/map2/reference/reader/), [Device reference](/map2/reference/device/), [Watcher reference](/map2/reference/watcher/)

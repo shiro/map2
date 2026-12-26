@@ -43,7 +43,7 @@ Under a Wayland session `DISPLAY` usually points at XWayland, which only sees X1
 it isn't used.
 
 If you run the script as a systemd service or as another user, these environment variables must
-still be set (see [autostart](/map2/guides/autostart/)).
+still be set (see [Autostart](/map2/guides/autostart/)).
 
 To keep a script usable everywhere, make window support optional:
 
@@ -81,7 +81,7 @@ Other event names raise `ValueError`, and a callback that isn't callable raises 
 
 Callbacks run one at a time, in order, on a map2 thread. They may call any map2 method, e.g.
 change mappings. An exception in a callback is reported like other background errors (see
-[errors](/map2/guides/errors/)) and the watcher keeps running.
+[Handling errors](/map2/guides/errors/)) and the watcher keeps running.
 
 ### Unsubscribing and closing
 
@@ -153,7 +153,7 @@ To find the class of an application, run the first script on this page and focus
 
 :::tip
 To switch whole mapper chains instead of mappings, re-link nodes in the focus callback with
-`link_to()`/`unlink_to()` (see [routing](/map2/guides/routing/)). Snapshots are simpler when only
+`link_to()`/`unlink_to()` (see [Routing](/map2/guides/routing/)). Snapshots are simpler when only
 the mappings differ.
 :::
 

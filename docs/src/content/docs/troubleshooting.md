@@ -22,7 +22,7 @@ Your user can't read the input device, or can't write to `/dev/uinput` (needed b
 - If `/dev/uinput` doesn't exist at all, load the module: `sudo modprobe uinput`.
 
 For a setup that doesn't give every program access to your keystrokes, see
-[Running without root](/map2/guides/secure-setup/). `DevicePermissionError` is also a `PermissionError`,
+[Running without root](/map2/guides/secure-setup/). `map2.DevicePermissionError` is also a `PermissionError`,
 so `except PermissionError:` catches it.
 
 ## The device isn't found
@@ -50,7 +50,7 @@ print(map2.list_devices({"kind": "keyboard"}))  # all keyboards
   `{"kind": "keyboard"}` filter picks up all of them.
 - Unknown keys in a dict filter, or a typo in a keyword argument, raise `TypeError` right away.
 
-See [Devices](/map2/guides/devices/#filter).
+See [Choosing devices](/map2/guides/devices/#filter).
 
 ## Nothing happens
 
@@ -206,7 +206,7 @@ map2.BackendUnavailable: the compositor does not support zwlr_foreign_toplevel_m
 niri, ...) that offer the `wlr-foreign-toplevel-management` protocol. GNOME and KDE on Wayland don't
 offer a way for other programs to see the focused window, so per-app mappings aren't available
 there. If the first message appears on a supported desktop, the script doesn't see the session's
-environment variables, e.g. when it runs as a service (see [autostart](/map2/guides/autostart/)). Catch the
+environment variables, e.g. when it runs as a service (see [Autostart](/map2/guides/autostart/)). Catch the
 error if your script should also run without window support:
 
 ```python
@@ -274,14 +274,14 @@ map2.wait(raise_errors=True)  # re-raises the first exception from a callback
 ```
 
 To handle them yourself, install a handler with `map2.on_error(handler)`. See
-[Errors](/map2/guides/errors/).
+[Handling errors](/map2/guides/errors/).
 
 Other useful checks:
 
 - `map2.trace()`: what every node does with each event, see [Tracing events](#tracing-events).
 - `reader.devices`, `reader.pressed_keys`, `mapper.state()`: what map2 sees right now.
 - `print()` inside a callback: is it called at all, and with which `key` and `state`?
-- `map2.testing` runs your mappings against fake devices, see [Testing](/map2/guides/testing/).
+- `map2.testing` runs your mappings against fake devices, see [Testing your scripts](/map2/guides/testing/).
 
 ## Still stuck?
 

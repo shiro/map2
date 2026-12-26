@@ -8,7 +8,7 @@ sidebar:
 map2 needs two kinds of access:
 
 - **read** access to the input devices it remaps (`/dev/input/event*`), to read and grab them,
-- **write** access to `/dev/uinput`, to create virtual devices ([Writers](/map2/guides/writing-output/)).
+- **write** access to `/dev/uinput`, to create virtual devices ([Writers](/map2/reference/writer/)).
 
 Running scripts as root gives them that, but it also gives them everything else: a bug or a
 malicious script can read your files or change your system. Anything that can read input devices
@@ -123,10 +123,10 @@ Run the script as that user:
 sudo -u map2 /home/map2/venv/bin/python /home/map2/my-script.py
 ```
 
-To start it automatically, use a system service: see [autostart](/map2/guides/autostart/#a-system-service-for-a-dedicated-user).
+To start it automatically, use a system service: see [Autostart](/map2/guides/autostart/#a-system-service-for-a-dedicated-user).
 
 :::note[Window needs your desktop session]
-[`map2.Window`](/map2/guides/windows/) talks to your desktop (the Hyprland socket, the X11
+[`map2.Window`](/map2/reference/window/) talks to your desktop (the Hyprland socket, the X11
 display or the Wayland socket). They belong to your login user, so a script running as `map2` usually can't use it and gets
 `BackendUnavailable`. If you need per-application mappings, run the script as your own user
 (option 1).
@@ -166,5 +166,5 @@ rates the result.
 ## See also
 
 - [Autostart](/map2/guides/autostart/)
-- [Devices](/map2/guides/devices/)
+- [Choosing devices](/map2/guides/devices/)
 - [Troubleshooting](/map2/troubleshooting/)

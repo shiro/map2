@@ -24,10 +24,10 @@ builtin exception, so `except ValueError` or `except OSError` catches them as we
 | `map2.Error` | `Exception` | base class; also for failures that fit no subclass |
 | `map2.ParseError` | `ValueError` | a key, key sequence or other string can't be parsed |
 | `map2.DeviceError` | `OSError` | a device can't be opened, grabbed, created or used |
-| `map2.DeviceNotFound` | `DeviceError` | no such device, or nothing matches a filter |
-| `map2.DevicePermissionError` | `DeviceError`, `PermissionError` | no access to the device, see [Running without root](/map2/guides/secure-setup/) |
-| `map2.DeviceBusy` | `DeviceError` | another program (or another Reader) has grabbed the device |
-| `map2.DeviceDisconnected` | `DeviceError` | the device went away, e.g. unplugged while being grabbed |
+| `map2.DeviceNotFound` | `map2.DeviceError` | no such device, or nothing matches a filter |
+| `map2.DevicePermissionError` | `map2.DeviceError`, `PermissionError` | no access to the device, see [Running without root](/map2/guides/secure-setup/) |
+| `map2.DeviceBusy` | `map2.DeviceError` | another program (or another Reader) has grabbed the device |
+| `map2.DeviceDisconnected` | `map2.DeviceError` | the device went away, e.g. unplugged while being grabbed |
 | `map2.BackendUnavailable` | `RuntimeError` | no supported backend: `Window()` on an unsupported desktop, `VirtualWriter()` without the virtual-keyboard protocol, input devices can't be listed |
 | `map2.NodeClosed` | `RuntimeError` | a node was used after `close()` or shutdown |
 | `map2.Timeout` | `TimeoutError` | a call that waits, such as `sync()` or `reset()`, took longer than its `timeout` |
@@ -96,7 +96,7 @@ instead, see [Logging](#logging).
 ## Errors in callbacks
 
 Callbacks run in the background: mapping callbacks, fallback and axis handlers, `on_connect` /
-`on_disconnect`, [Window](/map2/guides/windows/) callbacks, filter callables and `on_shutdown`
+`on_disconnect`, [Window](/map2/reference/window/) callbacks, filter callables and `on_shutdown`
 hooks. When one of them raises (or a mapping callback returns something invalid), map2:
 
 1. reports the error, by default by logging the traceback through the `logging` logger `"map2"`,
@@ -168,3 +168,8 @@ logging.getLogger("map2").setLevel(logging.ERROR)  # or: hide the warnings
 ```
 
 Without any logging configuration, Python prints warnings and errors to stderr.
+
+## See also
+
+- [Troubleshooting](/map2/troubleshooting/)
+- [Errors reference](/map2/reference/errors/)

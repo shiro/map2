@@ -231,7 +231,7 @@ mapper.map_fallback(fallback)
 
 Calls `handler(axis, value)` for relative events (`"rel_x"`, `5`). Return `True` to forward the event, a
 key sequence string to emit it, `None` to drop the event. See
-[Mouse and gamepads](/map2/guides/mouse-and-gamepads/).
+[Mice and gamepads](/map2/guides/mouse-and-gamepads/).
 
 Raises:
 

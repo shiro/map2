@@ -10,12 +10,12 @@ distributions systemd does that. This page shows two setups:
 
 - a **user service** that runs as you, when you log in. Use it if your user is in the `input` group
   ([option 1 of the secure setup](/map2/guides/secure-setup/#option-1-your-user-in-the-input-group)).
-  It is the only setup where [`map2.Window`](/map2/guides/windows/) works, because it runs inside
+  It is the only setup where [`map2.Window`](/map2/reference/window/) works, because it runs inside
   your desktop session.
 - a **system service** that runs as a dedicated user from boot. Use it with
   [option 2](/map2/guides/secure-setup/#option-2-a-dedicated-user).
 
-Set up permissions first (see [running without root](/map2/guides/secure-setup/)); don't run
+Set up permissions first (see [Running without root](/map2/guides/secure-setup/)); don't run
 services as root.
 
 ## Make the script service-friendly
@@ -48,7 +48,7 @@ map2.wait()
 ```
 
 **Log to stderr.** map2 reports problems through Python's `logging` (logger `"map2"`), and errors
-raised in your callbacks are logged there too (see [errors](/map2/guides/errors/)). systemd stores a
+raised in your callbacks are logged there too (see [Handling errors](/map2/guides/errors/)). systemd stores a
 service's stdout and stderr in the journal. If you also print, run Python unbuffered (`python -u`)
 so the lines show up right away.
 
@@ -158,8 +158,8 @@ journalctl -u map2 -b           # system service, since the last boot
 ```
 
 If the service keeps restarting, the first lines of each run usually say why, for example a
-`DevicePermissionError` (see [running without root](/map2/guides/secure-setup/)) or a typo in a
-key name (`ParseError`).
+`map2.DevicePermissionError` (see [Running without root](/map2/guides/secure-setup/)) or a typo in a
+key name (`map2.ParseError`).
 
 ## See also
 

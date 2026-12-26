@@ -30,6 +30,6 @@ for continuous movement.
 
 Replace `"/dev/input/by-id/example-keyboard"` with your keyboard. Find it with
 `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[devices](/map2/guides/devices/)). Change the `15` in `send()` or the `20` ms interval to tune the
+[Choosing devices](/map2/guides/devices/)). Change the `15` in `send()` or the `20` ms interval to tune the
 speed. While the script runs, w, a, s and d can't type. To keep typing, map a modifier combination
 instead, e.g. `"#w down"` for meta+w.

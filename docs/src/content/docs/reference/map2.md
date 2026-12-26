@@ -177,7 +177,7 @@ happens when the script ends. Inside `map2.testing.session()` it returns `None` 
   replaced while waiting (main thread only) and restored afterwards.
 - `timeout`: milliseconds to wait, or `None` for no limit.
 - `raise_errors`: re-raise the first error raised by a callback in the background (the others are in its
-  `errors` attribute). See [Errors](/map2/guides/errors/).
+  `errors` attribute). See [Handling errors](/map2/guides/errors/).
 
 Returns the signal name (e.g. `"SIGINT"`), or `None` on timeout.
 
@@ -297,7 +297,7 @@ callbacks, device filters and `on_shutdown` hooks. The handler is called as `han
 
 If the handler returns normally the error is considered handled; if it raises, that exception is logged
 and kept for `map2.wait(raise_errors=True)`. `None` restores the default (log the traceback through the
-`logging` logger `"map2"`). See [Errors](/map2/guides/errors/).
+`logging` logger `"map2"`). See [Handling errors](/map2/guides/errors/).
 
 Returns the previous handler (or `None`).
 
@@ -422,7 +422,7 @@ mapper.map("a", handler)
 | `DeviceKind` | `Literal["keyboard", "key", "mouse", "touchpad", "touchscreen", "tablet", "tablet_pad", "joystick", "pointingstick", "trackball", "switch", "accelerometer"]`, derived from the udev `ID_INPUT_*` properties. |
 | `StrMatcher` | `str \| re.Pattern[str]`: an exact string or a compiled regex (matched with `re.search`). |
 | `DeviceMatcher` | `TypedDict` with the optional keys `path`, `name`, `phys`, `uniq` (`StrMatcher`), `vendor`, `product`, `bustype` (`int`), `kind` (`DeviceKind`), `properties` (`Mapping[str, StrMatcher]`). Every given key must match; an empty dict raises `TypeError`. |
-| `DeviceFilter` | `str`, `re.Pattern`, `DeviceMatcher`, `Callable[[DeviceInfo], object]`, or a list/tuple of those, see [`Reader(filter=...)`](/map2/reference/reader/#filter) and [Devices](/map2/guides/devices/#filter). |
+| `DeviceFilter` | `str`, `re.Pattern`, `DeviceMatcher`, `Callable[[DeviceInfo], object]`, or a list/tuple of those, see [`Reader(filter=...)`](/map2/reference/reader/#filter) and [Choosing devices](/map2/guides/devices/#filter). |
 | `AbsSpec` | `TypedDict` with the optional `int` keys `value`, `min`, `max`, `fuzz`, `flat`, `resolution` (each defaults to 0): the range of one absolute axis. |
 | `Capabilities` | `TypedDict` with the optional keys `keys`, `buttons`, `rel` (`bool`) and `abs` (`bool \| Mapping[str, bool \| AbsSpec]`), see [`Writer(capabilities=...)`](/map2/reference/writer/#capabilities). |
 | `DeviceCapabilities` | `TypedDict` with `keys`, `rel`, `abs`, `sw` (each `list[str]`): `DeviceInfo.capabilities`. |

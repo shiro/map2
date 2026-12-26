@@ -29,15 +29,15 @@ mapper.map("btn_extra", "{ctrl down}c{ctrl up}")
 map2.wait()
 ```
 
-Replace the filter with your own device (see [devices](/map2/guides/devices/)). Common button names:
+Replace the filter with your own device (see [Choosing devices](/map2/guides/devices/)). Common button names:
 `btn_left`, `btn_right`, `btn_middle`, `btn_side`, `btn_extra` (mouse) and `btn_south`, `btn_east`,
 `btn_north`, `btn_west`, `btn_tl`, `btn_tr`, `btn_tl2`, `btn_tr2`, `btn_select`, `btn_start`,
-`btn_thumbl`, `btn_thumbr` (gamepad). See the [key list](/map2/reference/keys/).
+`btn_thumbl`, `btn_thumbr` (gamepad). See [Key names](/map2/reference/keys/).
 
 ## Handling motion: `map_relative` and `map_absolute`
 
 Mice report *relative* motion: "moved 5 units right". Gamepad sticks, touchpads and tablets report
-*absolute* positions: "the stick is at 200". A [Mapper](/map2/guides/mapping-keys/) forwards both
+*absolute* positions: "the stick is at 200". A [Mapper](/map2/reference/mapper/) forwards both
 unchanged until you set a handler:
 
 - `map_relative(handler)` calls `handler(axis, value)` for every relative event, e.g. `("rel_x", 5)`.
@@ -118,7 +118,7 @@ moving the pointer at your keyboard's repeat rate. For smooth movement at a fixe
 
 ## Virtual mice and gamepads: `capabilities`
 
-A [Writer](/map2/guides/writing-output/) creates a virtual device. By default it can emit keys,
+A [Writer](/map2/reference/writer/) creates a virtual device. By default it can emit keys,
 buttons and relative axes, so it already works as a keyboard and mouse. For anything else, say what
 the device can emit with `capabilities=`:
 
@@ -211,7 +211,7 @@ while `"btn_south"` would type those letters.
 
 There is no keyboard Writer here. Unmapped keys go to the controller, and the virtual device drops
 events it has no capability for, so the keyboard can't type while the script runs. To keep typing,
-route the keys you don't map to a second Writer (see [routing](/map2/guides/routing/)).
+route the keys you don't map to a second Writer (see [Routing](/map2/guides/routing/)).
 
 ## Continuous movement with a timer
 

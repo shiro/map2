@@ -10,7 +10,7 @@ map2 raises normal Python exceptions at the call that caused them: constructors,
 also from the matching builtin, so `except ValueError` or `except PermissionError` work too. Wrong
 argument types and unknown keyword arguments raise plain `TypeError`. Errors raised by your callbacks in
 the background are reported instead (see [`map2.on_error`](/map2/reference/map2/#on_errorhandler) and
-[Errors](/map2/guides/errors/)).
+[Handling errors](/map2/guides/errors/)).
 
 ```python
 import map2

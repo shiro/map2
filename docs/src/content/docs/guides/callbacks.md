@@ -83,7 +83,7 @@ mapper.map("f6", show)
 `ctx` always has `node` (the node's name), `key` and `state` (`""` for
 [axis handlers](/map2/guides/mouse-and-gamepads/), whose `ctx` has the axis `value` instead), plus
 node-specific entries, e.g.
-`chord` for [ChordMapper](/map2/guides/chords/) callbacks. Name your nodes with `name=` when one
+`chord` for [ChordMapper](/map2/reference/chord-mapper/) callbacks. Name your nodes with `name=` when one
 function serves several mappers.
 
 ## Return values
@@ -128,8 +128,8 @@ Any other return value (a number, a list), an unparsable string or an exception 
 - `mapper.map_relative(handler)` and `mapper.map_absolute(handler)` call `handler(axis, value)`
   for mouse movement, scroll wheels, sticks and touch input, e.g. `("rel_x", 5)`. Same arity rules,
   `ctx` and return values; return `True` to forward the movement. See
-  [Mouse and gamepads](/map2/guides/mouse-and-gamepads/).
-- [ChordMapper](/map2/guides/chords/) and [TextMapper](/map2/guides/text-mapping/) callbacks run
+  [Mice and gamepads](/map2/guides/mouse-and-gamepads/).
+- [ChordMapper](/map2/reference/chord-mapper/) and [TextMapper](/map2/reference/text-mapper/) callbacks run
   **once** per chord or hotstring, with state `"down"`: `callback("j+k", "down")`,
   `callback("btw", "down")`.
 
@@ -323,4 +323,10 @@ map2.on_error(report)
 map2.wait()
 ```
 
-Both are described in [Errors](/map2/guides/errors/#errors-in-callbacks).
+Both are described in [Handling errors](/map2/guides/errors/#errors-in-callbacks).
+
+## See also
+
+- [Handling errors](/map2/guides/errors/)
+- [State and control](/map2/guides/state-and-control/)
+- [Mapper reference](/map2/reference/mapper/)

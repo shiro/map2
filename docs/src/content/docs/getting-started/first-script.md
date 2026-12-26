@@ -23,7 +23,7 @@ reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
 
 Replace the path with your keyboard, as found with `map2.list_devices()`. A device name pattern
 (`re.compile("Keychron")`) or `{"kind": "keyboard"}` work too, see
-[Devices](/map2/guides/devices/#filter).
+[Choosing devices](/map2/guides/devices/#filter).
 
 The grab waits until you've released every key on the device, so the Enter key you pressed to
 start the script doesn't get stuck.

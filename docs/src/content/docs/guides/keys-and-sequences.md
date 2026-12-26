@@ -344,4 +344,10 @@ map2.wait()
 
 Match the layout your desktop uses, otherwise the key map2 presses for a character types a
 different character. For arbitrary Unicode text that no key produces, see
-[VirtualWriter](/map2/guides/writing-output/).
+[VirtualWriter](/map2/reference/virtual-writer/).
+
+## See also
+
+- [Mapping keys](/map2/guides/mapping-keys/)
+- [Virtual keys and modifiers](/map2/guides/virtual-keys/)
+- [Key names](/map2/reference/keys/)

@@ -25,7 +25,7 @@ chords.map(["s", "d", "f"], "see you soon")
 map2.wait()
 ```
 
-Replace the filter with your own keyboard (see [devices](/map2/guides/devices/)).
+Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/devices/)).
 
 ## Mapping a chord
 
@@ -41,7 +41,7 @@ Some keys can't be used in a chord:
 - **lists with fewer than two different keys**: `ValueError`.
 
 As with any key sequence, `"esc"` would type the letters e, s and c. Use `"{esc}"` for the key (see
-[keys and sequences](/map2/guides/keys-and-sequences/)).
+[Keys and key sequences](/map2/guides/keys-and-sequences/)).
 
 ## Timing
 
@@ -127,7 +127,7 @@ map2.wait()
 
 `state().pending` lists the keys held back while the mapper waits for a chord. `state().consumed`
 lists the keys that fired a chord and whose release will be swallowed. `reset()` drops pending keys
-without typing them. See [state and control](/map2/guides/state-and-control/).
+without typing them. See [State and control](/map2/guides/state-and-control/).
 
 ## See also
 

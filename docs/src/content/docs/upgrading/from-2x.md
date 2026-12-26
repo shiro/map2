@@ -77,7 +77,7 @@ reader = map2.Reader(filter={"properties": {"DEVLINKS": re.compile(r"by-id/.*Log
 ```
 
 All filter forms are on
-[Devices](/map2/guides/devices/#filter).
+[Choosing devices](/map2/guides/devices/#filter).
 
 New in 3.x: a Reader picks up matching devices plugged in later, gives you `reader.devices`,
 `on_connect` and `on_disconnect`, and releases a device's held keys when it's unplugged.
@@ -221,7 +221,7 @@ except map2.ParseError as err:
 An exception raised inside a callback no longer exits the process: map2 logs the traceback (logger
 `"map2"`) and keeps running. Use `map2.on_error(handler)` to handle these yourself, or
 `map2.wait(raise_errors=True)` to stop the script on the first one. See
-[Errors](/map2/guides/errors/).
+[Handling errors](/map2/guides/errors/).
 
 Key sequences are parsed more strictly as well: `\` escapes exactly one character (write `\\` for a
 backslash), `"\n"` types Enter, and unknown key names raise `ParseError` with a suggestion.
@@ -326,12 +326,12 @@ If an application relied on keys arriving slowly, please
 
 Not needed for upgrading, but worth a look:
 
-- [`ModifierMapper`](/map2/guides/modifier-mapper/): turn capslock or tab into a modifier with its
+- [`ModifierMapper`](/map2/reference/modifier-mapper/): turn capslock or tab into a modifier with its
   own layer.
-- Chords of more than two keys in [`ChordMapper`](/map2/guides/chords/).
+- Chords of more than two keys in [`ChordMapper`](/map2/reference/chord-mapper/).
 - [State and control](/map2/guides/state-and-control/): `reset()`, `pressed_keys`, `is_held()`,
   `press()`/`release()`/`tap()` on every mapper.
 - [Routing](/map2/guides/routing/): `unlink`, `insert_after`, per-device links.
-- [Testing](/map2/guides/testing/): unit-test your script with `map2.testing`.
+- [Testing your scripts](/map2/guides/testing/): unit-test your script with `map2.testing`.
 
 The full list is in the [changelog](/map2/releases/changelog/).

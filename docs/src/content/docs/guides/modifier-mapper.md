@@ -31,7 +31,7 @@ nav.map_click("{esc}")
 map2.wait()
 ```
 
-Replace the filter with your own keyboard (see [devices](/map2/guides/devices/)).
+Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/devices/)).
 
 ## How it behaves
 
@@ -62,7 +62,7 @@ map it separately, e.g. `nav.map("+h", "{shift down}{left}{shift up}")`.
 
 ## Mapping keys while the trigger is held
 
-`map(src, dst)` and `map_key(src, dst)` work exactly like their [Mapper](/map2/guides/mapping-keys/)
+`map(src, dst)` and `map_key(src, dst)` work exactly like their [Mapper](/map2/reference/mapper/)
 counterparts. The only difference is that they apply while the trigger is held:
 
 ```python
@@ -94,7 +94,7 @@ mod.map("d", on_d)
 map2.wait()
 ```
 
-See [callbacks](/map2/guides/callbacks/) for the callback arguments and return values.
+See [Callbacks](/map2/guides/callbacks/) for the callback arguments and return values.
 
 ## What a tap does: `map_click`
 
@@ -282,7 +282,7 @@ A trigger that is tapped reaches the next mapper as a tap. The
 held, a press and release of a is a tap for the first mapper (trigger a). That mapper emits a, and
 the second mapper (trigger b) maps it to y.
 
-You can also put a regular [Mapper](/map2/guides/mapping-keys/) before or after the modifier mappers
+You can also put a regular [Mapper](/map2/reference/mapper/) before or after the modifier mappers
 in the same chain.
 
 ## State
@@ -293,7 +293,7 @@ as its [`hold`](#dual-role-keys-tap-for-one-key-hold-for-another) key). `reset()
 pending tap and releases `hold`, and a trigger held during a reset stops acting as a modifier until
 you press it again. After `release_all()` the trigger still acts as a modifier, so the next unmapped
 key presses `hold` again.
-See [state and control](/map2/guides/state-and-control/).
+See [State and control](/map2/guides/state-and-control/).
 
 ## See also
 

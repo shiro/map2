@@ -9,7 +9,8 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/custom_modifier.py?raw';
 
 Capslock becomes a modifier of its own: capslock+a types b, and capslock+meta+q types w. A tap of
-capslock alone still toggles caps lock. It shows the [ModifierMapper](/map2/guides/modifier-mapper/).
+capslock alone still toggles caps lock. It shows the
+[ModifierMapper](/map2/reference/modifier-mapper/), explained in [Custom modifiers](/map2/guides/modifier-mapper/).
 
 <Code code={source} lang="python" title="examples/custom_modifier.py" />
 
@@ -31,4 +32,4 @@ capslock alone still toggles caps lock. It shows the [ModifierMapper](/map2/guid
 
 Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
 `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[devices](/map2/guides/devices/)). Hold capslock and press a.
+[Choosing devices](/map2/guides/devices/)). Hold capslock and press a.

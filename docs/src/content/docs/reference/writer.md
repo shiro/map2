@@ -73,7 +73,7 @@ Which events the virtual device can emit.
   0). Multitouch axes need an explicit range.
 
 Can't be combined with [`clone_from`](#clone_from). See
-[Mouse and gamepads](/map2/guides/mouse-and-gamepads/).
+[Mice and gamepads](/map2/guides/mouse-and-gamepads/).
 
 ```python
 import map2

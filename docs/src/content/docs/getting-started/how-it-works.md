@@ -69,7 +69,7 @@ key rather than add to it.
 By default the grab waits until no key is held on the device, so keys you're holding when the
 script starts (like Enter) are released normally first. `grab_immediately=True` grabs right away,
 and `grab=False` reads without grabbing: other programs still get the original events, which is
-what you want for scripts that only watch input. See [Devices](/map2/guides/devices/).
+what you want for scripts that only watch input. See [Choosing devices](/map2/guides/devices/).
 
 ## Events
 
@@ -105,7 +105,7 @@ it. Callbacks may call any map2 method, including changing mappings and links. I
 something slow, start a thread from the callback.
 
 Errors raised in a callback don't stop the script: they're logged (logger `"map2"`) and the event
-is dropped. See [Errors](/map2/guides/errors/).
+is dropped. See [Handling errors](/map2/guides/errors/).
 
 ## Defaults and tuning
 
@@ -124,5 +124,5 @@ in tests (`advance(50)`).
 ## Next steps
 
 - [Mapping keys](/map2/guides/mapping-keys/) and [Callbacks](/map2/guides/callbacks/)
-- [Devices](/map2/guides/devices/): filters, hotplug and grabbing in detail
-- [Testing](/map2/guides/testing/): check your mappings without real devices
+- [Choosing devices](/map2/guides/devices/): filters, hotplug and grabbing in detail
+- [Testing your scripts](/map2/guides/testing/): check your mappings without real devices

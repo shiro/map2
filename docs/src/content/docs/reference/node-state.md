@@ -97,7 +97,7 @@ ChordMapper: keys that fired a chord; their release is swallowed. `None` for oth
 
 - Type: `bool | None`
 
-[ModifierMapper](/map2/reference/modifier-mapper/): the node's trigger key is held. `None` for other
+[ModifierMapper](/map2/reference/modifier-mapper/): the node's trigger is held. `None` for other
 nodes.
 
 ### `tap_pending`

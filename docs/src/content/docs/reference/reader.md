@@ -9,7 +9,7 @@ A `Reader` is a live group of [Devices](/map2/reference/device/): it opens every
 (`/dev/input/event*`) that matches its filter when the constructor returns, opens matching devices that
 are plugged in later, and passes their events to the nodes it is linked to. By default the devices are
 *grabbed*, so the desktop only sees what map2 sends through a [Writer](/map2/reference/writer/). See
-[Devices](/map2/guides/devices/) for choosing devices and grabbing.
+[Choosing devices](/map2/guides/devices/) for filters and grabbing.
 
 In the examples, replace the filter with one that matches your own device (`print(map2.list_devices())`
 shows them).
@@ -71,7 +71,7 @@ logger `"map2"`.
 - Default: `None` (no devices)
 
 Which devices to read. This is the only way to select devices; see
-[Devices](/map2/guides/devices/#filter) for a walkthrough.
+[Choosing devices](/map2/guides/devices/#filter) for a walkthrough.
 
 - `str`: a device path, e.g. `"/dev/input/event3"`; symlinks such as `/dev/input/by-id/...` are resolved.
   Not a regular expression.

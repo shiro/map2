@@ -13,7 +13,7 @@ keys: one mapper sends them, later mappers react to them, and the output device 
 - `%name` is a **virtual key**, for example `%launch`. It works like any other key: you can map
   it, send it and hold it.
 
-Compared with a [ModifierMapper](/map2/guides/modifier-mapper/), a virtual modifier isn't tied to
+Compared with a [ModifierMapper](/map2/reference/modifier-mapper/), a virtual modifier isn't tied to
 one node or one physical key: a mapping, a callback, `send()` or `press()` can hold it, and every
 node after it can use it.
 
@@ -180,3 +180,9 @@ on to later nodes.
 
 In tests, the [map2.testing](/map2/guides/testing/) notation accepts them too:
 `t.push(nav, "+&nav h -&nav %launch")`.
+
+## See also
+
+- [Custom modifiers](/map2/guides/modifier-mapper/)
+- [Per-application mappings](/map2/guides/windows/)
+- [Mapper reference](/map2/reference/mapper/)

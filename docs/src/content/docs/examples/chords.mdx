@@ -9,8 +9,8 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/chords.py?raw';
 
 Pressing a+b together types c, a+d types e, i+j types o, and c+d calls a Python function that
-counts the presses. It shows the [ChordMapper](/map2/guides/chords/) with key sequences and a
-[callback](/map2/guides/callbacks/).
+counts the presses. It shows the [ChordMapper](/map2/reference/chord-mapper/) with key sequences
+and a [callback](/map2/guides/callbacks/). The guide is [Chords](/map2/guides/chords/).
 
 <Code code={source} lang="python" title="examples/chords.py" />
 
@@ -28,5 +28,5 @@ counts the presses. It shows the [ChordMapper](/map2/guides/chords/) with key se
 
 Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
 `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[devices](/map2/guides/devices/)). Press a and b together and you get c. Press them one after the
+[Choosing devices](/map2/guides/devices/)). Press a and b together and you get c. Press them one after the
 other and you get "ab".

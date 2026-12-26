@@ -11,7 +11,7 @@ are created), time is virtual, and errors raised in the background (callbacks, t
 collected and re-raised from [`settle()`](#settletimeout5000)/[`advance()`](#advancems--timeout5000).
 `settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time). Untracked
 concurrency (threads or asyncio tasks started by your code) is not covered by `settle()`. See
-[Testing](/map2/guides/testing/).
+[Testing your scripts](/map2/guides/testing/).
 
 ```py title="test_remap.py"
 import map2

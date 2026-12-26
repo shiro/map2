@@ -7,7 +7,7 @@ sidebar:
 
 A `Watcher` reports input devices as they are plugged in and out, **without** opening or grabbing them.
 Use it for scripts that react to hardware (set things up when a gamepad connects, log devices, ...). To
-read events, use a [Reader](/map2/reference/reader/). See [Devices](/map2/guides/devices/).
+read events, use a [Reader](/map2/reference/reader/). See [Choosing devices](/map2/guides/devices/).
 
 ```python
 import map2
@@ -43,7 +43,7 @@ Raises:
 - Default: `None` (every input device)
 
 Which devices to report; same forms as [`Reader(filter=...)`](/map2/reference/reader/#filter) (see
-[Devices](/map2/guides/devices/#filter)).
+[Choosing devices](/map2/guides/devices/#filter)).
 
 ### `name`
 

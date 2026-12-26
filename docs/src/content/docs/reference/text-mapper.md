@@ -9,7 +9,7 @@ A `TextMapper` maps hotstrings: when the typed text ends with a mapped string, t
 backspaces and replaced by the mapping (a key sequence), or a callback `callback(text, "down")` runs. All
 input passes through unchanged. Typing with ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation
 keys and mouse buttons reset the buffer; [virtual keys and modifiers](/map2/guides/virtual-keys/) don't.
-See [Text mapping](/map2/guides/text-mapping/).
+See [Text mapping (hotstrings)](/map2/guides/text-mapping/).
 
 ```python
 import map2

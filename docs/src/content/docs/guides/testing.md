@@ -313,4 +313,4 @@ see `tests/python/test_examples.py` in the repository.
 ## See also
 
 - [map2.testing reference](/map2/reference/testing/)
-- [Errors](/map2/guides/errors/)
+- [Handling errors](/map2/guides/errors/)

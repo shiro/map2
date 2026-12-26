@@ -178,7 +178,7 @@ correctly.
 
 ## Writers
 
-A [Writer](/map2/guides/writing-output/) tracks what its virtual device holds:
+A [Writer](/map2/reference/writer/) tracks what its virtual device holds:
 
 ```python
 import map2
@@ -199,3 +199,9 @@ the releases and returns at once, and `flush()` raises `RuntimeError`.
 
 All of this is safe from any thread and from callbacks: properties and `state()` are lock-free
 reads, and the control methods queue their work to the node in order.
+
+## See also
+
+- [Routing](/map2/guides/routing/)
+- [NodeState reference](/map2/reference/node-state/)
+- [Sending and control methods](/map2/reference/mapper/#sending-and-control-methods) in the Mapper reference

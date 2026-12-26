@@ -23,7 +23,7 @@ map2.wait()
 ```
 
 The strings use the [key syntax](/map2/guides/keys-and-sequences/), and every key name is in the
-[key list](/map2/reference/keys/).
+[Key names](/map2/reference/keys/).
 
 ## `map()`
 
@@ -367,3 +367,10 @@ map2.wait()
 ```
 
 Keys sent from Python (`send()`, callback return values) use the shared modifiers.
+
+## See also
+
+- [Callbacks](/map2/guides/callbacks/)
+- [Custom modifiers](/map2/guides/modifier-mapper/)
+- [Mapper reference](/map2/reference/mapper/)
+- [A to B example](/map2/examples/a-to-b/)
