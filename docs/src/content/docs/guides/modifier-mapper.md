@@ -7,7 +7,7 @@ sidebar:
 
 A `ModifierMapper` turns one key, the *trigger*, into a modifier of your own. While you hold the
 trigger, other keys use the mapper's mappings. If you tap the trigger by itself, it still does
-something useful: by default it types the trigger key.
+something useful: by default it types the key itself.
 
 A common setup is capslock as a navigation layer: capslock+h/j/k/l are the arrow keys and a tap of
 capslock is escape.
@@ -46,7 +46,7 @@ Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/d
 There is no time limit on a tap. If you hold the trigger for a few seconds and release it without
 pressing another key, the click action still runs (a dual-role key can turn long holds into a
 hold instead, see [`hold_after`](#holding-without-another-key-hold_after)). The default click
-presses the trigger key and releases it 50 ms later (or as soon as the next key event arrives), so
+presses the trigger and releases it 50 ms later (or as soon as the next key event arrives), so
 applications register the press. If an application still misses it, or you want quicker taps, set
 the length with `tap_duration`:
 
@@ -98,8 +98,8 @@ See [Callbacks](/map2/guides/callbacks/) for the callback arguments and return v
 
 ## What a tap does: `map_click`
 
-`map_click(dst)` replaces the default tap action. `dst` is a key sequence or a callable. A callable
-runs once, on release, as `callback(key, state)` with the trigger key and `"up"`:
+`map_click(dst)` replaces the default click action. `dst` is a key sequence or a callable. A callable
+runs once, on release, as `callback(key, state)` with the trigger and `"up"`:
 
 ```python
 import map2

@@ -7,7 +7,7 @@ sidebar:
 
 A `NodeState` is an immutable, internally consistent snapshot of a mapper, taken after it finished
 processing a message. It is returned by [`state()`](/map2/reference/mapper/#state) of every mapper type
-and is not constructible from Python. It is not synchronised with events still in flight; call
+and is not constructible from Python. It is not synchronized with events still in flight; call
 [`node.sync()`](/map2/reference/mapper/#synctimeout1000) first when that matters. See
 [State and control](/map2/guides/state-and-control/).
 

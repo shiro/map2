@@ -128,7 +128,7 @@ To start it automatically, use a system service: see [Autostart](/map2/guides/au
 :::note[Window needs your desktop session]
 [`map2.Window`](/map2/reference/window/) talks to your desktop (the Hyprland socket, the X11
 display or the Wayland socket). They belong to your login user, so a script running as `map2` usually can't use it and gets
-`BackendUnavailable`. If you need per-application mappings, run the script as your own user
+`map2.BackendUnavailable`. If you need per-application mappings, run the script as your own user
 (option 1).
 :::
 

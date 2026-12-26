@@ -31,7 +31,7 @@ mapper.reset()                # release what the mapper holds
 All key sets are `frozenset`s of canonical key names (`"left_ctrl"`, `"a"`, `"btn_left"`).
 
 | Property | On | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | `pressed_keys` | mappers | keys held on the node's input |
 | `modifiers` | mappers | modifiers used for matching: held, and not consumed by a mapping |
 | `output_keys` | mappers | keys the node holds down on its output |
@@ -80,18 +80,18 @@ reader.send("{capslock up}")
 ```
 
 | Field | Meaning |
-|---|---|
+| --- | --- |
 | `pressed_keys`, `modifiers`, `output_keys` | as the properties above |
 | `pressed_keys_by_source` | input keys per source: `"upstream"`, `"script"` (sent from Python), `"source <n>"` |
 | `active` | one dict per held input key: `key`, `source`, `trigger` (the mapping it fired, or `None`), `kind` (`"passthrough"`, `"hold"`, `"consumed"`, `"callback"`, `"swallowed"`), `outputs`, `held_for` (milliseconds) |
 | `seq` | number of messages the node has processed |
 | `buffer` | TextMapper: the recently typed text used for matching |
 | `pending`, `consumed` | ChordMapper: keys waiting for the chord timeout; keys whose release is swallowed |
-| `trigger_down`, `tap_pending`, `holding` | ModifierMapper: the trigger key is held; releasing it now would fire the click action; the trigger acts as its `hold=` key |
+| `trigger_down`, `tap_pending`, `holding` | ModifierMapper: the trigger is held; releasing it now would fire the click action; the trigger acts as its `hold=` key |
 
 The node-specific fields are `None` on other node types.
 
-A snapshot isn't synchronised with events still on their way. Call `node.sync()` first when you
+A snapshot isn't synchronized with events still on their way. Call `node.sync()` first when you
 need everything sent so far to be included: it blocks until the node has processed every event
 queued before the call, and raises [`map2.Timeout`](/map2/reference/errors/#timeout) if that takes too long.
 
@@ -133,7 +133,7 @@ To send whole sequences, use `send()` and `send_after()`:
 ## Resetting
 
 | Call | Releases held output keys | Ignores keys held on the input until pressed again | Clears buffers, pending chords and taps | Removes mappings |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `node.release_all()` | yes | yes | no | no |
 | `node.reset()` | yes | yes | yes | no |
 | `node.clear_mappings()` | no | no | no | yes |

@@ -87,7 +87,7 @@ systemctl --user enable --now map2
 
 For `map2.Window`, the service needs your desktop's environment variables (`DISPLAY`,
 `HYPRLAND_INSTANCE_SIGNATURE` or `WAYLAND_DISPLAY`). Desktops that activate `graphical-session.target` usually import
-them into the systemd user manager. If `Window()` raises `BackendUnavailable` in the service but not
+them into the systemd user manager. If `Window()` raises `map2.BackendUnavailable` in the service but not
 in a terminal, import them from your desktop's startup (in Hyprland, e.g.
 `exec-once = systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE DISPLAY WAYLAND_DISPLAY`)
 and restart the service.

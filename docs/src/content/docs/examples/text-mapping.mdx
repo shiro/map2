@@ -20,7 +20,7 @@ function that counts how often you typed it. It shows the
 - `mapper.map("hello", "bye")`: when the typed text ends with "hello", map2 sends five backspaces and
   types "bye".
 - Matching is case-sensitive, and characters typed with shift count, so "LaSeRs" only matches with
-  exactly that capitalisation.
+  exactly that capitalization.
 - The `increment` callback runs once per match as `callback(text, state)`, after the typed word was
   erased. It returns `None`, so the word is simply gone.
 - Shortcuts (keys typed with ctrl, meta or left alt), Enter, Tab, Escape, the arrow keys and mouse

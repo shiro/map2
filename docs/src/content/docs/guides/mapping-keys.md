@@ -349,7 +349,7 @@ By default a mapper keeps one set of modifiers for everything it receives: shift
 keyboard plus `a` on another is shift+a, like on the desktop. `modifier_scope=` changes that:
 
 | Value | Modifiers count from |
-|---|---|
+| --- | --- |
 | `"shared"` (default) | any device |
 | `"physical"` | the same physical device (all event nodes of one keyboard or receiver) |
 | `"node"` | the same device node only |

@@ -1,6 +1,6 @@
 ---
 title: Mice and gamepads
-description: Remap mouse motion and gamepad axes, emit motion from keys, and build virtual mice and controllers.
+description: Remap mouse motion and gamepad axes, emit motion from keys, and build virtual mice and gamepads.
 sidebar:
   order: 8
 ---
@@ -163,7 +163,7 @@ Invalid capabilities raise right away: `TypeError` for wrong types and `ValueErr
 names. Multitouch axes (`MT_*`) need an explicit range. To copy a real device instead, use
 `clone_from=` (it can't be combined with `capabilities`).
 
-## Keyboard to controller
+## Keyboard to gamepad
 
 This maps WASD to the left stick of a virtual gamepad and a few keys to buttons. It is a shortened
 version of the [keyboard to controller example](/map2/examples/keyboard-to-controller/):
@@ -209,7 +209,7 @@ map2.wait()
 A key name longer than one character needs braces in the target: `"{btn_south}"` holds the button,
 while `"btn_south"` would type those letters.
 
-There is no keyboard Writer here. Unmapped keys go to the controller, and the virtual device drops
+There is no keyboard Writer here. Unmapped keys go to the gamepad, and the virtual device drops
 events it has no capability for, so the keyboard can't type while the script runs. To keep typing,
 route the keys you don't map to a second Writer (see [Routing](/map2/guides/routing/)).
 

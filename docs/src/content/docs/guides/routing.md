@@ -21,7 +21,7 @@ map2.wait()
 ```
 
 | Node | Can link to it | Can link from it |
-|---|---|---|
+| --- | --- | --- |
 | `Reader`, `Device` | no | yes |
 | `Mapper`, `ModifierMapper`, `ChordMapper`, `TextMapper` | yes | yes |
 | `Writer` | yes | no |
@@ -36,7 +36,7 @@ the keyboard; a mapper without outgoing links swallows what reaches it.
 at a time:
 
 | Method | Available on | Effect |
-|---|---|---|
+| --- | --- | --- |
 | `a.link_to(b)` | sources and mappers | events from `a` go to `b` |
 | `b.link_from(a)` | mappers and writers | the same, seen from `b` |
 | `a.unlink_to(b)`, `b.unlink_from(a)` | | removes that link; returns whether it existed |
@@ -206,7 +206,7 @@ map2.default(max_hops=None)  # back to 64
 
 The hop limit bounds how deep a loop goes, not how wide: a loop whose nodes send out more events than
 come in multiplies them at every pass. So a node also accepts only `max_loop_events` (1000) events
-that went around a loop per burst, and drops the rest of it with a `LoopError`:
+that went around a loop per burst, and drops the rest of it with a `map2.LoopError`:
 
 ```python
 import map2

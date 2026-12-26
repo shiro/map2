@@ -1,6 +1,6 @@
 ---
 title: Virtual keys and modifiers
-description: Keys and modifiers that only exist inside map2, such as &nav and %launch, for layers and per-app mappings.
+description: Keys and modifiers that only exist inside map2, such as &nav and %launch, for layers and per-application mappings.
 sidebar:
   order: 11
 ---
@@ -155,7 +155,7 @@ Names are plain strings, so you can build them, store them or send them somewher
 ## How other nodes treat them
 
 | Node | Virtual modifiers | Virtual keys |
-|---|---|---|
+| --- | --- | --- |
 | Mapper | like ctrl/shift; ignored by mappers that never mention them | like any key |
 | ModifierMapper | pass through, don't cancel the tap | like any key; can be the trigger |
 | ChordMapper | pass through, can't be part of a chord | chord like any key |

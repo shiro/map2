@@ -8,7 +8,7 @@ sidebar:
 `map2.testing` runs your mappings without touching real hardware. Inside a testing session, every
 Reader, Writer and Window uses an in-memory backend. No device is opened or grabbed, and no uinput
 device is created, so tests run anywhere, without root, in CI. Time is virtual, so timing-dependent
-behaviour (taps, chords) is deterministic. An exception raised in a callback fails the test instead
+behavior (taps, chords) is deterministic. An exception raised in a callback fails the test instead
 of being logged.
 
 ```py title="test_remap.py"
@@ -132,7 +132,7 @@ assert reader.devices == []
 ```
 
 Devices added later show up through hotplug, just like real ones. `open_errno=` makes opening fail
-(e.g. `errno.EACCES` to test your `DevicePermissionError` handling). `t.devices()` lists the fake
+(e.g. `errno.EACCES` to test your `map2.DevicePermissionError` handling). `t.devices()` lists the fake
 devices that are plugged in.
 
 ## The virtual clock: taps, chords and timers

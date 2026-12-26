@@ -38,7 +38,7 @@ map2.wait()
 
 `clone_from=` copies the name and capabilities of an existing device. It accepts:
 
-- a **Reader**: its first open device. Raises `DeviceNotFound` if the Reader has no open device,
+- a **Reader**: its first open device. Raises `map2.DeviceNotFound` if the Reader has no open device,
   for example a `Reader()` without a filter.
 - a **Device**: e.g. one from `reader.devices` or an `on_connect` callback.
 - a **path**: `"/dev/input/by-id/..."` or `"/dev/input/eventN"`.
@@ -83,8 +83,8 @@ writer.release_all()                        # ... and release everything that is
 map2.wait()
 ```
 
-`send()` is safe to call from callbacks and from other threads. It raises `ParseError` for an
-invalid sequence and `NodeClosed` after `close()`.
+`send()` is safe to call from callbacks and from other threads. It raises `map2.ParseError` for an
+invalid sequence and `map2.NodeClosed` after `close()`.
 
 `send()` holds keys on its own, next to the nodes linked into the Writer (see
 [several sources](#several-sources-into-one-writer) below). If you hold ctrl on the keyboard while a

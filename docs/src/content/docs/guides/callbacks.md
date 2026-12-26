@@ -27,7 +27,7 @@ map2.wait()
 
 ## Called on every state
 
-A key callback runs for **every** event of its key: once with `"down"`, once per autorepeat with
+A key callback runs for **every** event of its key: once with `"down"`, once per auto-repeat with
 `"repeat"`, and once with `"up"`. Check `state` when you want to act once per press:
 
 ```python
@@ -89,7 +89,7 @@ function serves several mappers.
 ## Return values
 
 | Return | Effect |
-|---|---|
+| --- | --- |
 | `None` or `False` | nothing is emitted, the event is dropped |
 | a `str` | the [key sequence](/map2/guides/keys-and-sequences/) is emitted instead |
 | `True` | the original event is forwarded unchanged |

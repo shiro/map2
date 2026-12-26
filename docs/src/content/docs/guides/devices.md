@@ -65,7 +65,7 @@ Event numbers (`event3`) can change between boots. Prefer the stable symlinks in
 `filter=` accepts several forms. Pick the one that identifies your device most reliably.
 
 | Form | Matches |
-|---|---|
+| --- | --- |
 | `str` | an exact device path; symlinks such as `/dev/input/by-id/...` are resolved. Not a regex. |
 | `re.Pattern` | the device **name**, with `re.search` (unanchored) |
 | `dict` | every given key must match |
@@ -97,7 +97,7 @@ either = map2.Reader(filter=[re.compile("My Keyboard"), {"kind": "mouse"}], grab
 ### Dict keys
 
 | Key | Value | Matches |
-|---|---|---|
+| --- | --- | --- |
 | `path` | `str` or `re.Pattern` | the device node, e.g. `/dev/input/event3` |
 | `name` | `str` or `re.Pattern` | the device name, e.g. `"Keychron K2"` |
 | `phys` | `str` or `re.Pattern` | the physical location, e.g. `"usb-0000:00:14.0-2/input0"` |
@@ -125,7 +125,7 @@ what map2 writes through a [Writer](/map2/reference/writer/). That's what lets a
 replace a key instead of adding to it.
 
 | Arguments | What happens |
-|---|---|
+| --- | --- |
 | `grab=True` (default) | waits until no key is held on the device (at most `grab_timeout`, 2000 ms), then grabs it |
 | `grab_immediately=True` | grabs right away |
 | `grab=False` | read-only: map2 sees the events, and so does every other program |

@@ -18,10 +18,10 @@ emit `{absolute ...}` events.
 ## How it works
 
 - The Writer `controller` is created with `capabilities=`: `"buttons": True` for gamepad buttons,
-  and an `abs` dict for the sticks (`X`, `Y`, `RX`, `RY`, range 0-255, centred at 128) and the d-pad
+  and an `abs` dict for the sticks (`X`, `Y`, `RX`, `RY`, range 0-255, centered at 128) and the d-pad
   (`hat0X`, `hat0Y`, range -1 to 1).
 - `joystick(axis, offset)` returns a callback that sends `{absolute Y 48}` and similar.
-  `mapper.map("w down", ...)` moves the stick, `"w up"` centres it again, and `nop("w repeat")`
+  `mapper.map("w down", ...)` moves the stick, `"w up"` centers it again, and `nop("w repeat")`
   ignores auto-repeat.
 - Buttons are mapped directly: `mapper.map("up", "{btn_north}")` holds the button for as long as the
   key is held. The braces matter: `"btn_north"` would type the letters.

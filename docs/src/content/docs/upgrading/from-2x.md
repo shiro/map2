@@ -224,7 +224,7 @@ An exception raised inside a callback no longer exits the process: map2 logs the
 [Handling errors](/map2/guides/errors/).
 
 Key sequences are parsed more strictly as well: `\` escapes exactly one character (write `\\` for a
-backslash), `"\n"` types Enter, and unknown key names raise `ParseError` with a suggestion.
+backslash), `"\n"` types Enter, and unknown key names raise `map2.ParseError` with a suggestion.
 
 ## `Writer(name=...)` is now the node name
 
@@ -314,12 +314,12 @@ If an application relied on keys arriving slowly, please
 
 ## Other changes
 
-- Modifier flags `^ ! + #` match either side; `{left_ctrl}a` matches only the left one.
+- Modifier prefixes `^ ! + #` match either side; `{left_ctrl}a` matches only the left one.
 - When a modifier is released while a mapped key is held (`^a` mapped to `b`, release ctrl, keep
   holding `a`), `b` is released right away. In 2.x it stayed stuck.
 - Mappers no longer release and re-press modifiers around every callback (which could open the
   GNOME overview or KDE launcher when meta was held).
-- The default keyboard layout honours `XKB_DEFAULT_LAYOUT` and friends (still `us` when unset).
+- The default keyboard layout honors `XKB_DEFAULT_LAYOUT` and friends (still `us` when unset).
 - Diagnostics go through Python's `logging` module (logger `"map2"`) instead of being printed.
 
 ## New in 3.x

@@ -21,7 +21,7 @@ explicitly. It shows the full [Window](/map2/reference/window/) API. See also
   could use it to decide what to do.
 - `on_blur` clears it when the focus moves to no window, e.g. when you switch to an empty workspace.
 - `window.on()` returns a subscription, and `window.off(subscription)` removes that callback again.
-- `instance` is only filled on X11. On Hyprland and wlroots compositors it is an empty string.
+- `instance` is only filled on X11. On Hyprland and wlroots-based compositors it is an empty string.
 - Window callbacks run one at a time on a map2 thread, never at the same time as each other.
 - `map2.wait()` handles Ctrl+C itself and returns `"SIGINT"`, so the `except KeyboardInterrupt`
   branch normally doesn't run. That doesn't matter: map2 removes the subscriptions at exit anyway.

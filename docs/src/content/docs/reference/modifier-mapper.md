@@ -1,13 +1,13 @@
 ---
 title: ModifierMapper
-description: Turns a key into a custom modifier with its own mappings and a tap action.
+description: Turns a key into a custom modifier with its own mappings and a click action.
 sidebar:
   order: 7
 ---
 
-A `ModifierMapper` turns a key into a modifier of its own. While the trigger key is held, other keys use
+A `ModifierMapper` turns a key into a modifier of its own. While the trigger is held, other keys use
 this node's mappings; keys pressed while it is up pass through. Tapping the trigger alone runs the click
-action (by default it types the trigger key itself). Regular and virtual modifiers always pass through and
+action (by default it types the key itself). Regular and virtual modifiers always pass through and
 don't cancel the tap. With several keyboards the trigger counts as held while any of them holds it; the
 tap runs when the last one releases it, and unplugging a keyboard that holds it is never a tap. With
 [`hold`](#hold) the trigger is a dual-role key: held together with another key, it acts as the `hold` key
@@ -96,7 +96,7 @@ release no longer runs the click action), e.g. for ctrl+scroll. Requires `hold`;
 - Type: `int`
 - Default: `50`
 
-How long the default click action holds the trigger key down, in milliseconds. A tap is released
+How long the default click action holds the trigger down, in milliseconds. A tap is released
 early when the next key event arrives. Raise it for applications that miss short taps. Only the
 default click uses it; a [`map_click()`](#map_clickdst) sequence is typed as written. Must be positive.
 
@@ -137,7 +137,7 @@ See [Mapper](/map2/reference/mapper/#modifier_scope).
 
 ### `map(src, dst)`
 
-Maps `src` to `dst` while the trigger key is held (same syntax and semantics as
+Maps `src` to `dst` while the trigger is held (same syntax and semantics as
 [`Mapper.map`](/map2/reference/mapper/#mapsrc-dst)).
 
 Raises:
@@ -147,7 +147,7 @@ Raises:
 
 ### `map_key(src, dst)`
 
-Maps a key to a single key action while the trigger key is held (see
+Maps a key to a single key action while the trigger is held (see
 [`Mapper.map_key`](/map2/reference/mapper/#map_keysrc-dst)).
 
 Raises:
@@ -157,7 +157,7 @@ Raises:
 ### `map_click(dst)`
 
 What tapping the trigger alone does: a key sequence string or a callable. The callable is called as
-`callback(key, state)` with state `"up"`. Default: tap the trigger key.
+`callback(key, state)` with state `"up"`. Default: tap the trigger key itself.
 
 Raises:
 
@@ -190,7 +190,7 @@ tab.map_fallback(lambda key, state: None)  # other keys do nothing while tab is 
 
 ### `nop(src)`
 
-Makes `src` do nothing while the trigger key is held.
+Makes `src` do nothing while the trigger is held.
 
 Raises:
 

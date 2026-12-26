@@ -51,7 +51,7 @@ under X11, Wayland and on the console alike.
 
    ```bash
    sudo usermod -aG input "$USER"
-   echo 'SUBSYSTEM=="misc", KERNEL=="uinput", MODE="0660", GROUP="input"' \
+   echo 'KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"' \
      | sudo tee /etc/udev/rules.d/99-map2.rules
    sudo udevadm control --reload-rules && sudo udevadm trigger
    ```

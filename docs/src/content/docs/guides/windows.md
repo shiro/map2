@@ -33,7 +33,7 @@ map2.wait()
 | --- | --- |
 | Hyprland | `HYPRLAND_INSTANCE_SIGNATURE` is set |
 | X11 (any window manager) | `DISPLAY` is set and either `WAYLAND_DISPLAY` isn't set or `XDG_SESSION_TYPE=x11` |
-| Sway, river, Wayfire, labwc, niri and other wlroots-style compositors | `WAYLAND_DISPLAY` is set and neither of the above applies |
+| Sway, river, Wayfire, labwc, niri and other wlroots-based compositors | `WAYLAND_DISPLAY` is set and neither of the above applies |
 
 On other Wayland compositors map2 uses the `wlr-foreign-toplevel-management` protocol, which lists
 the open windows and marks the focused one. If the compositor doesn't offer it (GNOME and KDE Plasma
@@ -73,8 +73,8 @@ map2.wait()
 
 | Key | Value |
 | --- | --- |
-| `class` | the application id, e.g. `"firefox"`, `"kitty"` (on X11 the `WM_CLASS` class, on wlroots compositors the Wayland `app_id`) |
-| `instance` | the `WM_CLASS` instance on X11; empty on Hyprland and wlroots compositors |
+| `class` | the application id, e.g. `"firefox"`, `"kitty"` (on X11 the `WM_CLASS` class, on wlroots-based compositors the Wayland `app_id`) |
+| `instance` | the `WM_CLASS` instance on X11; empty on Hyprland and wlroots-based compositors |
 | `title` | the window title |
 
 Other event names raise `ValueError`, and a callback that isn't callable raises `TypeError`.

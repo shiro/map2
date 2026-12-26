@@ -34,7 +34,7 @@ print("stopped by", signal)
   [Handling errors](/map2/guides/errors/#stopping-on-the-first-error).
 
 | Argument | Default | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | `signals` | `("SIGINT", "SIGTERM", "SIGHUP")` | signal names to wait for; an unknown name raises `ValueError` |
 | `timeout` | `None` | milliseconds to wait, `None` for no limit |
 | `raise_errors` | `False` | re-raise the first unhandled background error |

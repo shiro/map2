@@ -15,7 +15,7 @@ There are two kinds of string, and most mistakes come from mixing them up:
 - A **key sequence** is any number of keys, typed in order.
 
 | Where | Takes |
-|---|---|
+| --- | --- |
 | first argument of `map()`, `map_key()` and `nop()` | a key |
 | second argument of `map_key()` | a key |
 | `press()`, `release()`, `tap()` | a key |
@@ -26,7 +26,7 @@ There are two kinds of string, and most mistakes come from mixing them up:
 The same text can mean different things in the two:
 
 | Text | As a key | In a key sequence |
-|---|---|---|
+| --- | --- | --- |
 | `a` | the a key | types a |
 | `A` | shift+a | types A |
 | `esc` | the escape key | types e, s, c |
@@ -89,7 +89,7 @@ letter as above, or silence the warning with `warnings.filterwarnings`.
 Some keys have a shorter or more familiar name as well:
 
 | Alias | Key |
-|---|---|
+| --- | --- |
 | `escape`, `return`, `del`, `ins`, `bksp`, `caps` | `esc`, `enter`, `delete`, `insert`, `backspace`, `capslock` |
 | `pgup`, `pgdn` | `pageup`, `pagedown` |
 | `print_screen`, `prtsc` | `sysrq` |
@@ -107,7 +107,7 @@ One character goes through the layout, with or without braces. A longer name is 
 On a German keyboard, where Y and Z are swapped:
 
 | Text | Key |
-|---|---|
+| --- | --- |
 | `z`, `{z}` | the key labelled Z |
 | `{key_z}` | the key where a US keyboard has Z, labelled Y |
 
@@ -119,7 +119,7 @@ key of the digit row on a French keyboard, where `"1"` means shift and that key.
 In a **key**, put these characters in front to add modifiers:
 
 | Prefix | Modifier |
-|---|---|
+| --- | --- |
 | `^` | ctrl |
 | `!` | alt |
 | `+` | shift |
@@ -155,11 +155,11 @@ next section shows.
 In a sequence, a key in braces is pressed and released. Add a state to send only one event:
 
 | Syntax | Sends |
-|---|---|
+| --- | --- |
 | `{a}` | a down, then a up |
 | `{a down}` | a down; it stays held |
 | `{a up}` | a up |
-| `{a repeat}` | an autorepeat of a; from a mapper, only while it holds a |
+| `{a repeat}` | an auto-repeat of a; from a mapper, only while it holds a |
 
 This is how you type a combo in a sequence:
 
@@ -278,13 +278,13 @@ can't map those keys, and a Writer can't send them, so they do nothing while map
 ## Common mistakes
 
 | You wrote | What happens | Write |
-|---|---|---|
+| --- | --- | --- |
 | `map("capslock", "esc")` | types e, s, c | `map("capslock", "{esc}")` |
 | `map("z", "^c")` | types ^ and c | `map_key("z", "^c")` |
-| `map("ctrl+a", ...)`, `map("shift+a", ...)` | `ParseError` | `map("^a", ...)`, `map("+a", ...)` |
-| `map("^", ...)` | `ParseError`, a prefix without a key | `map(r"\^", ...)` |
+| `map("ctrl+a", ...)`, `map("shift+a", ...)` | `map2.ParseError` | `map("^a", ...)`, `map("+a", ...)` |
+| `map("^", ...)` | `map2.ParseError`, a prefix without a key | `map(r"\^", ...)` |
 | `map("left_up", ...)` for "left, on release" | maps a different key | `map("left up", ...)` |
-| `map("btn_a", ...)` | `ParseError` | `map("btn_south", ...)` |
+| `map("btn_a", ...)` | `map2.ParseError` | `map("btn_south", ...)` |
 | `map("<", ...)` on a US keyboard | matches only the extra key of ISO keyboards | `map("+,", ...)` |
 | `map("a", ...)` and expecting shift+a | shift+a isn't mapped | `map("*a", ...)`, or map `"A"` too |
 

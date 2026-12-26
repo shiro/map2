@@ -20,7 +20,7 @@ Every map2 exception derives from `map2.Error`, and each one also derives from t
 builtin exception, so `except ValueError` or `except OSError` catches them as well.
 
 | Class | Also a | Raised when |
-|---|---|---|
+| --- | --- | --- |
 | `map2.Error` | `Exception` | base class; also for failures that fit no subclass |
 | `map2.ParseError` | `ValueError` | a key, key sequence or other string can't be parsed |
 | `map2.DeviceError` | `OSError` | a device can't be opened, grabbed, created or used |
@@ -44,7 +44,7 @@ The [reference](/map2/reference/errors/) lists what each function raises.
 Raised by everything that takes keys or key sequences. Its attributes point at the problem:
 
 | Attribute | Meaning |
-|---|---|
+| --- | --- |
 | `input` | the full string that failed to parse |
 | `position` | 0-based character offset of the problem |
 | `hint` | a suggestion, e.g. `"did you mean: pagedown, pageup?"` |
@@ -69,7 +69,7 @@ Raised by `Reader(...)` when devices match but none of them could be opened, by
 original `OSError` is chained as `__cause__`.
 
 | Attribute | Meaning |
-|---|---|
+| --- | --- |
 | `message` | the error message (also `str(e)`) |
 | `path` | the device path involved, or `None` |
 | `errno` | the OS error number, or `None` |

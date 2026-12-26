@@ -169,7 +169,7 @@ A key without state mapped to a single key holds that key while the source is he
 sequence, the sequence is typed on press. In a `dst` string, plain characters are typed literally:
 `"esc"` types e-s-c and `"^c"` types `^` and `c`. Write keys in braces (`"{esc}"`, `"{left}"`), hold
 modifiers with `"{ctrl down}c{ctrl up}"`, or use [`map_key("z", "^c")`](#map_keysrc-dst) for a single key
-with modifier flags. Modifiers in `src` must match exactly: `map("a", ...)` doesn't fire while shift is
+with modifier prefixes. Modifiers in `src` must match exactly: `map("a", ...)` doesn't fire while shift is
 held (unless `src` starts with `*`).
 
 Callables are called on every state as `callback(key, state)`; the return value is `None`/`False` (drop),
@@ -199,7 +199,7 @@ mapper.map("scrolllock", toggle)
 ### `map_key(src, dst)`
 
 Maps a key to a single key action: `map_key("a", "b")`, `map_key("a down", "{b down}")`. Unlike `map()`,
-modifier flags in `dst` are applied: `map_key("z", "^c")` sends ctrl+c.
+modifier prefixes in `dst` are applied: `map_key("z", "^c")` sends ctrl+c.
 
 Raises:
 
@@ -447,12 +447,12 @@ mapper.reset()         # the same, and also clears buffers and pending taps
 
 ### `press(key)`
 
-Holds `key` on the output side (single-key syntax, modifier flags allowed: `"^c"`). Tracked, so `reset()`
+Holds `key` on the output side (single-key syntax, modifier prefixes allowed: `"^c"`). Tracked, so `reset()`
 releases it.
 
 Raises:
 
-- `ParseError`: `key` is not a single key (with optional modifier flags).
+- `ParseError`: `key` is not a single key (with optional modifier prefixes).
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ### `release(key)`
@@ -466,11 +466,11 @@ Raises:
 
 ### `tap(key)`
 
-Taps `key` (with modifier flags) on the output side.
+Taps `key` (with modifier prefixes) on the output side.
 
 Raises:
 
-- `ParseError`: `key` is not a single key (with optional modifier flags).
+- `ParseError`: `key` is not a single key (with optional modifier prefixes).
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
 ```python

@@ -142,7 +142,7 @@ print("stopped")
 python remap.py
 ```
 
-If you get a `DevicePermissionError`, revisit the permission step of
+If you get a `map2.DevicePermissionError`, revisit the permission step of
 [Installation](/map2/getting-started/installation/).
 
 Press Ctrl+C in the terminal to stop. `map2.wait()` returns and the script ends; on the way out map2

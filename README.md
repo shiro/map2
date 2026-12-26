@@ -1,6 +1,6 @@
 <div align="center">
   <h1>map2</h1>
-  <h3>Linux input remapping<br />Remap your keyboard, mouse, controller and more!</h3>
+  <h3>Linux input remapping<br />Remap your keyboard, mouse, gamepad and more!</h3>
 
   [![GitHub](https://img.shields.io/badge/GitHub-code-blue?logo=github)](https://github.com/shiro/map2)
   [![MIT License](https://img.shields.io/github/license/shiro/map2?color=43A047&logo=linux&logoColor=white)](https://github.com/shiro/map2/blob/master/LICENSE)
@@ -9,10 +9,10 @@
   [![Donate](https://img.shields.io/badge/Ko--Fi-donate-orange?logo=ko-fi&color=E53935)](https://ko-fi.com/C0C3RTCCI)
 </div>
 
-Want to remap your input devices like keyboards, mice, controllers and more?  
+Want to remap your input devices like keyboards, mice, gamepads and more?  
 There's nothing you can't remap with **map2**!
 
-- 🖱️ **Remap keys, mouse events, controllers, pedals, and more!**
+- 🖱️ **Remap keys, mouse events, gamepads, pedals and more**
 - 🔧  **Highly configurable**, using Python: combos, custom modifiers and layers (with virtual keys and
   modifiers shared between mappers), dual-role keys, chords, hotstrings, per-application mappings
 - 🔒 **No stuck keys**: releases always follow presses, also when mappings change, devices are unplugged
@@ -65,7 +65,7 @@ mapper.map("capslock", "{esc}")
 # map the "a" key to "B"
 mapper.map("a", "B")
 
-# map "CTRL + ALT + u" to "META + SHIFT + w"
+# ctrl+alt+u acts as meta+shift+w
 mapper.map_key("^!u", "#+w")
 
 # key sequences are also supported
@@ -89,7 +89,7 @@ map2.wait()
 
 ## Build from source
 
-To build from source, make sure python and rust are installed.
+To build from source, make sure Python and Rust are installed.
 
 ```bash
 # create a python virtual environment

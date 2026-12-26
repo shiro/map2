@@ -100,7 +100,7 @@ See [Callbacks](/map2/guides/callbacks/) for the general rules.
 The TextMapper needs to know which character each key types, so it uses an XKB keyboard layout:
 `us` unless you set another one with [`map2.default()`](/map2/reference/map2/) or the `layout=`
 option. Both the hotstring and the replacement may only contain characters that layout can type.
-Anything else raises `ParseError` when you call `map()`:
+Anything else raises `map2.ParseError` when you call `map()`:
 
 ```python
 import map2

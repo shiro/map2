@@ -1,6 +1,6 @@
 ---
 title: Window
-description: Calls functions when the active window changes (Hyprland, X11, Sway and other wlroots compositors).
+description: Calls functions when the active window changes (Hyprland, X11, Sway and other wlroots-based compositors).
 sidebar:
   order: 13
 ---
@@ -49,7 +49,7 @@ Callbacks registered with [`on()`](#onevent-callback) get a `WindowInfo` dict:
 | Key | Description |
 | --- | --- |
 | `class` | The window class (application id), e.g. `"firefox"`. |
-| `instance` | The instance name (X11 only, empty on Hyprland and wlroots compositors). |
+| `instance` | The instance name (X11 only, empty on Hyprland and wlroots-based compositors). |
 | `title` | The window title. |
 
 If a callback raises, the error is reported (see [`map2.on_error`](/map2/reference/map2/#on_errorhandler))
