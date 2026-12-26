@@ -9,18 +9,14 @@
   [![Donate](https://img.shields.io/badge/Ko--Fi-donate-orange?logo=ko-fi&color=E53935)](https://ko-fi.com/C0C3RTCCI)
 </div>
 
-Want to remap your input devices like keyboards, mice, gamepads and more?  
-There's nothing you can't remap with **map2**!
+Remap keyboards, mice, gamepads and a bunch of other input devices on Linux using Python.
 
-- 🖱️ **Remap keys, mouse events, gamepads, pedals and more**
-- 🔧  **Highly configurable**, using Python: combos, custom modifiers and layers (with virtual keys and
-  modifiers shared between mappers), dual-role keys, chords, hotstrings, per-application mappings
-- 🔒 **No stuck keys**: releases always follow presses, also when mappings change, devices are unplugged
-  or the script exits; devices are picked up again when plugged back in
-- 🧪 **Testable**: `map2.testing` runs your mappings against fake devices, no real input needed
-- 🚀 **Blazingly fast**, written in Rust
-- 📦 **Tiny install size** (around 5Mb), almost no dependencies
-- ❤️ **Open source**, made with love
+- Works with keyboards, mice, gamepads, pedals and most other input devices
+- Key combos, layers, custom modifiers, dual-role keys, chords, hotstrings and per-application mappings
+- Keys don't get stuck when mappings change, a device is unplugged or the script exits
+- Devices can be unplugged and plugged back in while the script runs
+- Written in Rust, so Python only runs when one of your callbacks is called
+- You can test your scripts with fake devices, using `map2.testing`
 
 Visit the [official documentation](https://shiro.github.io/map2/) for guides, examples and the full API.
 Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgrading/from-2x/).
@@ -28,7 +24,7 @@ Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgr
 ---
 
 <div align="center">
-    <b>If you like open source, consider supporting</b>
+    <b>If map2 is useful to you, consider supporting it</b>
     <br/>
     <br/>
     <a href='https://ko-fi.com/C0C3RTCCI' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi3.png?v=3' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
@@ -36,14 +32,15 @@ Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgr
 
 ## Install
 
-The easiest way is to use `pip`:
+Install it with `pip`:
 
 ```bash
 pip install map2   # Python 3.10 or newer
 ```
 
-For permissions and other ways to install, see [Installation](https://shiro.github.io/map2/getting-started/installation/),
-then write [your first script](https://shiro.github.io/map2/getting-started/first-script/).
+For permissions and other ways to install, see
+[Installation](https://shiro.github.io/map2/getting-started/installation/), then write
+[your first script](https://shiro.github.io/map2/getting-started/first-script/).
 
 ## Example
 
@@ -52,11 +49,11 @@ import map2
 
 # readers grab input devices and forward their events
 reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
-# mappers change events, you can also chain multiple mappers!
+# mappers change events, and you can chain several of them
 mapper = map2.Mapper()
 # writers create a virtual device that the desktop reads from
 writer = map2.Writer(clone_from=reader)
-# finally, link nodes to control the event flow
+# links decide where events go
 map2.link([reader, mapper, writer])
 
 # capslock acts as escape
@@ -71,7 +68,7 @@ mapper.map_key("^!u", "#+w")
 # key sequences are also supported
 mapper.map("s", "hello world!")
 
-# use the full power of Python using functions
+# map a key to a function to decide in Python
 # (called on every key state: "down", "repeat" and "up")
 def custom_function(key, state):
   if state != "down":
@@ -100,8 +97,8 @@ source .env/bin/activate
 maturin develop
 ```
 
-While the virtual environment is activated, all scripts ran from this terminal
-will use the newly built version of map2.
+While the virtual environment is active, scripts you run from this terminal use the version you
+built.
 
 `./test.sh` runs the Rust tests and the pytest suite (including every example in the docs) against
 in-memory devices; no real input devices are touched. On NixOS, run it inside `nix-shell`.
@@ -109,9 +106,9 @@ in-memory devices; no real input devices are touched. On NixOS, run it inside `n
 
 ## Contributing
 
-If you want to report bugs, add suggestions or help out with development please
-check the [Discord channel](https://discord.gg/brKgH43XQN) and the [issues page](https://github.com/shiro/map2/issues) and open an issue
-if it doesn't exist yet.
+Found a bug, have an idea or want to help? Look through the
+[issues](https://github.com/shiro/map2/issues) and open one if yours isn't there yet, or ask on
+[Discord](https://discord.gg/brKgH43XQN).
 
 ## License
 
