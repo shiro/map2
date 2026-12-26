@@ -258,9 +258,9 @@ down f13
 up   f13
 ```
 
-The second column is ready to use as the first argument of `map()`, held modifiers included. The exception
-is numpad keys such as + and *: they show up as the character they type, but that character means the key in
-the main block. Map those by name, for example `kpplus`, see [Numpad](/map2/reference/keys/#numpad).
+The second column is ready to use as the first argument of `map()`, held modifiers included. Numpad keys and
+the extra key of ISO keyboards show up by name (`kpplus`, `102nd`), because the character they type means
+another key in a mapping.
 
 If a key prints nothing:
 

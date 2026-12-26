@@ -67,6 +67,8 @@ the click.
 - `"<"` means shift+comma on the US layout instead of the extra key of ISO keyboards, which ANSI keyboards
   don't have. `map("<", ...)` never fired there. The same goes for a few other layouts where both type
   the character, e.g. Polish. Map `102nd` for the extra key.
+- `python -m map2 monitor` prints numpad keys and the extra ISO key by name (`kpplus`, `102nd`). It
+  printed the character they type, which means another key when you use it in `map()`.
 
 ## [3.0.0] - 2026-12-25
 

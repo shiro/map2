@@ -118,6 +118,20 @@ def test_monitor_prints_mapping_sources_with_modifiers(kbd):
     ]  # fmt: skip
 
 
+def test_monitor_names_keys_whose_character_means_another_key(kbd):
+    """"+" as a source is the main block key: keypad keys and the ISO key are printed by name."""
+    lines = []
+    cli.monitor("/dev/input/by-id/my-keyboard", out=lines.append)
+    t.settle()
+    kbd.write("a +kpplus =kpplus -kpplus +leftshift +kpslash -leftshift -kpslash 102nd")
+    t.settle()
+    assert lines[1:] == [
+        "down a", "up   a", "down kpplus", "up   kpplus",
+        "down left_shift", "down +{kpslash}", "up   left_shift", "up   kpslash",
+        "down 102nd", "up   102nd",
+    ]  # fmt: skip
+
+
 def test_main_bad_regex_is_an_error(capsys):
     assert cli.main(["monitor", "["]) == 1
     assert "error" in capsys.readouterr().err

@@ -61,6 +61,12 @@ def parse_filter(spec: str | None) -> Any:
 _SIGILS = {"ctrl": "^", "alt": "!", "shift": "+", "meta": "#"}
 _MODIFIER_KEYS = {f"{side}_{kind}" for side in ("left", "right") for kind in _SIGILS}
 
+# Keys that callbacks report as the character they type, although that character as a source means another key: "+" is
+# the one in the main block, "<" on a US layout is shift+comma. They are printed by name.
+_SHADOWED_KEYS = (
+    "kpplus", "kpminus", "kpasterisk", "kpslash", "kpdot", "kpcomma", "kpequal", "kpleftparen", "kprightparen", "102nd",
+)  # fmt: skip
+
 
 def as_source(key: str, modifiers: frozenset[str]) -> str:
     """The key as a ``Mapper.map()`` source, with the held modifiers as prefixes: ``"^c"``, ``"\\!"``,
@@ -93,7 +99,12 @@ def monitor(filter: Any, out: Callable[[str], object] = print) -> tuple[map2.Rea
     def on_axis(axis: str, value: int) -> None:
         out(f"     {axis} {value}")
 
+    def by_name(name: str) -> Callable[[str, str], None]:
+        return lambda _key, state: on_key(name, state)
+
     mapper.map_fallback(on_key)
+    for name in _SHADOWED_KEYS:
+        mapper.map("*" + name, by_name(name))
     mapper.map_relative(on_axis)
     mapper.map_absolute(on_axis)
 
