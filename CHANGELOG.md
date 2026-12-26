@@ -64,6 +64,9 @@ the click.
   chord.
 - The key `brightness_max` can be mapped and sent. It showed up in `pressed_keys`, but `map()` didn't know
   the name.
+- `"<"` means shift+comma on the US layout instead of the extra key of ISO keyboards, which ANSI keyboards
+  don't have. `map("<", ...)` never fired there. The same goes for a few other layouts where both type
+  the character, e.g. Polish. Map `102nd` for the extra key.
 
 ## [3.0.0] - 2026-12-25
 

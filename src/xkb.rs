@@ -35,13 +35,20 @@ pub struct XKBTransformer {
 }
 
 /// Cost of typing a character with `key` while holding `mods`; lower is better.
-/// Main-block keys beat keypad and exotic keys (e.g. `KEY_NUMERIC_POUND`, keycodes > 255), then fewer modifiers win,
-/// then left modifiers over right ones, then lower keycodes.
-fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u32, u8, u32) {
+/// Main-block keys beat keypad and exotic keys (e.g. `KEY_NUMERIC_POUND`, keycodes > 255), then the extra ISO key loses
+/// against a key every keyboard has if that needs at most shift (`<` on us), then fewer modifiers win, then left
+/// modifiers over right ones, then lower keycodes.
+fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u8, u32, u8, u32) {
     let code = key as u32;
     let keypad = code == 55 || (71..=83).contains(&code);
     let main_block = ((1..=88).contains(&code) || code == 89 || code == 124) && !keypad;
-    (!main_block, mods.len(), mods.hardware_bits(), code)
+    let needs_alt = mods.contains_kind(ModifierKind::Alt);
+    let rank = match (needs_alt, key) {
+        (false, KEY_102ND) => 1,
+        (false, _) => 0,
+        (true, _) => 2,
+    };
+    (!main_block, rank, mods.len(), mods.hardware_bits(), code)
 }
 
 impl XKBTransformer {
@@ -214,6 +221,9 @@ mod tests {
         check('+', KEY_EQUAL, true);
         check('-', KEY_MINUS, false);
         check('A', KEY_A, true);
+        // not the 102nd key, which types them too but only exists on ISO keyboards
+        check('<', KEY_COMMA, true);
+        check('>', KEY_DOT, true);
         check('\n', KEY_ENTER, false);
     }
 
@@ -253,6 +263,13 @@ mod tests {
         assert_eq!(key, KEY_Q.into());
         assert_eq!(mods, ModifierPattern::from_set(ModifierSet::single(Modifier::RightAlt)));
         assert_eq!(t.char_to_key('z').unwrap().0, KEY_Y.into());
+    }
+
+    #[test]
+    fn iso_key_is_used_when_nothing_else_types_the_character() {
+        for (layout, c) in [("de", '<'), ("fr", '<'), ("gb", '\\')] {
+            assert_eq!(t(layout).char_to_key(c).unwrap().0, KEY_102ND.into(), "{layout} '{c}'");
+        }
     }
 
     #[test]

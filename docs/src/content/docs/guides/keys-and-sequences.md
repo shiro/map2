@@ -285,7 +285,6 @@ can't map those keys, and a Writer can't send them, so they do nothing while map
 | `map("^", ...)` | `map2.ParseError`, a prefix without a key | `map(r"\^", ...)` |
 | `map("left_up", ...)` for "left, on release" | maps a different key | `map("left up", ...)` |
 | `map("btn_a", ...)` | `map2.ParseError` | `map("btn_south", ...)` |
-| `map("<", ...)` on a US keyboard | matches only the extra key of ISO keyboards | `map("+,", ...)` |
 | `map("a", ...)` and expecting shift+a | shift+a isn't mapped | `map("*a", ...)`, or map `"A"` too |
 
 The last one surprises people most: a mapping without `*` fires only when no other modifier is held.
