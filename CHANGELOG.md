@@ -62,6 +62,8 @@ the click.
 - `ChordMapper` keeps the order of modifiers and held-back keys. Typing j and then shift gave J, and
   letting go of shift right after J gave j. Pressing or releasing a modifier now ends the wait for a
   chord.
+- The key `brightness_max` can be mapped and sent. It showed up in `pressed_keys`, but `map()` didn't know
+  the name.
 
 ## [3.0.0] - 2026-12-25
 

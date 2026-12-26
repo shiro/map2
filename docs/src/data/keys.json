@@ -2957,6 +2957,12 @@
   },
   {
     "aliases": [],
+    "code": 593,
+    "evdev": "KEY_BRIGHTNESS_MAX",
+    "name": "brightness_max"
+  },
+  {
+    "aliases": [],
     "code": 608,
     "evdev": "KEY_KBDINPUTASSIST_PREV",
     "name": "kbdinputassist_prev"

@@ -650,7 +650,8 @@ pub static KEY_ALIASES: &[(&str, evdev_rs::enums::EV_KEY)] = &[
 pub fn all_ev_keys() -> impl Iterator<Item = (evdev_rs::enums::EV_KEY, String)> {
     (0..0x300u32)
         .filter_map(evdev_rs::enums::int_to_ev_key)
-        .filter(|k| !format!("{k:?}").ends_with("_MAX"))
+        // the end marker of the kernel's list, not a key
+        .filter(|k| *k != evdev_rs::enums::EV_KEY::KEY_MAX)
         .map(|k| (k, format!("{k:?}")))
 }
 
@@ -876,6 +877,15 @@ mod tests {
         assert!(s.iter().any(|x| normalize_name(x) == "pagedown"), "{s:?}");
         let s = suggest_key_names("lft_ctrl", 3);
         assert!(s.iter().any(|x| x == "left_ctrl"), "{s:?}");
+    }
+
+    #[test]
+    fn every_key_but_the_end_marker_has_a_name() {
+        use evdev_rs::enums::EV_KEY::*;
+        assert_eq!(key_from_name("brightness_max"), Some(KEY_BRIGHTNESS_MAX.into()));
+        assert!(all_ev_keys().any(|(k, _)| k == KEY_BRIGHTNESS_MAX));
+        assert!(all_ev_keys().all(|(k, _)| k != KEY_MAX));
+        assert_eq!(key_from_name("max"), None);
     }
 
     /// Writes the docs key table: `MAP2_KEY_TABLE_JSON=/path/keys.json cargo test key_table_json_dump -- --ignored`
