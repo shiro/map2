@@ -350,6 +350,13 @@ def test_hold_released_on_unplug():
     assert m.state().holding is False
 
 
+def test_hold_ignores_virtual_modifiers_the_node_does_not_map(esc_ctrl):
+    esc_ctrl("+&other")
+    # h is an explicit mapping: it doesn't engage hold
+    assert esc_ctrl("+capslock h -capslock") == "left"
+    assert esc_ctrl("+capslock a -capslock") == "+leftctrl a -leftctrl"
+
+
 @pytest.mark.parametrize("hold, out", [("{f13}", "f13"), ("f13", "f13"), ("ctrl", "leftctrl"), ("left_meta", "leftmeta")])
 def test_hold_any_single_key(io, hold, out):
     x = io(map2.ModifierMapper("capslock", hold=hold))

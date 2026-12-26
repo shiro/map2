@@ -57,6 +57,8 @@ the click.
   devices match. With seven or more it waited 10 seconds, then raised nothing and logged "no input device
   matches the filter yet". That warning also no longer appears for a Reader created in a callback when a
   device does match.
+- `ModifierMapper(hold=...)` no longer presses the hold key for a key the node maps while a virtual
+  modifier it doesn't know is held.
 
 ## [3.0.0] - 2026-12-25
 

@@ -5,7 +5,7 @@ use futures::future::BoxFuture;
 use pyo3::prelude::*;
 
 use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_py};
-use super::engine::{KeyEngine, KeyTable, ModifierScope, callback_key_name, lookup_plan, state_name};
+use super::engine::{KeyEngine, KeyTable, ModifierScope, callback_key_name, lookup_plan, matching_view, state_name};
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
@@ -112,7 +112,7 @@ impl ModifierMapperCore {
     /// handler), in which case it doesn't engage `hold`.
     fn handled_by_layer(&self, shared: &Arc<ModifierMapperLink>, src: SourceId, key: Key) -> bool {
         let table = lock(&shared.table);
-        let eff = self.engine.effective_mods_in(self.engine.scope.key(src));
+        let eff = matching_view(&table.mappings, self.engine.effective_mods_in(self.engine.scope.key(src)));
         table.fallback_handler.is_some() || lookup_plan(&table.mappings, key, eff).is_some()
     }
 
