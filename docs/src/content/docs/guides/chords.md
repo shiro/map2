@@ -61,6 +61,8 @@ chords.map(["j", "k"], "{esc}")
   see whether you press d too.
 - If the window ends without a chord, the held-back key is pressed normally and stays held as long
   as you hold it. If you release it before the window ends, it is typed as a normal tap.
+- Pressing or releasing a modifier such as shift ends the wait too, so a held-back key is typed with
+  the modifiers you held when you pressed it. Press the modifier before the chord, not in the middle.
 - Keys that aren't part of any chord pass through without a delay.
 
 So keys used in chords reach applications up to one window late. You'll rarely notice 50 ms. But if

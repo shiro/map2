@@ -102,6 +102,27 @@ def test_modifiers_pass_through(c_io):
     assert c_io("-left_shift") == "-left_shift"
 
 
+def test_modifier_change_keeps_order_with_pending_key(c_io):
+    # a lowercase a: shift went down after it
+    assert c_io("+a +left_shift -a -left_shift", run_timers=True) == "+a +left_shift -a -left_shift"
+    # a capital A: shift was still held when it was pressed
+    assert c_io("+left_shift +a -left_shift -a", run_timers=True) == "+left_shift +a -left_shift -a"
+
+
+def test_modifier_change_ends_the_wait_for_a_chord(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["a", "b"], "x")
+    x.nodes[0].map(["a", "b", "c"], "y")
+    # a+b is complete, only a bigger chord was still possible: it fires before shift goes down
+    assert x("+a +b +left_shift") == "x +left_shift"
+    assert x("-a -b -left_shift", run_timers=True) == "-left_shift"
+    # a alone isn't a chord: it is pressed, and b no longer joins it
+    assert x("+a +left_shift +b", run_timers=True) == "+a +left_shift +b"
+    assert x("-a -b -left_shift", run_timers=True) == "-a -b -left_shift"
+    # a modifier held from the start doesn't matter
+    assert x("+left_ctrl +a +b -a -b", run_timers=True) == "+left_ctrl -left_ctrl x +left_ctrl"
+
+
 def test_three_key_chord_validated_or_works(io):
     x = io(map2.ChordMapper())
     try:

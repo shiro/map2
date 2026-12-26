@@ -59,6 +59,9 @@ the click.
   device does match.
 - `ModifierMapper(hold=...)` no longer presses the hold key for a key the node maps while a virtual
   modifier it doesn't know is held.
+- `ChordMapper` keeps the order of modifiers and held-back keys. Typing j and then shift gave J, and
+  letting go of shift right after J gave j. Pressing or releasing a modifier now ends the wait for a
+  chord.
 
 ## [3.0.0] - 2026-12-25
 

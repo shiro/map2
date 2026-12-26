@@ -214,6 +214,11 @@ impl ChordCore {
     async fn on_timeout(&mut self, shared: &Arc<ChordMapperLink>) {
         self.timer_running = false;
         self.emitter.note(|| "chord timeout".to_string());
+        self.decide(shared).await;
+    }
+
+    /// Ends the wait for more keys: a complete chord fires, otherwise the pending keys are typed.
+    async fn decide(&mut self, shared: &Arc<ChordMapperLink>) {
         let set = sorted(&self.stack);
         let chord = lock(&shared.table).mappings.get(&set).cloned();
         if let Some(chord) = chord
@@ -235,6 +240,12 @@ impl ChordCore {
             return;
         }
         if key.is_modifier() {
+            // the pending keys were pressed before this change: they go out first, with the modifiers held then
+            if edge != Edge::Inner && !self.pending().is_empty() {
+                self.cancel_timer();
+                self.emitter.note(|| "modifier changed: no longer waiting for a chord".to_string());
+                self.decide(shared).await;
+            }
             match value {
                 1 => {
                     if edge == Edge::Press {
