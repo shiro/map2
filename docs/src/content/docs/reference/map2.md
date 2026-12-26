@@ -237,6 +237,17 @@ are open. Idempotent. Runs automatically at interpreter exit, so you rarely call
   [`map2.default(shutdown_timeout=...)`](#defaultoptions), 1000 unless changed; the shutdowns map2 runs
   on its own (at interpreter exit, after `exit()`) use that too.
 
+Release the devices before the script does something else:
+
+```python
+import map2
+
+writer = map2.Writer()
+writer.send("{mute}")
+map2.shutdown()        # the virtual device is gone, the script goes on
+print(writer.closed)   # True
+```
+
 ### `on_shutdown(callback)`
 
 Registers `callback()` to run at the start of the next shutdown, while devices are still grabbed and

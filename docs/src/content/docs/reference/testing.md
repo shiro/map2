@@ -199,6 +199,21 @@ Raises:
 - `RuntimeError`: the session doesn't use the virtual clock, or timers keep rescheduling themselves.
 - `Exception`: like `settle()`.
 
+```python
+import map2
+from map2 import testing as t
+
+reader, space, writer = map2.Reader(), map2.ModifierMapper("space"), map2.Writer()
+map2.link([reader, space, writer])
+
+t.push(reader, "space")  # a tap: the release is due 50 ms later
+t.settle()
+before = t.now_ms()
+t.run_timers()
+assert t.drain(writer) == "+space -space"
+print(t.now_ms() - before)  # 50.0
+```
+
 ### `now_ms()`
 
 Milliseconds of virtual time since the session started.
@@ -346,6 +361,13 @@ except map2.DevicePermissionError:
 ### `devices()`
 
 Returns the fake devices currently plugged in, as a list of `FakeDevice`.
+
+```python
+from map2 import testing as t
+
+t.add_device("Test Mouse", kind="mouse")
+assert "Test Mouse" in [device.name for device in t.devices()]
+```
 
 ### `FakeDevice`
 

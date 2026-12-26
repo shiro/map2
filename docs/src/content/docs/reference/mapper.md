@@ -262,6 +262,22 @@ Raises:
 
 - `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
+```python
+import map2
+
+pad = map2.Reader(filter={"kind": "joystick"})
+mapper = map2.Mapper()
+map2.link([pad, mapper, map2.Writer(clone_from=pad)])
+
+# d-pad left and right become the shoulder buttons
+def on_abs(axis, value):
+    if axis != "abs_hat0x":
+        return True  # sticks and triggers unchanged
+    return {-1: "{btn_tl}", 1: "{btn_tr}"}.get(value)
+
+mapper.map_absolute(on_abs)
+```
+
 ### `nop(src)`
 
 Makes `src` do nothing.
@@ -301,6 +317,14 @@ mapper.snapshot(base)   # a maps to b again
 ### `clear_mappings()`
 
 Removes all mappings and handlers. Keys held right now still release correctly.
+
+```python
+import map2
+
+mapper = map2.Mapper()
+mapper.map("a", "b")
+mapper.clear_mappings()  # a is a again
+```
 
 ## Sending and control methods
 
@@ -471,6 +495,18 @@ Raises:
 - `Timeout`: the node didn't finish within `timeout` milliseconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+reader.send("{a down}")
+mapper.sync()                 # wait until the mapper has seen it
+print(mapper.pressed_keys)    # frozenset({'a'})
+reader.send("{a up}")
+```
+
 ## Routing methods
 
 Shared by every mapper type. See [Routing](/map2/guides/routing/).
@@ -496,6 +532,17 @@ Raises:
 
 Removes all outgoing links.
 
+```python
+import map2
+
+mapper, keyboard, gamepad = map2.Mapper(), map2.Writer(), map2.Writer(capabilities={"buttons": True})
+
+mapper.link_to(keyboard)
+print(mapper.unlink_to(keyboard))  # True, the link existed
+mapper.link_to(gamepad)            # the output goes to the gamepad now
+mapper.unlink_to_all()
+```
+
 ### `link_from(target)`
 
 Links `target`'s output to this node.
@@ -516,9 +563,30 @@ Raises:
 
 Removes all incoming links.
 
+```python
+import map2
+
+keyboard, mouse, mapper = map2.Reader(), map2.Reader(), map2.Mapper()
+
+mapper.link_from(keyboard)
+mapper.link_from(mouse)
+mapper.unlink_from(mouse)   # only the keyboard is left
+mapper.unlink_from_all()
+```
+
 ### `unlink_all()`
 
 Removes all incoming and outgoing links.
+
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+mapper.unlink_all()
+reader.link_to(writer)  # events bypass the mapper now
+```
 
 ### `insert_before(target)`
 
@@ -527,6 +595,17 @@ Inserts the mapper `target` between this node and the nodes linked to it (`prev 
 Raises:
 
 - `TypeError`: `target` is not a mapper.
+
+```python
+import map2
+
+reader, mapper, writer = map2.Reader(), map2.Mapper(), map2.Writer()
+map2.link([reader, mapper, writer])
+
+# reader -> chords -> mapper -> writer
+chords = map2.ChordMapper()
+mapper.insert_before(chords)
+```
 
 ### `insert_after(target)`
 

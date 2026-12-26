@@ -196,6 +196,14 @@ Raises:
 
 - `ParseError`: invalid `src`.
 
+```python
+import map2
+
+caps = map2.ModifierMapper("capslock")
+caps.map_key("t", "^+t")  # capslock+t is ctrl+shift+t
+caps.nop("q")             # capslock+q does nothing
+```
+
 ### `interrupt()`
 
 Acts as if another key was pressed while the trigger is held. Only the click is cancelled: the trigger
@@ -232,6 +240,17 @@ mouse.map_fallback(on_mouse)
 
 Without an argument, returns an opaque snapshot of the mappings and handlers; with a snapshot, restores
 it (see [`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
+
+```python
+import map2
+
+node = map2.ModifierMapper("capslock")
+node.map("h", "{left}")
+saved = node.snapshot()
+
+node.clear_mappings()
+node.snapshot(saved)  # the mapping is back
+```
 
 ### Shared methods
 

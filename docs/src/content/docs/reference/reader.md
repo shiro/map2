@@ -209,6 +209,15 @@ The nodes this reader is linked to (a new list; change links with [`link_to`](#l
 Keys currently held on any of the reader's devices, as canonical names, e.g.
 `frozenset({"left_ctrl", "a"})`.
 
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+
+print([device.name for device in reader.devices])
+print(reader.pressed_keys, reader.is_pressed("left_shift"))
+```
+
 ## Methods
 
 ### `on_connect(handler)`
@@ -286,6 +295,18 @@ Removes all outgoing links.
 ### `unlink_all()`
 
 Removes all links (same as [`unlink_to_all`](#unlink_to_all)).
+
+```python
+import map2
+
+reader, first, second = map2.Reader(), map2.Mapper(), map2.Mapper()
+
+reader.link_to(first)
+reader.unlink_to(first)
+reader.link_to(second)
+print(reader.next)       # [<Mapper ...>]
+reader.unlink_to_all()
+```
 
 ### `insert_after(target)`
 
@@ -379,3 +400,12 @@ Stops reading: releases keys held on the devices, ungrabs and closes them, and s
 devices. Idempotent. Waits at most `timeout` milliseconds for the releases to go out, then removes the
 Reader's links; past the timeout the Reader finishes closing in the background. In a callback it
 returns at once. A Reader stays alive until `close()` or shutdown even without a variable holding it.
+
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+
+reader.close()        # the keyboard works normally again
+print(reader.closed)  # True
+```

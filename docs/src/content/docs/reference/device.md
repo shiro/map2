@@ -181,6 +181,15 @@ Keys currently held on the device (forwarded or not), canonical names, e.g.
 The nodes this device is linked to (a new list; change links with [`link_to`](#link_totarget)/
 [`unlink_to`](#unlink_totarget)).
 
+```python
+import map2
+
+keyboard = map2.Device.open("/dev/input/by-id/my-keyboard")
+
+print(keyboard.connected, keyboard.grabbed, keyboard.source_id)
+print(keyboard.pressed_keys, keyboard.is_pressed("left_ctrl"))
+```
+
 ### Methods
 
 #### `is_pressed(key)`
@@ -231,6 +240,14 @@ Raises:
 
 - `DeviceError`: ungrabbing failed.
 
+```python
+import map2
+
+keyboard = map2.Device.open("/dev/input/by-id/my-keyboard", grab=False)
+keyboard.grab()    # other programs stop seeing its keys
+keyboard.ungrab()  # and see them again
+```
+
 #### `close(timeout=1000)`
 
 Stops reading: releases held keys, ungrabs and closes the device. Idempotent. Waits at most `timeout`
@@ -243,6 +260,14 @@ Calls `callback(device)` once the device disconnects (after its keys were releas
 Raises:
 
 - `TypeError`: `callback` is neither callable nor `None`, or is an `async` function.
+
+```python
+import map2
+
+keyboard = map2.Device.open("/dev/input/by-id/my-keyboard")
+
+keyboard.on_disconnect(lambda device: print(device.name, "is gone"))
+```
 
 #### `send(val)`
 
@@ -275,3 +300,18 @@ Raises:
 #### `unlink_to_all()`
 
 Removes all outgoing links.
+
+```python
+import map2
+
+keyboard = map2.Device.open("/dev/input/by-id/my-keyboard")
+
+mapper, writer = map2.Mapper(), map2.Writer()
+keyboard.link_to(mapper)
+mapper.link_to(writer)
+
+keyboard.send("hello")      # goes through the mapper
+print(keyboard.next)        # [<Mapper ...>]
+keyboard.unlink_to(mapper)
+keyboard.close()
+```

@@ -116,6 +116,17 @@ text.map("usagi", lambda: writer.send("兎"))
 Without an argument, returns an opaque snapshot of the mappings; with a snapshot, restores it (see
 [`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
 
+```python
+import map2
+
+node = map2.TextMapper()
+node.map("btw", "by the way")
+saved = node.snapshot()
+
+node.clear_mappings()
+node.snapshot(saved)  # the mapping is back
+```
+
 ### Shared methods
 
 `send()`, `send_after()`, `state()`, `is_held()`, `reset()`, `release_all()`, `press()`, `release()`,

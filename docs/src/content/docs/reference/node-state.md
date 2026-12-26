@@ -113,6 +113,20 @@ ModifierMapper: releasing the trigger now would fire the click action. `None` fo
 ModifierMapper with [`hold=`](/map2/reference/modifier-mapper/#hold): the trigger currently acts as its
 `hold` key, which is pressed downstream. `None` for other nodes.
 
+Each mapper type fills in its own fields:
+
+```python
+import map2
+
+chords = map2.ChordMapper()
+caps = map2.ModifierMapper("capslock", hold="left_ctrl")
+text = map2.TextMapper()
+
+print(chords.state().pending)      # keys waiting for the rest of a chord
+print(caps.state().trigger_down)   # True while capslock is held
+print(text.state().buffer)         # what was typed last
+```
+
 ## `ActiveKey`
 
 ```py

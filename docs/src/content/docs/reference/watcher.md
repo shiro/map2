@@ -101,3 +101,11 @@ Raises:
 ### `close()`
 
 Stops watching. Idempotent.
+
+```python
+import map2
+
+watcher = map2.Watcher()
+watcher.close()
+print(watcher.closed)  # True
+```

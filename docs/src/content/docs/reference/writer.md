@@ -211,6 +211,20 @@ Writes what is queued, releases every held key and destroys the virtual device (
 [`close_delay`](#close_delay) if it released keys). Idempotent; afterwards `send()` raises
 `NodeClosed`. Waits at most `timeout` milliseconds; in a callback it returns at once.
 
+`flush()`, `release_all()` and `close()` together:
+
+```python
+import map2
+
+writer = map2.Writer()
+writer.send("{shift down}")
+writer.flush()              # wait until it is written
+print(writer.pressed_keys)  # frozenset({'left_shift'})
+writer.release_all()        # let go of everything
+writer.close()
+print(writer.closed)        # True
+```
+
 ### `link_from(target)`
 
 Links `target`'s output to this writer.
@@ -234,3 +248,15 @@ Removes all incoming links.
 ### `unlink_all()`
 
 Removes all links (same as [`unlink_from_all`](#unlink_from_all)).
+
+```python
+import map2
+
+keyboard, mouse, writer = map2.Reader(), map2.Reader(), map2.Writer()
+
+writer.link_from(keyboard)
+writer.link_from(mouse)
+print(writer.prev)          # both readers
+writer.unlink_from(mouse)
+writer.unlink_from_all()
+```

@@ -104,3 +104,11 @@ window.off(subscription)
 ### `close()`
 
 Stops watching the active window. Idempotent.
+
+```python
+import map2
+
+window = map2.Window()
+window.on("focus", lambda info: print(info["class"]))
+window.close()  # no more calls
+```
