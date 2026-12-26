@@ -1,27 +1,319 @@
 ---
 title: Key names
-description: Every key and button name map2 accepts, with aliases and evdev codes.
+description: Every key and button name map2 accepts, grouped by use, with aliases and evdev codes.
 sidebar:
   order: 15
 ---
 
 import KeyTable from '../../../components/KeyTable.astro';
 
-These are the names you can use for keys and buttons in mappings, key sequences (`{name}`),
-`press()`/`tap()`, `is_held()` and `is_pressed()`. Names are case-insensitive, `_` and `-` are
-interchangeable, and many keys have aliases (`esc` and `escape` are the same key). Modifiers have sided
-names (`left_ctrl`, `right_alt`) and kind names that match either side (`ctrl`, `alt`, `shift`, `meta`).
-An unknown name raises `ParseError` with a "did you mean" hint. See
-[Keys and key sequences](/map2/guides/keys-and-sequences/) for the sequence syntax.
+Look up the name of a key or button here. The names work in mappings, key sequences (`{name}`),
+`press()`, `tap()`, `is_held()` and `is_pressed()`.
 
 ```python
 import map2
 
 mapper = map2.Mapper()
-mapper.map("CapsLock", "{Escape}")      # same as map("capslock", "{esc}")
-mapper.map("{left-ctrl}j", "{down}")    # same as {left_ctrl}
+mapper.map("CapsLock", "{Escape}")    # same as map("capslock", "{esc}")
+mapper.map("{left-ctrl}j", "{down}")  # same as "{left_ctrl}j"
 ```
 
-Properties such as `pressed_keys` report canonical names (the first column), e.g. `left_ctrl`.
+- Upper and lower case don't matter. `_` and `-` can be swapped or left out: `Page-Down`, `page_down` and
+  `pagedown` are one key.
+- The evdev name works too. `KEY_` is optional (`KEY_ESC` is `esc`), `BTN_` isn't: it's `btn_left`,
+  because `left` is the arrow key.
+- Properties such as `pressed_keys` use the name in the **Name** column, whatever you wrote in the
+  mapping: `ctrl` shows up as `left_ctrl`.
+- A name map2 doesn't know raises [`ParseError`](/map2/reference/errors/#parseerror), usually with a suggestion.
+
+[Keys and key sequences](/map2/guides/keys-and-sequences/) explains how to combine names with
+modifiers and states. If your key isn't here, see
+[Finding key names](/map2/guides/keys-and-sequences/#finding-key-names).
+
+## Easily confused names
+
+| You want | Use | Not |
+| --- | --- | --- |
+| Print screen | `sysrq`, `print_screen` or `prtsc` | `print`, a separate "print" key |
+| The menu key next to right ctrl | `compose` | `menu`, a different key |
+| Pause/Break | `pause` | `break`, a key on remote controls |
+| Play/pause on a media key | `playpause` | `play` or `pause` |
+| Lock screen | `coffee` (yes, really) | `screensaver`, a different key |
+| Enter on the numpad | `kpenter` | `enter`, the main one |
+| Back on a mouse | usually `btn_side` | `back`, the browser key on a keyboard |
+| Releasing the left arrow | `{left up}`, with a space | `{left_up}`, a diagonal key on remote controls |
+
+## Keys by group
+
+### Letters and digits
+
+The names are the characters themselves. `key_a` or `key_1` means the key at that position on a US
+keyboard, whatever the layout, see [Characters and positions](/map2/guides/keys-and-sequences/#characters-and-positions).
+
+| Group | Names |
+| --- | --- |
+| Letters | `a`, `b`, `c`, `d`, `e`, `f`, `g`, `h`, `i`, `j`, `k`, `l`, `m`, `n`, `o`, `p`, `q`, `r`, `s`, `t`, `u`, `v`, `w`, `x`, `y`, `z` |
+| Digits (top row) | `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `0` |
+
+### Punctuation
+
+Named after the US keyboard. You can also write the character itself (`","`, `"["`), which follows the
+layout.
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| `-` `_` | `minus` |  |
+| `=` `+` | `equal` |  |
+| `[` `{` | `leftbrace` | `left_brace` |
+| `]` `}` | `rightbrace` | `right_brace` |
+| `\` `\|` | `backslash` |  |
+| `;` `:` | `semicolon` |  |
+| `'` `"` | `apostrophe` |  |
+| `` ` `` `~` | `grave` |  |
+| `,` `<` | `comma` |  |
+| `.` `>` | `dot` |  |
+| `/` `?` | `slash` |  |
+| the extra key next to left shift on ISO (most European) keyboards, `<` `>` | `102nd` |  |
+
+### Modifiers
+
+On its own, a name without a side (`ctrl`) is the left key. In front of another key (`"{ctrl}c"`) and in
+`is_held("ctrl")` it means either side.
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| Left ctrl | `left_ctrl` | `leftctrl`, `lctrl`, `left_control`, `lcontrol`, `ctrl`, `control` |
+| Right ctrl | `right_ctrl` | `rightctrl`, `rctrl`, `right_control`, `rcontrol` |
+| Left shift | `left_shift` | `leftshift`, `lshift`, `shift` |
+| Right shift | `right_shift` | `rightshift`, `rshift` |
+| Left alt | `left_alt` | `leftalt`, `lalt`, `alt` |
+| Right alt, AltGr | `right_alt` | `rightalt`, `ralt`, `altgr`, `alt_gr` |
+| Left meta (the Windows or Command key) | `left_meta` | `leftmeta`, `lmeta`, `left_super`, `lsuper`, `left_win`, `lwin`, `meta`, `super`, `win` |
+| Right meta | `right_meta` | `rightmeta`, `rmeta`, `right_super`, `rsuper`, `right_win`, `rwin` |
+
+### Editing and whitespace
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| Enter | `enter` | `return` |
+| Tab | `tab` |  |
+| Space | `space` |  |
+| Backspace | `backspace` | `bksp` |
+| Delete | `delete` | `del` |
+| Insert | `insert` | `ins` |
+| Escape | `esc` | `escape` |
+
+### Navigation
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| Up | `up` |  |
+| Down | `down` |  |
+| Left | `left` |  |
+| Right | `right` |  |
+| Home | `home` |  |
+| End | `end` |  |
+| Page up | `pageup` | `pgup`, `page_up` |
+| Page down | `pagedown` | `pgdn`, `page_down` |
+
+### Function keys
+
+| Group | Names |
+| --- | --- |
+| On most keyboards | `f1`, `f2`, `f3`, `f4`, `f5`, `f6`, `f7`, `f8`, `f9`, `f10`, `f11`, `f12` |
+| Extra, free for your own mappings | `f13`, `f14`, `f15`, `f16`, `f17`, `f18`, `f19`, `f20`, `f21`, `f22`, `f23`, `f24` |
+
+### Locks and system keys
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| Caps lock | `capslock` | `caps` |
+| Num lock | `numlock` |  |
+| Scroll lock | `scrolllock` |  |
+| Print screen | `sysrq` | `print_screen`, `prtsc` |
+| Pause/Break | `pause` |  |
+| Menu (the key with a menu symbol, often next to right ctrl) | `compose` |  |
+
+### Numpad
+
+These names are the physical keys, with num lock on or off. The operator keys show up in callbacks and in
+`monitor` as the character they type, but a mapping for `"+"` is for the main block. Write `kpplus` to map
+the numpad key.
+
+| Key | Name | Aliases |
+| --- | --- | --- |
+| 0 | `kp0` | `kp_0`, `keypad_0` |
+| 1 | `kp1` | `kp_1`, `keypad_1` |
+| 2 | `kp2` | `kp_2`, `keypad_2` |
+| 3 | `kp3` | `kp_3`, `keypad_3` |
+| 4 | `kp4` | `kp_4`, `keypad_4` |
+| 5 | `kp5` | `kp_5`, `keypad_5` |
+| 6 | `kp6` | `kp_6`, `keypad_6` |
+| 7 | `kp7` | `kp_7`, `keypad_7` |
+| 8 | `kp8` | `kp_8`, `keypad_8` |
+| 9 | `kp9` | `kp_9`, `keypad_9` |
+| `.` | `kpdot` |  |
+| Enter | `kpenter` |  |
+| `+` | `kpplus` |  |
+| `-` | `kpminus` |  |
+| `*` | `kpasterisk` |  |
+| `/` | `kpslash` |  |
+| `=` | `kpequal` |  |
+| `,` | `kpcomma` |  |
+| `±` | `kpplusminus` |  |
+| `(` | `kpleftparen` |  |
+| `)` | `kprightparen` |  |
+
+### Mouse buttons
+
+Movement and scrolling are axes, not keys, see [Mice and gamepads](/map2/guides/mouse-and-gamepads/).
+
+| Key | Name |
+| --- | --- |
+| Left button | `btn_left` |
+| Right button | `btn_right` |
+| Middle button, wheel click | `btn_middle` |
+| First side button (usually "back") | `btn_side` |
+| Second side button (usually "forward") | `btn_extra` |
+| Extra button on some mice | `btn_forward` |
+| Extra button on some mice | `btn_back` |
+| Extra button on some mice | `btn_task` |
+
+### Gamepad buttons
+
+Sticks, analog triggers and many d-pads are axes. The four face buttons are named by position. There are
+no `btn_a`, `btn_b`, `btn_x` or `btn_y`: the kernel uses `btn_south`, `btn_east`, `btn_north` and
+`btn_west` for those, in that order. So an Xbox pad can report X, on the left, as `btn_north`. Check
+yours with [`monitor`](/map2/guides/keys-and-sequences/#finding-key-names).
+
+| Key | Name |
+| --- | --- |
+| Bottom face button (A, cross) | `btn_south` |
+| Right face button (B, circle) | `btn_east` |
+| Top face button (triangle; X on some pads) | `btn_north` |
+| Left face button (square; Y on some pads) | `btn_west` |
+| Left shoulder | `btn_tl` |
+| Right shoulder | `btn_tr` |
+| Left trigger | `btn_tl2` |
+| Right trigger | `btn_tr2` |
+| Select, back, share | `btn_select` |
+| Start, options | `btn_start` |
+| Guide, home | `btn_mode` |
+| Left stick click | `btn_thumbl` |
+| Right stick click | `btn_thumbr` |
+| D-pad up | `btn_dpad_up` |
+| D-pad down | `btn_dpad_down` |
+| D-pad left | `btn_dpad_left` |
+| D-pad right | `btn_dpad_right` |
+| C, on six-button pads | `btn_c` |
+| Z, on six-button pads | `btn_z` |
+
+### Joysticks, wheels and other controllers
+
+| Group | Names |
+| --- | --- |
+| Joystick | `btn_trigger`, `btn_thumb`, `btn_thumb2`, `btn_top`, `btn_top2`, `btn_pinkie`, `btn_base`, `btn_base2`, `btn_base3`, `btn_base4`, `btn_base5`, `btn_base6`, `btn_dead` |
+| Numbered buttons (macro pads, some mice) | `btn_0`, `btn_1`, `btn_2`, `btn_3`, `btn_4`, `btn_5`, `btn_6`, `btn_7`, `btn_8`, `btn_9` |
+| Gear shift | `btn_gear_down`, `btn_gear_up` |
+| Extra buttons | `btn_trigger_happy1`, `btn_trigger_happy2`, `btn_trigger_happy3`, `btn_trigger_happy4`, `btn_trigger_happy5`, `btn_trigger_happy6`, `btn_trigger_happy7`, `btn_trigger_happy8`, `btn_trigger_happy9`, `btn_trigger_happy10`, `btn_trigger_happy11`, `btn_trigger_happy12`, `btn_trigger_happy13`, `btn_trigger_happy14`, `btn_trigger_happy15`, `btn_trigger_happy16`, `btn_trigger_happy17`, `btn_trigger_happy18`, `btn_trigger_happy19`, `btn_trigger_happy20`, `btn_trigger_happy21`, `btn_trigger_happy22`, `btn_trigger_happy23`, `btn_trigger_happy24`, `btn_trigger_happy25`, `btn_trigger_happy26`, `btn_trigger_happy27`, `btn_trigger_happy28`, `btn_trigger_happy29`, `btn_trigger_happy30`, `btn_trigger_happy31`, `btn_trigger_happy32`, `btn_trigger_happy33`, `btn_trigger_happy34`, `btn_trigger_happy35`, `btn_trigger_happy36`, `btn_trigger_happy37`, `btn_trigger_happy38`, `btn_trigger_happy39`, `btn_trigger_happy40` |
+
+### Touchpads and tablets
+
+`btn_touch` and `btn_tool_*` report contact and which tool is near, not presses you make on purpose.
+
+| Group | Names |
+| --- | --- |
+| Pen | `btn_stylus`, `btn_stylus2`, `btn_tool_pen`, `btn_tool_rubber`, `btn_tool_brush`, `btn_tool_pencil`, `btn_tool_airbrush`, `btn_tool_mouse`, `btn_tool_lens` |
+| Touch and finger count | `btn_touch`, `btn_tool_finger`, `btn_tool_doubletap`, `btn_tool_tripletap`, `btn_tool_quadtap`, `btn_tool_quinttap` |
+
+### Volume and playback
+
+| Key | Name |
+| --- | --- |
+| Mute | `mute` |
+| Volume up | `volumeup` |
+| Volume down | `volumedown` |
+| Mute the microphone | `micmute` |
+| Play/pause (the usual media key) | `playpause` |
+| Next track | `nextsong` |
+| Previous track | `previoussong` |
+| Stop | `stopcd` |
+
+| Group | Names |
+| --- | --- |
+| Other playback keys | `play`, `playcd`, `pausecd`, `pause_record`, `record`, `stop_record`, `rewind`, `fastforward`, `fastreverse`, `slow`, `slowreverse`, `restart`, `shuffle`, `media_repeat`, `bassboost`, `unmute`, `closecd`, `ejectcd`, `ejectclosecd` |
+
+### Brightness, power and wireless
+
+| Group | Names |
+| --- | --- |
+| Screen brightness | `brightnessup`, `brightnessdown`, `brightness_cycle`, `brightness_auto`, `brightness_min` |
+| Keyboard backlight | `kbdillumup`, `kbdillumdown`, `kbdillumtoggle` |
+| Power | `power`, `power2`, `sleep`, `suspend`, `wakeup`, `battery` |
+| Displays | `display_off`, `displaytoggle`, `switchvideomode`, `video_next`, `video_prev`, `rotate_display` |
+| Wireless | `wlan`, `bluetooth`, `wwan`, `uwb`, `rfkill`, `wps_button` |
+| Touchpad and sensors | `touchpad_toggle`, `touchpad_on`, `touchpad_off`, `als_toggle` |
+| Lights | `lights_toggle` |
+
+### Browser, apps and shortcuts
+
+| Group | Names |
+| --- | --- |
+| Browser | `back`, `forward`, `refresh`, `homepage`, `bookmarks`, `search`, `www` |
+| Edit | `undo`, `redo`, `copy`, `cut`, `paste`, `find`, `open`, `new`, `save`, `close`, `exit`, `cancel`, `again`, `front`, `props`, `stop`, `print`, `help`, `edit`, `move` |
+| Zoom and scroll | `zoomin`, `zoomout`, `zoomreset`, `scrollup`, `scrolldown` |
+| Mail and chat | `mail`, `send`, `reply`, `forwardmail`, `email`, `chat`, `messenger`, `question` |
+| Start an app | `calc`, `computer`, `file`, `documents`, `calendar`, `addressbook`, `phone`, `voicemail`, `videophone`, `news`, `images`, `finance`, `shop`, `sport`, `connect`, `wordprocessor`, `editor`, `spreadsheet`, `graphicseditor`, `presentation`, `database`, `config`, `controlpanel`, `taskmanager`, `journal`, `appselect`, `buttonconfig` |
+| Desktop | `dashboard`, `scale`, `cyclewindows`, `coffee`, `screensaver`, `logoff`, `keyboard`, `voicecommand`, `spellcheck`, `menu`, `setup`, `iso`, `msdos`, `xfer`, `sendfile`, `deletefile`, `alterase` |
+| Programmable | `macro`, `prog1`, `prog2`, `prog3`, `prog4` |
+| Camera | `camera`, `camera_focus`, `camera_zoomin`, `camera_zoomout`, `camera_up`, `camera_down`, `camera_left`, `camera_right` |
+| On-screen keyboard | `kbdinputassist_prev`, `kbdinputassist_next`, `kbdinputassist_prevgroup`, `kbdinputassist_nextgroup`, `kbdinputassist_accept`, `kbdinputassist_cancel` |
+
+### Fn combinations
+
+Most keyboards handle fn themselves and never report it. Some laptops send these.
+
+| Group | Names |
+| --- | --- |
+| Fn | `fn`, `fn_esc`, `fn_f1`, `fn_f2`, `fn_f3`, `fn_f4`, `fn_f5`, `fn_f6`, `fn_f7`, `fn_f8`, `fn_f9`, `fn_f10`, `fn_f11`, `fn_f12`, `fn_1`, `fn_2`, `fn_b`, `fn_d`, `fn_e`, `fn_f`, `fn_s` |
+
+### International keys
+
+| Group | Names |
+| --- | --- |
+| Japanese | `ro`, `yen`, `henkan`, `muhenkan`, `katakana`, `hiragana`, `katakanahiragana`, `zenkakuhankaku`, `kpjpcomma` |
+| Korean | `hangeul`, `hanja` |
+| Currency | `dollar`, `euro` |
+| Braille | `brl_dot1`, `brl_dot2`, `brl_dot3`, `brl_dot4`, `brl_dot5`, `brl_dot6`, `brl_dot7`, `brl_dot8`, `brl_dot9`, `brl_dot10` |
+
+### Remote controls, TVs and phones
+
+| Group | Names |
+| --- | --- |
+| Menus | `ok`, `select`, `clear`, `option`, `info`, `goto`, `root_menu`, `media_top_menu`, `context_menu` |
+| Diagonals | `right_up`, `right_down`, `left_up`, `left_down` |
+| Phone keypad | `numeric_0`, `numeric_1`, `numeric_2`, `numeric_3`, `numeric_4`, `numeric_5`, `numeric_6`, `numeric_7`, `numeric_8`, `numeric_9`, `numeric_11`, `numeric_12`, `numeric_star`, `numeric_pound`, `numeric_a`, `numeric_b`, `numeric_c`, `numeric_d` |
+| Channels | `channelup`, `channeldown`, `channel`, `10channelsup`, `10channelsdown`, `digits`, `first`, `last`, `next`, `previous`, `next_favorite`, `favorites` |
+| Colors | `red`, `green`, `yellow`, `blue` |
+| Sources | `tv`, `tv2`, `pc`, `sat`, `sat2`, `vcr`, `vcr2`, `cd`, `dvd`, `tape`, `radio`, `tuner`, `aux`, `mp3`, `player`, `media`, `audio`, `video`, `text` |
+| TV functions | `program`, `epg`, `pvr`, `vod`, `mhp`, `language`, `title`, `subtitle`, `angle`, `zoom`, `mode`, `screen`, `time`, `archive`, `list`, `memo`, `directory`, `3d_mode`, `audio_desc`, `data`, `ab`, `break`, `teen`, `twen`, `vendor`, `frameback`, `frameforward` |
+| Attendant | `attendant_on`, `attendant_off`, `attendant_toggle` |
+
+### Everything else
+
+| Group | Names |
+| --- | --- |
+| Rarely used | `linefeed`, `hp`, `sound`, `games`, `del_eol`, `del_eos`, `ins_line`, `del_line`, `unknown` |
+
+## All keys by code
+
+The same names in the order of their evdev codes, with every alias. Use it to turn a code from another
+tool, such as `evtest`, into a name.
 
 <KeyTable />
+
+:::note
+A default [Writer](/map2/reference/writer/#capabilities) can send every key here except `zoom`, `screen` and
+`btn_tool_pen`. To send those, copy a device that has them with
+[`clone_from`](/map2/reference/writer/#clone_from).
+:::
