@@ -1,6 +1,6 @@
 ---
 title: map2 (module)
-description: Module-level functions, the Session context manager and the typing-only aliases of the map2 package.
+description: Module-level functions, the Session context manager, type aliases, the command line and environment variables.
 sidebar:
   order: 1
 ---
@@ -422,3 +422,48 @@ mapper.map("a", handler)
 | `SourceNode` | `Reader \| Device \| AnyMapper`: nodes that produce events (can be linked *from*). |
 | `DestinationNode` | `AnyMapper \| Writer`: nodes that receive events (can be linked *to*). |
 | `Node` | `Reader \| Device \| AnyMapper \| Writer` |
+
+## `__version__`
+
+- Type: `str`
+
+The installed version of map2:
+
+```python
+import map2
+
+print(map2.__version__)
+```
+
+## Command line
+
+`python -m map2` has two helpers for finding devices and keys:
+
+| Command | What it does |
+| --- | --- |
+| `python -m map2 devices` | lists every input device with its path, name, kinds and `vendor:product` id |
+| `python -m map2 monitor [FILTER]` | prints key names and movement, without grabbing the device |
+| `python -m map2 --version` | prints the map2 version |
+
+`FILTER` is a device path, a regex searched in the device name, or `key=value` pairs separated by commas. The
+keys are those of a [dict filter](/map2/reference/reader/#filter), except `properties`; `name` is a regex.
+Without a filter, `monitor` reads all keyboards.
+
+```bash
+python -m map2 monitor                                # all keyboards
+python -m map2 monitor /dev/input/event5              # one device
+python -m map2 monitor "Logitech"                     # name contains Logitech
+python -m map2 monitor kind=mouse,vendor=0x046d       # both must match
+```
+
+See [Finding key names](/map2/guides/keys-and-sequences/#finding-key-names) for the output.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `XKB_DEFAULT_LAYOUT`, `XKB_DEFAULT_MODEL`, `XKB_DEFAULT_VARIANT`, `XKB_DEFAULT_OPTIONS` | the keyboard layout when neither the node nor [`map2.default()`](#defaultoptions) sets one |
+| `MAP2_TRACE` | turns on [`trace()`](#traceenabledtrue--nodesnone) at import: `1` for every node, or a list of node names such as `nav,out` |
+
+[`map2.Window`](/map2/guides/windows/#supported-desktops) also reads your desktop session's variables to find
+out where it runs.
