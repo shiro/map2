@@ -2,8 +2,8 @@
 //!
 //! The desktop keeps the lock state itself. map2 follows the Caps Lock presses that reach it: those written by a
 //! Writer and those of keyboards that are read without a grab. A press that map2 swallows or remaps doesn't count. The
-//! state at the start comes from the light of the first keyboard that has one. The light of a grabbed keyboard no longer
-//! changes (the kernel drops what others write to it), the one of an ungrabbed keyboard is always right.
+//! state at the start comes from the light of the first keyboard that has one. The light of an ungrabbed keyboard is
+//! always right, the one of a grabbed keyboard changes only on desktops that set it on every keyboard.
 
 use std::sync::Mutex;
 

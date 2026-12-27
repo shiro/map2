@@ -86,8 +86,9 @@ the click.
 - `map2.shutdown()` closes Watchers, as documented. They kept calling `on_connect` afterwards and `closed`
   stayed false.
 - `TextMapper` matches what appears on screen when Caps Lock is on: typing btw shows BTW, so the hotstring
-  `"btw"` no longer fires and `"BTW"` does. If your desktop gives Caps Lock another meaning with an XKB
-  option such as `ctrl:nocaps`, set the same `options=` in `map2.default()`.
+  `"btw"` no longer fires and `"BTW"` does. Pressing Caps Lock no longer forgets the text typed before it.
+  If your desktop gives Caps Lock another meaning with an XKB option such as `ctrl:nocaps`, set the same
+  `options=` in `map2.default()`.
 - `ChordMapper` types held-back keys in the order you pressed them. Pressing j and l and letting go of l
   first typed "lj" when a longer chord such as j+k+l was mapped.
 - Removing a link (`unlink_to()`, `unlink_from()`, `insert_after()`, ...) while a key is held releases the

@@ -161,6 +161,9 @@ impl TextCore {
             return;
         }
         let EventCode::EV_KEY(k) = key.event_code else { return };
+        if shared.transformer.is_caps_lock(&k) {
+            return;
+        }
         let typed = if crate::caps_lock::is_on() {
             shared.transformer.raw_to_char_with_caps_lock(&k, mods)
         } else {

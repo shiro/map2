@@ -58,7 +58,7 @@ The TextMapper forgets what you typed, so a hotstring can't span these keys:
   is fine since it types characters),
 - **Delete, Enter, Escape, Tab**, the **arrow keys**, Home, End, Page Up, Page Down, Insert,
 - **mouse buttons** (when the mouse goes through the same TextMapper),
-- keys that don't type a character, such as F1.
+- keys that don't type a character, such as F1 (Caps Lock is fine).
 
 **Backspace** removes the last character from the buffer, so correcting a typo works: b, t, x,
 Backspace, w still fires "btw".

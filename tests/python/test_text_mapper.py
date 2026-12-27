@@ -199,6 +199,9 @@ def test_hotstrings_match_what_caps_lock_shows(kbd):
     assert type_("b t w") == "BTW"
     type_("-capslock")
     assert type_("b t w") == "btw"
+    # it may be pressed in the middle
+    type_("+left_shift b t -left_shift capslock")
+    assert type_("w") == "BTW"
 
 
 def test_remapped_caps_lock_does_not_change_hotstrings(kbd):
@@ -221,7 +224,7 @@ def test_caps_lock_is_read_from_the_light_at_the_start(kbd):
     kbd.write([CAPS_LIGHT_ON])
     type_ = hotstrings(kbd)
     assert type_("b t w") == "BTW"
-    type_("capslock")  # the light of a grabbed keyboard no longer changes
+    type_("capslock")  # not every desktop changes the light of a grabbed keyboard
     assert type_("b t w") == "btw"
 
 
