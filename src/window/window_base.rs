@@ -247,7 +247,9 @@ static ALL_WINDOWS: Mutex<Vec<std::sync::Weak<WindowInner>>> = Mutex::new(Vec::n
 
 /// Closes every Window (used by `map2` shutdown).
 pub fn close_all() {
-    for window in std::mem::take(&mut *lock(&ALL_WINDOWS)) {
+    // closed after the lock is released, which `Window()` takes with the GIL
+    let windows = std::mem::take(&mut *lock(&ALL_WINDOWS));
+    for window in windows {
         if let Some(inner) = window.upgrade() {
             inner.close();
         }

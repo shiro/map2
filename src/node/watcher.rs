@@ -48,7 +48,9 @@ impl WatcherInner {
 
 /// Closes every Watcher (used by `map2` shutdown).
 pub fn close_all() {
-    for watcher in std::mem::take(&mut *lock(&ALL_WATCHERS)) {
+    // the lock is released first: dropping the last reference to a handler can run Python code that uses a Watcher
+    let watchers = std::mem::take(&mut *lock(&ALL_WATCHERS));
+    for watcher in watchers {
         if let Some(inner) = watcher.upgrade() {
             inner.close();
         }
