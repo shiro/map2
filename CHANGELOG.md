@@ -127,6 +127,8 @@ the click.
   mapper (`map("^a", ...)`) left ctrl pressed on your desktop.
 - A key held by two mappers that feed the same node no longer stays down after the keyboard of one is
   unplugged.
+- Linking a device of a Reader directly to a Writer that the Reader is linked to no longer leaves a key down
+  that was held at that moment.
 
 ## [3.0.0] - 2026-12-25
 

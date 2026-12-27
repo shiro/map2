@@ -236,6 +236,16 @@ def test_device_linked_directly(kbds):
     assert t.drain(w) == "-a"
 
 
+def test_device_linked_while_its_reader_holds_a_key(kbds):
+    r, w = map2.Reader(filter=kbds[0].path), map2.Writer()
+    r.link_to(w)
+    t.settle()
+    write(kbds[0], "+a")
+    r.devices[0].link_to(w)
+    write(kbds[0], "-a")
+    assert t.drain(w) == "+a -a"
+
+
 def test_virtual_keys_from_two_upstreams_are_not_held_or_written(kbds):
     k1, k2 = kbds
     r1, r2, w = map2.Reader(filter=k1.path), map2.Reader(filter=k2.path), map2.Writer()

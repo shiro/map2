@@ -191,10 +191,15 @@ impl FrameWriter {
     /// Updates the holders of `code` for a key event from `origin`; returns whether it changes the output
     /// device and must be written: the first down, the last up, a repeat from a holder.
     fn hold(&mut self, code: u16, value: i32, origin: Origin) -> bool {
+        // a device linked on its own while one of its keys is down pressed the key over its Reader's link
+        let same = |o: &Origin| match (o, &origin) {
+            (Origin::Device { source: a, .. }, Origin::Device { source: b, .. }) => a == b,
+            (o, origin) => o == origin,
+        };
         match value {
             1 => {
                 let holders = self.holders.entry(code).or_default();
-                if holders.contains(&origin) {
+                if holders.iter().any(same) {
                     return false;
                 }
                 holders.push(origin);
@@ -202,7 +207,7 @@ impl FrameWriter {
             }
             0 => {
                 let Some(holders) = self.holders.get_mut(&code) else { return false };
-                let Some(i) = holders.iter().position(|o| *o == origin) else { return false };
+                let Some(i) = holders.iter().position(same) else { return false };
                 holders.remove(i);
                 if holders.is_empty() {
                     self.holders.remove(&code);
@@ -211,7 +216,7 @@ impl FrameWriter {
                     false
                 }
             }
-            _ => self.holders.get(&code).is_some_and(|h| h.contains(&origin)),
+            _ => self.holders.get(&code).is_some_and(|h| h.iter().any(same)),
         }
     }
 
