@@ -93,6 +93,8 @@ the click.
 - Removing a link (`unlink_to()`, `unlink_from()`, `insert_after()`, ...) while a key is held releases the
   key in the node behind it. The key stayed down, and your desktop kept repeating it, until you pressed it
   again with the link restored.
+- `map2.wait(signals=[...])` with an unknown signal name leaves the signal handlers as they were. After the
+  error, Ctrl+C no longer did anything.
 
 ## [3.0.0] - 2026-12-25
 

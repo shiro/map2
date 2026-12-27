@@ -256,3 +256,17 @@ def test_shutdown_and_session_default_to_the_shutdown_timeout():
         map2.Writer()
     map2.shutdown()
     map2.shutdown(timeout=200)
+
+
+def test_wait_with_an_unknown_signal_leaves_the_handlers_alone():
+    res = run_script(
+        """
+        import signal, map2
+        before = signal.getsignal(signal.SIGINT)
+        try:
+            map2.wait(signals=["SIGINT", "SIGNOPE"], timeout=10)
+        except ValueError:
+            print(signal.getsignal(signal.SIGINT) is before)
+        """
+    )
+    assert res.stdout == "True\n", res

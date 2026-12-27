@@ -341,10 +341,16 @@ pub fn wait(
     let mut previous: Vec<(Bound<PyAny>, Bound<PyAny>)> = vec![];
     if is_main_thread(py) {
         let handler = wrap_pyfunction!(_wait_signal_handler, py)?;
-        for name in &signals {
-            let signum = signal_mod
-                .getattr(name.as_str())
-                .map_err(|_| PyValueError::new_err(format!("unknown signal '{name}', expected names like 'SIGINT'")))?;
+        // look up all of them first: an unknown one must not leave the others routed to us
+        let signums = signals
+            .iter()
+            .map(|name| {
+                signal_mod.getattr(name.as_str()).map_err(|_| {
+                    PyValueError::new_err(format!("unknown signal '{name}', expected names like 'SIGINT'"))
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        for signum in signums {
             let prev = signal_mod.call_method1("getsignal", (&signum,))?;
             signal_mod.call_method1("signal", (&signum, &handler))?;
             previous.push((signum, prev));
