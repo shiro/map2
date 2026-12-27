@@ -1,7 +1,7 @@
 //! Deterministic testing support, always compiled (decision 3: `map2.testing` ships in release wheels).
 //!
 //! Hook API for node implementations (see the module docs of each item):
-//! - [`channel::bounded`] / [`channel::unbounded`]: tracked node input queues. `recv()` yields
+//! - [`channel::unbounded`]: tracked node input queues. `recv()` yields
 //!   `(item, Token)`; keep the token until the item is fully handled.
 //! - [`stats::register`]: per-node counters; call `NodeStats::record_panic()` from `catch_unwind`.
 //! - [`sleep`] / [`now`]: the clock seam (virtual in sessions). `sleep` parks the caller's token.

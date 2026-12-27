@@ -1,8 +1,8 @@
 //! In-memory I/O backends, selected at runtime while a `map2.testing.session()` is active.
 //!
 //! - Output: Writers created during a session record into a per-writer buffer instead of `/dev/uinput`.
-//! - Input: Readers/Watchers created during a session don't touch udev/evdev. (A fake device hub will
-//!   plug in here once the D3 device-watching seam exists.)
+//! - Input: Readers/Watchers created during a session don't touch udev/evdev, but the fake
+//!   devices of [`super::devices`].
 
 use evdev_rs::InputEvent as EvdevInputEvent;
 use std::collections::HashMap;
