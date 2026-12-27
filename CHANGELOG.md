@@ -77,6 +77,9 @@ the click.
   arrived.
 - `Reader.grab()` and `Reader.ungrab()` handle every device before they raise. After an error on one device,
   the rest stayed as they were.
+- A Reader keeps trying to open a matching device that is busy or not permitted yet. It gave up after the
+  first try until the device was plugged in again. When no matching device can be opened, the constructor
+  still raises.
 
 ## [3.0.0] - 2026-12-25
 

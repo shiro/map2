@@ -13,13 +13,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc as std_mpsc;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
 
 use super::*;
 use crate::conversions::{check_kwargs, extract_with_error, ms_kwarg};
-use crate::device::backend::{self, HotplugEvent, InputBackend};
+use crate::device::backend::{self, DeviceInfo, HotplugEvent, InputBackend};
 use crate::device::matcher::{self, DeviceFilter};
 use crate::device::py::DevicePy;
 use crate::device::reading::{self, DeviceShared, DeviceTask, DeviceTimeouts, EndReason, GrabMode};
@@ -82,9 +83,35 @@ impl ScanResult {
                  map2.list_devices() for the devices and their names)"
             ));
         }
-        for err in self.errors {
-            crate::logging::warn(format!("Reader '{name}': {err}"));
+        for err in &self.errors {
+            report_open_error(name, err);
         }
+    }
+}
+
+fn report_open_error(name: &str, err: &reading::DeviceOpenError) {
+    let retry = if err.is_gone() { "" } else { "; trying again until it works" };
+    crate::logging::warn(format!("Reader '{name}': {err}{retry}"));
+}
+
+/// A device that matches but couldn't be opened or grabbed, e.g. while another program has grabbed it.
+struct Retry {
+    info: DeviceInfo,
+    at: Instant,
+    delay: Duration,
+}
+
+impl Retry {
+    const FIRST_DELAY: Duration = Duration::from_millis(500);
+    const MAX_DELAY: Duration = Duration::from_secs(8);
+
+    fn new(info: DeviceInfo) -> Self {
+        Retry { info, at: Instant::now() + Self::FIRST_DELAY, delay: Self::FIRST_DELAY }
+    }
+
+    fn again(self) -> Self {
+        let delay = (self.delay * 2).min(Self::MAX_DELAY);
+        Retry { info: self.info, at: Instant::now() + delay, delay }
     }
 }
 
@@ -174,6 +201,64 @@ fn wait_ended(shared: &DeviceShared) {
     crate::user_code::internal_wait_until(deadline, || !shared.connected.load(Ordering::SeqCst));
 }
 
+/// Opens (and grabs, see [`GrabMode`]) a device, adds it to the reader and calls `on_connect`.
+fn open_and_connect(
+    inner: &Arc<ReaderInner>,
+    ctl_tx: &std_mpsc::Sender<Ctl>,
+    backend: &dyn InputBackend,
+    info: &DeviceInfo,
+    wait_for_access: bool,
+    rejected_conns: &mut std::collections::HashSet<u64>,
+) -> Result<(), reading::DeviceOpenError> {
+    let mode = *lock(&inner.mode);
+    let (dev, grabbed) = reading::open_device(backend, info, mode, wait_for_access)?;
+    let conn = CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let shared = DeviceShared::new(
+        info.clone(),
+        Some((inner.id, inner.next.clone())),
+        Some(inner.name.clone()),
+        Some(inner.transformer.clone()),
+    );
+    let ended_tx = ctl_tx.clone();
+    let sys_path = info.sys_path.clone();
+    let on_end = Box::new(move |reason| {
+        let _ = ended_tx.send(Ctl::Ended { sys_path, conn, reason, _token: crate::testing::Token::new() });
+    });
+    let task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, inner.timeouts, on_end);
+    let py_device = match Python::with_gil(|py| DevicePy::new_py(py, shared.clone())) {
+        Ok(d) => d,
+        Err(err) => {
+            Python::with_gil(|py| crate::error::report_callback_error(py, err, "Reader device"));
+            return Ok(());
+        }
+    };
+
+    // the GIL is never taken with a lock held: `on_connect()` takes `connect_lock` with the GIL
+    let py_ref = Python::with_gil(|py| py_device.clone_ref(py));
+    let handler = {
+        let _g = lock(&inner.connect_lock);
+        lock(&inner.devices).insert(info.sys_path.clone(), DeviceEntry { conn, shared, task, py: py_ref });
+        lock(&inner.on_connect).clone()
+    };
+    // events stay held back until on_connect returned; returning False rejects
+    let rejected = handler.is_some_and(|handler| {
+        Python::with_gil(|py| call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name)))
+    });
+    if rejected {
+        let entry = lock(&inner.devices).remove(&info.sys_path);
+        if let Some(entry) = entry {
+            rejected_conns.insert(entry.conn);
+            entry.task.stop();
+            // finish while this message's in-flight token is held: the device is
+            // ungrabbed and closed before anyone sees the hotplug as handled
+            wait_ended(&entry.shared);
+        }
+    } else if let Some(entry) = lock(&inner.devices).get_mut(&info.sys_path) {
+        entry.task.open_gate();
+    }
+    Ok(())
+}
+
 fn control_loop(
     inner: Arc<ReaderInner>,
     rx: std_mpsc::Receiver<Ctl>,
@@ -188,8 +273,33 @@ fn control_loop(
     // devices present at construction: errors are raised from the constructor
     let mut scan: Option<ScanResult> = Some(ScanResult::default());
     let mut rejected_conns: std::collections::HashSet<u64> = Default::default();
+    let mut retries: Vec<Retry> = vec![];
 
-    while let Ok(msg) = rx.recv() {
+    loop {
+        let msg = match retries.iter().map(|r| r.at).min() {
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => rx.recv().map_err(|_| std_mpsc::RecvTimeoutError::Disconnected),
+        };
+        let msg = match msg {
+            Ok(msg) => msg,
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                let (due, later) = retries.into_iter().partition(|r| r.at <= Instant::now());
+                retries = later;
+                for retry in due {
+                    let _token = crate::testing::Token::new();
+                    match open_and_connect(&inner, &ctl_tx, &*backend, &retry.info, false, &mut rejected_conns) {
+                        Ok(()) => {
+                            let path = retry.info.path.display();
+                            crate::logging::info(format!("Reader '{}': opened '{path}' after all", inner.name));
+                        }
+                        Err(err) if err.is_gone() => {}
+                        Err(_) => retries.push(retry.again()),
+                    }
+                }
+                continue;
+            }
+        };
         'msg: {
             match msg {
                 Ctl::Hotplug(HotplugEvent::Add(info), _token) => {
@@ -199,74 +309,30 @@ fn control_loop(
                     if !filter.is_match(&info) {
                         break 'msg;
                     }
-                    let mode = *lock(&inner.mode);
+                    // udev can report a device twice (listed and as an event)
+                    retries.retain(|r| r.info.sys_path != info.sys_path);
                     // The constructor waits for the initial scan. If the permissions didn't come for one device, they
                     // won't for the next: waiting for each would add up.
                     let wait_for_access = scan.as_ref().is_none_or(|s| !s.errors.iter().any(|e| e.is_access()));
-                    let (dev, grabbed) = match reading::open_device(&*backend, &info, mode, wait_for_access) {
-                        Ok(v) => v,
+                    match open_and_connect(&inner, &ctl_tx, &*backend, &info, wait_for_access, &mut rejected_conns) {
+                        Ok(()) => {
+                            if let Some(scan) = scan.as_mut() {
+                                scan.opened += 1;
+                            }
+                        }
                         Err(err) => {
+                            if !err.is_gone() {
+                                retries.push(Retry::new(info));
+                            }
                             match scan.as_mut() {
                                 Some(scan) => scan.errors.push(err),
-                                None => crate::logging::warn(format!("Reader '{}': {err}", inner.name)),
+                                None => report_open_error(&inner.name, &err),
                             }
-                            break 'msg;
                         }
-                    };
-
-                    if let Some(scan) = scan.as_mut() {
-                        scan.opened += 1;
-                    }
-                    let conn = CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
-                    let shared = DeviceShared::new(
-                        info.clone(),
-                        Some((inner.id, inner.next.clone())),
-                        Some(inner.name.clone()),
-                        Some(inner.transformer.clone()),
-                    );
-                    let ended_tx = ctl_tx.clone();
-                    let sys_path = info.sys_path.clone();
-                    let on_end = Box::new(move |reason| {
-                        let _ =
-                            ended_tx.send(Ctl::Ended { sys_path, conn, reason, _token: crate::testing::Token::new() });
-                    });
-                    let task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, inner.timeouts, on_end);
-                    let py_device = match Python::with_gil(|py| DevicePy::new_py(py, shared.clone())) {
-                        Ok(d) => d,
-                        Err(err) => {
-                            Python::with_gil(|py| crate::error::report_callback_error(py, err, "Reader device"));
-                            break 'msg;
-                        }
-                    };
-
-                    // the GIL is never taken with a lock held: `on_connect()` takes `connect_lock` with the GIL
-                    let py_ref = Python::with_gil(|py| py_device.clone_ref(py));
-                    let handler = {
-                        let _g = lock(&inner.connect_lock);
-                        lock(&inner.devices)
-                            .insert(info.sys_path.clone(), DeviceEntry { conn, shared, task, py: py_ref });
-                        lock(&inner.on_connect).clone()
-                    };
-                    // events stay held back until on_connect returned; returning False rejects
-                    let rejected = handler.is_some_and(|handler| {
-                        Python::with_gil(|py| {
-                            call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name))
-                        })
-                    });
-                    if rejected {
-                        let entry = lock(&inner.devices).remove(&info.sys_path);
-                        if let Some(entry) = entry {
-                            rejected_conns.insert(entry.conn);
-                            entry.task.stop();
-                            // finish while this message's in-flight token is held: the device is
-                            // ungrabbed and closed before anyone sees the hotplug as handled
-                            wait_ended(&entry.shared);
-                        }
-                    } else if let Some(entry) = lock(&inner.devices).get_mut(&info.sys_path) {
-                        entry.task.open_gate();
                     }
                 }
                 Ctl::Hotplug(HotplugEvent::Remove { sys_path }, _token) => {
+                    retries.retain(|r| r.info.sys_path != sys_path);
                     let shared = lock(&inner.devices).get(&sys_path).map(|entry| {
                         entry.task.stop();
                         entry.shared.clone()
@@ -299,13 +365,18 @@ fn control_loop(
                             inner.name,
                             sys_path.display()
                         )),
-                        EndReason::GrabFailed(err) => crate::logging::warn(format!("Reader '{}': {err}", inner.name)),
+                        EndReason::GrabFailed(err) => report_open_error(&inner.name, err),
                         EndReason::Stopped | EndReason::Gone => {}
                     }
                     if rejected_conns.remove(&conn) {
                         break 'msg;
                     }
                     let Some(entry) = removed else { break 'msg };
+                    if let EndReason::GrabFailed(err) = &reason
+                        && !err.is_gone()
+                    {
+                        retries.push(Retry::new(entry.shared.info.clone()));
+                    }
                     let handler = lock(&inner.on_disconnect).clone();
                     Python::with_gil(|py| {
                         crate::device::py::call_on_disconnect(py, &entry.py);
@@ -318,6 +389,7 @@ fn control_loop(
                 Ctl::Close { ack, unlink } => {
                     unlink_on_close = unlink;
                     watch = None;
+                    retries.clear();
                     for entry in lock(&inner.devices).values() {
                         entry.task.stop();
                     }

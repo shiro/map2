@@ -131,6 +131,11 @@ impl DeviceOpenError {
         is_access_error(&self.source)
     }
 
+    /// The device isn't there any more.
+    pub fn is_gone(&self) -> bool {
+        matches!(self.source.raw_os_error(), Some(libc::ENODEV) | Some(libc::ENOENT) | Some(libc::ENXIO))
+    }
+
     pub fn to_py(&self) -> PyErr {
         crate::error::device_err_from_io(self.what, &self.path, &self.source)
     }

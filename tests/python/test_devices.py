@@ -630,6 +630,55 @@ def test_settle_waits_for_device_send(kbd):
         assert t.drain(w) == "a"
 
 
+# --- busy devices -----------------------------------------------------------------------------------------
+
+
+def wait_until(cond, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_busy_device_is_grabbed_once_it_is_free(kbd, mouse, caplog):
+    other = map2.Device.open(kbd.path)
+    seen = []
+    with caplog.at_level("WARNING", logger="map2"):
+        r = map2.Reader(filter=re.compile("Fake"))
+    r.on_connect(lambda device: seen.append(device.name))
+    assert seen == ["Fake Mouse"]
+    assert [rec.getMessage() for rec in caplog.records if "failed to grab" in rec.getMessage()], caplog.records
+    other.close()
+    wait_until(lambda: len(r.devices) == 2)
+    wait_until(lambda: seen == ["Fake Mouse", "Fake Keyboard"])
+    assert all(d.grabbed for d in r.devices)
+    assert len([rec for rec in caplog.records if "failed to grab" in rec.getMessage()]) == 1, "reported once"
+
+
+def test_grab_that_fails_after_the_wait_for_held_keys_is_tried_again(kbd):
+    kbd.write("+a")
+    other = map2.Device.open(kbd.path, grab_immediately=True)
+    r = map2.Reader(filter=kbd.path, grab_timeout=50)
+    assert not r.devices[0].grabbed  # waits for the key, then finds the device taken
+    wait_until(lambda: not r.devices)
+    kbd.write("-a")
+    other.close()
+    wait_until(lambda: r.devices and r.devices[0].grabbed)
+
+
+def test_busy_device_is_forgotten_when_unplugged(kbd, mouse):
+    other = map2.Device.open(kbd.path)
+    r = map2.Reader(filter=re.compile("Fake"))
+    kbd.unplug()
+    t.settle()
+    again = t.add_device("Fake Keyboard", path=kbd.path)
+    t.settle()
+    assert not other.connected
+    assert sorted(d.name for d in r.devices) == ["Fake Keyboard", "Fake Mouse"]
+    time.sleep(0.8)  # past the first retry
+    assert again.open_handles == 1
+
+
 def test_reader_grab_tries_every_device(kbd, mouse):
     r = map2.Reader(filter=re.compile("Fake"), grab=False)
     blocked, free = r.devices

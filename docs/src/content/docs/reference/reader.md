@@ -61,7 +61,8 @@ Raises:
   permission raises after about 1.5 seconds, because udev may grant it a moment after the device appears.
 
 Devices that fail to open later (hotplugged, or while others worked) are reported through the `logging`
-logger `"map2"`.
+logger `"map2"`. The Reader keeps trying to open them, so a busy device works once the other program lets go of
+it.
 
 ## Options
 

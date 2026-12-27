@@ -163,7 +163,7 @@ still gets the original events while the writer adds the mapped ones. There are 
 - **The Reader has `grab=False`.** Remove it, the default is `True`.
 - **Something else grabbed the device first**, such as another program, a second map2 script or
   another `Reader`. Creating the Reader then raises `map2.DeviceBusy`. If the grab had to wait for
-  held keys, map2 logs a warning instead. Stop the other program.
+  held keys, map2 logs a warning instead and keeps trying. Stop the other program.
 
 ## A key is stuck
 
