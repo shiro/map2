@@ -23,9 +23,8 @@ map2.wait()
 
 class Watching:
     def __init__(self, **env):
-        base = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", WATCH], env={**base, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            [sys.executable, "-c", WATCH], env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
         self.lines = []
         threading.Thread(target=lambda: self.lines.extend(iter(self.proc.stdout.readline, "")), daemon=True).start()
@@ -142,8 +141,8 @@ def test_x11_focus_title_change_and_restart(xvfb):
         watching.stop()
 
 
-def test_hyprland_reconnects_and_asks_for_the_active_window(tmp_path):
-    base = tmp_path / "hypr" / "sig"
+def test_hyprland_reconnects_and_asks_for_the_active_window(socket_dir):
+    base = socket_dir / "hypr" / "sig"
     base.mkdir(parents=True)
 
     def serve(path, reply=None):
@@ -160,7 +159,7 @@ def test_hyprland_reconnects_and_asks_for_the_active_window(tmp_path):
         conn.close()
 
     request, events = serve(".socket.sock"), serve(".socket2.sock")
-    watching = Watching(HYPRLAND_INSTANCE_SIGNATURE="sig", XDG_RUNTIME_DIR=str(tmp_path))
+    watching = Watching(HYPRLAND_INSTANCE_SIGNATURE="sig", XDG_RUNTIME_DIR=str(socket_dir))
     try:
         conn, _ = events.accept()
         answer(request, b"first")

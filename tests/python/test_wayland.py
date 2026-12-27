@@ -93,8 +93,8 @@ class Compositor:
 
 
 @pytest.fixture
-def compositor(tmp_path):
-    path = tmp_path / "wayland-0"
+def compositor(socket_dir):
+    path = socket_dir / "wayland-0"
     server = connection = None
 
     def start():

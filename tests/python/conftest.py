@@ -5,10 +5,18 @@ and re-raised from settle()). On teardown the session settles and fails the test
 a node panicked.
 """
 
+import os
+import pathlib
+import tempfile
+
 import pytest
 
 import map2
 from map2 import testing as t
+
+# The tests, and the scripts they start, must not find the desktop they run on.
+for name in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_TYPE"):
+    os.environ.pop(name, None)
 
 
 def pytest_configure(config):
@@ -55,6 +63,13 @@ def session(request):
             s.__exit__(AssertionError, None, None)
         else:
             s.__exit__(None, None, None)
+
+
+@pytest.fixture
+def socket_dir():
+    """A directory for Unix sockets, whose paths are limited to 107 bytes: `tmp_path` can be longer."""
+    with tempfile.TemporaryDirectory(prefix="map2-", dir="/tmp") as path:
+        yield pathlib.Path(path)
 
 
 @pytest.fixture
