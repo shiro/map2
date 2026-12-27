@@ -13,6 +13,7 @@ use xkbcommon::xkb;
 use xkbcommon::xkb::Keycode;
 use xkeysym::Keysym;
 
+use crate::lock_keys::LockKey;
 use crate::modifier::{Modifier, ModifierKind, ModifierPattern, ModifierSet};
 use crate::xkb_transformer_registry::TransformerParams;
 use crate::*;
@@ -33,9 +34,16 @@ pub struct XKBTransformer {
     raw_to_utf_map: HashMap<(EV_KEY, ModifierSet), char>,
     /// the same with Caps Lock on, only where the character differs
     caps_lock_map: HashMap<(EV_KEY, ModifierSet), char>,
-    /// the keys that toggle Caps Lock (none with an option such as `ctrl:nocaps`)
-    caps_lock_keys: Vec<EV_KEY>,
+    /// the same for the keypad with Num Lock on, only where it differs (None: it moves the cursor)
+    num_lock_map: HashMap<(EV_KEY, ModifierSet), Option<char>>,
+    /// the keys that toggle Caps Lock (none with an option such as `ctrl:nocaps`) or Num Lock
+    lock_keys: Vec<(EV_KEY, LockKey)>,
     layout: String,
+}
+
+fn is_keypad(key: EV_KEY) -> bool {
+    let code = key as u32;
+    code == 55 || (71..=83).contains(&code)
 }
 
 /// Cost of typing a character with `key` while holding `mods`; lower is better.
@@ -44,7 +52,7 @@ pub struct XKBTransformer {
 /// modifiers over right ones, then lower keycodes.
 fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u8, u32, u8, u32) {
     let code = key as u32;
-    let keypad = code == 55 || (71..=83).contains(&code);
+    let keypad = is_keypad(key);
     let main_block = ((1..=88).contains(&code) || code == 89 || code == 124) && !keypad;
     let needs_alt = mods.contains_kind(ModifierKind::Alt);
     let rank = match (needs_alt, key) {
@@ -79,12 +87,25 @@ impl XKBTransformer {
             LEVEL_MODIFIERS.iter().copied().powerset().map(|ms| ms.into_iter().collect::<ModifierSet>()).collect();
 
         let mut caps_lock_map: HashMap<(EV_KEY, ModifierSet), char> = HashMap::new();
-        let mut caps_lock_codes: Vec<Keycode> = vec![];
+        let mut num_lock_map: HashMap<(EV_KEY, ModifierSet), Option<char>> = HashMap::new();
+        let mut lock_codes: Vec<(Keycode, LockKey)> = vec![];
         keymap.key_for_each(|keymap, code| {
-            if keymap.key_get_syms_by_level(code, 0, 0).contains(&Keysym::Caps_Lock) {
-                caps_lock_codes.push(code);
+            for sym in keymap.key_get_syms_by_level(code, 0, 0) {
+                match *sym {
+                    Keysym::Caps_Lock => lock_codes.push((code, LockKey::Caps)),
+                    Keysym::Num_Lock => lock_codes.push((code, LockKey::Num)),
+                    _ => {}
+                }
             }
         });
+        let lock_code = |lock_key| lock_codes.iter().find(|(_, l)| *l == lock_key).map(|(code, _)| *code);
+        let typed_with_lock = |lock_code: Keycode, mods, code| {
+            let mut state = xkb::State::new(&keymap);
+            state.update_key(lock_code, xkb::KeyDirection::Down);
+            state.update_key(lock_code, xkb::KeyDirection::Up);
+            hold_modifiers(&mut state, mods);
+            typed_char(&state, code)
+        };
 
         keymap.key_for_each(|_, code| {
             let Some(ev_key) = code.raw().checked_sub(8).and_then(int_to_ev_key) else { return };
@@ -114,28 +135,34 @@ impl XKBTransformer {
                     }
                 }
 
-                let Some(ch) = typed_char(&state, code) else { continue };
+                let ch = typed_char(&state, code);
+                if is_keypad(ev_key)
+                    && let Some(num_lock) = lock_code(LockKey::Num)
+                {
+                    let locked = typed_with_lock(num_lock, mods, code);
+                    if locked != ch {
+                        num_lock_map.insert((ev_key, mods), locked);
+                    }
+                }
+
+                let Some(ch) = ch else { continue };
                 raw_to_utf_map.entry((ev_key, mods)).or_insert(ch);
 
-                if let Some(&caps_lock) = caps_lock_codes.first() {
-                    let mut state = xkb::State::new(&keymap);
-                    state.update_key(caps_lock, xkb::KeyDirection::Down);
-                    state.update_key(caps_lock, xkb::KeyDirection::Up);
-                    hold_modifiers(&mut state, mods);
-                    if let Some(locked) = typed_char(&state, code).filter(|locked| *locked != ch) {
-                        caps_lock_map.insert((ev_key, mods), locked);
-                    }
+                if let Some(caps_lock) = lock_code(LockKey::Caps)
+                    && let Some(locked) = typed_with_lock(caps_lock, mods, code).filter(|locked| *locked != ch)
+                {
+                    caps_lock_map.insert((ev_key, mods), locked);
                 }
             }
         });
 
-        let caps_lock_keys = caps_lock_codes.iter().filter_map(|c| int_to_ev_key(c.raw() - 8)).collect();
-        Ok(Self { utf_to_raw_map, raw_to_utf_map, caps_lock_map, caps_lock_keys, layout: layout.to_string() })
+        let lock_keys = lock_codes.iter().filter_map(|(c, lock)| Some((int_to_ev_key(c.raw() - 8)?, *lock))).collect();
+        Ok(Self { utf_to_raw_map, raw_to_utf_map, caps_lock_map, num_lock_map, lock_keys, layout: layout.to_string() })
     }
 
-    /// Whether `key` toggles Caps Lock.
-    pub fn is_caps_lock(&self, key: &EV_KEY) -> bool {
-        self.caps_lock_keys.contains(key)
+    /// The lock that `key` toggles, if any.
+    pub fn lock_key(&self, key: &EV_KEY) -> Option<LockKey> {
+        self.lock_keys.iter().find(|(k, _)| k == key).map(|(_, lock)| *lock)
     }
 
     /// The layout name this transformer was built for (for error messages).
@@ -184,10 +211,21 @@ impl XKBTransformer {
         self.raw_to_entry(key, mods).map(|(_, c)| c)
     }
 
-    /// Like [`Self::raw_to_char`], but the character that appears on screen when Caps Lock is on.
-    pub fn raw_to_char_with_caps_lock(&self, key: &EV_KEY, mods: ModifierSet) -> Option<char> {
+    /// Like [`Self::raw_to_char`], but the character that appears on screen with the locks that are on.
+    pub fn raw_to_char_with_locks(
+        &self,
+        key: &EV_KEY,
+        mods: ModifierSet,
+        is_on: impl Fn(LockKey) -> bool,
+    ) -> Option<char> {
+        if let Some(c) = self.num_lock_map.get(&(*key, mods & level_relevant()))
+            && is_on(LockKey::Num)
+        {
+            return *c;
+        }
         let (mods, c) = self.raw_to_entry(key, mods)?;
-        Some(self.caps_lock_map.get(&(*key, mods)).copied().unwrap_or(c))
+        let locked = self.caps_lock_map.get(&(*key, mods)).filter(|_| is_on(LockKey::Caps));
+        Some(locked.copied().unwrap_or(c))
     }
 
     fn raw_to_entry(&self, key: &EV_KEY, mods: ModifierSet) -> Option<(ModifierSet, char)> {
@@ -321,22 +359,35 @@ mod tests {
     #[test]
     fn caps_lock_changes_letters_only() {
         let us = t("us");
+        let caps = |lock| lock == LockKey::Caps;
         let shift = ModifierSet::EMPTY.with(Modifier::RightShift);
-        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_A, ModifierSet::EMPTY), Some('A'));
-        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_A, shift), Some('a'));
-        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_1, ModifierSet::EMPTY), Some('1'));
-        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_1, shift), Some('!'));
-        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_ESC, ModifierSet::EMPTY), None);
-        assert_eq!(t("de").raw_to_char_with_caps_lock(&KEY_APOSTROPHE, ModifierSet::EMPTY), Some('Ä'));
+        assert_eq!(us.raw_to_char_with_locks(&KEY_A, ModifierSet::EMPTY, caps), Some('A'));
+        assert_eq!(us.raw_to_char_with_locks(&KEY_A, shift, caps), Some('a'));
+        assert_eq!(us.raw_to_char_with_locks(&KEY_1, ModifierSet::EMPTY, caps), Some('1'));
+        assert_eq!(us.raw_to_char_with_locks(&KEY_1, shift, caps), Some('!'));
+        assert_eq!(us.raw_to_char_with_locks(&KEY_ESC, ModifierSet::EMPTY, caps), None);
+        assert_eq!(t("de").raw_to_char_with_locks(&KEY_APOSTROPHE, ModifierSet::EMPTY, caps), Some('Ä'));
+    }
+
+    #[test]
+    fn num_lock_switches_the_keypad() {
+        let us = t("us");
+        for (num, kp7) in [(false, None), (true, Some('7'))] {
+            let num = |lock| num && lock == LockKey::Num;
+            assert_eq!(us.raw_to_char_with_locks(&KEY_KP7, ModifierSet::EMPTY, num), kp7);
+            assert_eq!(us.raw_to_char_with_locks(&KEY_KPPLUS, ModifierSet::EMPTY, num), Some('+'));
+            assert_eq!(us.raw_to_char_with_locks(&KEY_7, ModifierSet::EMPTY, num), Some('7'));
+        }
+        assert_eq!(us.lock_key(&KEY_NUMLOCK), Some(LockKey::Num));
     }
 
     #[test]
     fn caps_lock_key_follows_the_options() {
-        assert!(t("us").is_caps_lock(&KEY_CAPSLOCK));
+        assert_eq!(t("us").lock_key(&KEY_CAPSLOCK), Some(LockKey::Caps));
         let with = |options: &str| XKBTransformer::new("pc105", "us", None, Some(options.into())).unwrap();
-        assert!(!with("ctrl:nocaps").is_caps_lock(&KEY_CAPSLOCK));
-        assert!(with("caps:swapescape").is_caps_lock(&KEY_ESC));
-        assert!(!with("caps:swapescape").is_caps_lock(&KEY_CAPSLOCK));
+        assert_eq!(with("ctrl:nocaps").lock_key(&KEY_CAPSLOCK), None);
+        assert_eq!(with("caps:swapescape").lock_key(&KEY_ESC), Some(LockKey::Caps));
+        assert_eq!(with("caps:swapescape").lock_key(&KEY_CAPSLOCK), None);
     }
 
     #[test]

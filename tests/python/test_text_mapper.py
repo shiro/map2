@@ -240,3 +240,29 @@ def test_caps_lock_key_disabled_in_the_layout_options(kbd):
     type_ = hotstrings(kbd)
     type_("capslock")
     assert type_("b t w") == "btw"
+
+
+NUM_LIGHT_ON = t.Event(type=17, code=0, value=1)
+
+
+@pytest.mark.parametrize("start", ["light", "press"])
+def test_numpad_digits_count_while_num_lock_is_on(kbd, start):
+    if start == "light":
+        kbd.write([NUM_LIGHT_ON])
+    r, text, w = map2.Reader(filter=kbd.path), map2.TextMapper(), map2.Writer()
+    text.map("v2", "x")
+    map2.link([r, text, w])
+    t.settle()
+
+    def type_(keys):
+        kbd.write(keys)
+        t.settle()
+        return t.drain(w)
+
+    if start == "press":
+        type_("numlock")
+    assert type_("v kp2") == "v kp2 backspace backspace x"
+    type_("numlock")  # now kp2 moves the cursor
+    assert type_("v kp2") == "v kp2"
+    type_("v numlock")  # pressed in the middle
+    assert type_("kp2") == "kp2 backspace backspace x"

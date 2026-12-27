@@ -262,8 +262,8 @@ impl InputDevice for EvdevInput {
             .collect()
     }
 
-    fn caps_lock_light(&self) -> Option<bool> {
-        let light = EventCode::EV_LED(evdev_rs::enums::EV_LED::LED_CAPSL);
+    fn lock_light(&self, lock: crate::lock_keys::LockKey) -> Option<bool> {
+        let light = EventCode::EV_LED(lock.light());
         if self.device.has(&light) { self.device.event_value(&light).map(|v| v != 0) } else { None }
     }
 

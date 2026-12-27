@@ -127,9 +127,9 @@ impl FrameWriter {
             t.push(ev.clone());
         }
         if let EventCode::EV_KEY(key) = ev.event_code
-            && self.transformer.is_caps_lock(&key)
+            && let Some(lock_key) = self.transformer.lock_key(&key)
         {
-            crate::caps_lock::key(ev.value);
+            crate::lock_keys::key(lock_key, ev.value);
         }
         if let Err(err) = self.out.write(ev)
             && !self.write_error_logged

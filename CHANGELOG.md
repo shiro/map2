@@ -131,6 +131,8 @@ the click.
   that was held at that moment.
 - A modifier that a callback forwards by returning `True` ends mappings that don't expect it, like an unmapped
   modifier.
+- `TextMapper` counts numpad digits as typed text while Num Lock is on. They cleared the buffer, so a hotstring
+  such as `"v2"` never fired with the 2 of the numpad.
 
 ## [3.0.0] - 2026-12-25
 

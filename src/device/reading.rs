@@ -12,10 +12,11 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 
 use evdev_rs::TimeVal;
-use evdev_rs::enums::{EV_KEY, EV_LED, EV_SYN, EventCode};
+use evdev_rs::enums::{EV_KEY, EV_SYN, EventCode};
 
 use crate::EvdevInputEvent;
 use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
+use crate::lock_keys::LockKey;
 use crate::node::state::SourceId;
 use crate::node_util::lock;
 use crate::python::*;
@@ -520,15 +521,27 @@ impl DeviceShared {
         lock(&self.pressed).iter().copied().collect()
     }
 
-    /// Tells [`crate::caps_lock`] what the desktop saw: presses on an ungrabbed keyboard, or better, the light it sets.
-    fn follow_caps_lock(&self, events: &[EvdevInputEvent], grabbed: bool, has_light: bool) {
-        let is_caps_lock =
-            |key: &EV_KEY| self.transformer.as_ref().map_or(*key == EV_KEY::KEY_CAPSLOCK, |t| t.is_caps_lock(key));
+    /// Tells [`crate::lock_keys`] what the desktop saw: presses on an ungrabbed keyboard, or better, the light it sets.
+    fn follow_lock_keys(&self, events: &[EvdevInputEvent], grabbed: bool, has_light: impl Fn(LockKey) -> bool) {
+        let lock_key = |key: &EV_KEY| match &self.transformer {
+            Some(t) => t.lock_key(key),
+            None => match key {
+                EV_KEY::KEY_CAPSLOCK => Some(LockKey::Caps),
+                EV_KEY::KEY_NUMLOCK => Some(LockKey::Num),
+                _ => None,
+            },
+        };
         for ev in events {
             match ev.event_code {
-                EventCode::EV_LED(EV_LED::LED_CAPSL) => crate::caps_lock::light_changed(ev.value != 0),
-                EventCode::EV_KEY(key) if !grabbed && !has_light && is_caps_lock(&key) => {
-                    crate::caps_lock::key(ev.value)
+                EventCode::EV_LED(light) => {
+                    if let Some(lock_key) = LockKey::from_light(light) {
+                        crate::lock_keys::light_changed(lock_key, ev.value != 0);
+                    }
+                }
+                EventCode::EV_KEY(key) if !grabbed => {
+                    if let Some(lock_key) = lock_key(&key).filter(|l| !has_light(*l)) {
+                        crate::lock_keys::key(lock_key, ev.value);
+                    }
                 }
                 _ => {}
             }
@@ -614,8 +627,10 @@ pub fn spawn_device_task(
     shared.grabbed.store(grabbed, Ordering::SeqCst);
     *lock(&shared.pressed) = dev.pressed_keys().into_iter().collect();
     *lock(&shared.abs) = dev.abs_values().into_iter().collect();
-    if let Some(on) = dev.caps_lock_light() {
-        crate::caps_lock::light_at_open(on);
+    for lock_key in LockKey::ALL {
+        if let Some(on) = dev.lock_light(lock_key) {
+            crate::lock_keys::light_at_open(lock_key, on);
+        }
     }
 
     crate::python::get_runtime().spawn(async move {
@@ -721,7 +736,7 @@ pub fn spawn_device_task(
                     }
                     Step::Read(Ok(events)) => {
                         shared.track(&events);
-                        shared.follow_caps_lock(&events, grabbed, dev.caps_lock_light().is_some());
+                        shared.follow_lock_keys(&events, grabbed, |lock_key| dev.lock_light(lock_key).is_some());
                         if waiting_idle {
                             if forward_while_waiting {
                                 shared.forward(&mut tracker, events, Some("grab requested, waiting for held keys to be released"), 0);

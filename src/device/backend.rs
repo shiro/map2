@@ -167,8 +167,8 @@ pub trait InputDevice: Send {
     /// are returned inline (the `SYN_DROPPED` itself is not). `Err(ENODEV)` means the device is
     /// gone; any error ends the device.
     fn read(&mut self) -> BoxFuture<'_, io::Result<Vec<EvdevInputEvent>>>;
-    /// Whether the Caps Lock light is on; `None` if the device has none.
-    fn caps_lock_light(&self) -> Option<bool> {
+    /// Whether the light of a lock key is on; `None` if the device has none.
+    fn lock_light(&self, _lock: crate::lock_keys::LockKey) -> Option<bool> {
         None
     }
     /// Current values of the absolute axes (`EV_ABS` code, value).

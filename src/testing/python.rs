@@ -448,7 +448,7 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
     crate::shutdown::set_default_timeout(None);
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
     crate::hops::reset();
-    crate::caps_lock::reset();
+    crate::lock_keys::reset();
     devices::install();
     window::install();
     memory::set_active(true);
@@ -467,7 +467,7 @@ fn _session_exit(py: Python) {
     crate::shutdown::set_default_timeout(None);
     crate::shutdown::drop_session_hooks(py);
     memory::set_active(false);
-    crate::caps_lock::reset();
+    crate::lock_keys::reset();
     devices::uninstall();
     window::uninstall();
     errors::set_policy(errors::TestErrorPolicy::Off);
