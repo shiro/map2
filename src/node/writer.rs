@@ -709,9 +709,17 @@ impl Writer {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let _ = self.request(py, timeout, "close()", |ack| WriterMsg::Close(Some(ack)));
+        let (ack_tx, ack_rx) = std_mpsc::channel();
+        // an error means that the writer closed in the meantime
+        let queued = self.enqueue(WriterMsg::Close(Some(ack_tx))).is_ok();
+        let waited = if queued && crate::user_code::may_wait() {
+            crate::user_code::wait_recv(py, ack_rx, crate::conversions::duration_ms(timeout)).map(drop)
+        } else {
+            Ok(())
+        };
         self.shared.closed.store(true, Ordering::SeqCst);
-        Ok(())
+        // interrupted (Ctrl+C): the writer is closed all the same, its task finishes in the background
+        waited
     }
 }
 

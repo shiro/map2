@@ -4,6 +4,11 @@ Two keyboards linked into one Writer share one virtual device; releasing a key o
 it while the other still holds it.
 """
 
+import os
+import signal
+import threading
+import time
+
 import pytest
 
 import map2
@@ -277,3 +282,14 @@ def test_close_delay_is_validated():
     for bad in ("20", 2.5, True):
         with pytest.raises(TypeError, match="close_delay"):
             map2.Writer(close_delay=bad)
+
+
+def test_ctrl_c_while_closing_is_raised():
+    w = map2.Writer()
+    w.send("a" * 200_000)  # closing takes a while
+    interrupt = threading.Timer(0.02, os.kill, (os.getpid(), signal.SIGINT))
+    interrupt.start()
+    with pytest.raises(KeyboardInterrupt):
+        w.close(timeout=20_000)
+        time.sleep(5)
+    assert w.closed

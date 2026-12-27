@@ -139,6 +139,8 @@ the click.
 - `VirtualWriter.send()` presses Enter for `"\n"`. It sent the Linefeed key, which most applications ignore.
 - `Reader.grab()` and `Reader.ungrab()` also reach a device that was plugged in and is still being opened. It
   kept the mode from before the call.
+- Ctrl+C while `Writer.close()` waits raises `KeyboardInterrupt`. It was lost if closing took longer than
+  50 ms.
 
 ## [3.0.0] - 2026-12-25
 
