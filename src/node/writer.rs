@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use evdev_rs::enums::{EV_SYN, EventCode, EventType};
 use pythonize::depythonize;
@@ -68,8 +68,8 @@ pub fn emergency_release_all() {
     }
 }
 
-/// `close_delay=` default: after releasing keys on close, wait this long before destroying the device so
-/// programs that read the uinput node directly see the releases.
+/// `close_delay=` default: on close, destroy the device only this long after the last event, so programs that read the
+/// uinput node see it (what they haven't read by then is lost).
 const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(20);
 
 pub(crate) enum WriterMsg {
@@ -276,6 +276,7 @@ impl FrameWriter {
 
 async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>, close_delay: Duration) {
     let mut closing: Option<Option<std_mpsc::Sender<()>>> = None;
+    let mut last_events: Option<Instant> = None;
     while closing.is_none() {
         // all senders gone (unreachable writer): close
         let Some(first) = rx.recv().await else {
@@ -288,6 +289,7 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
             batch.push(m);
         }
         let mut tokens = Vec::with_capacity(batch.len());
+        let mut wrote = false;
         // one relaxed load per batch when tracing is off
         let traced = crate::trace::on(&fw.shared.name);
         let mut notes: Vec<String> = vec![];
@@ -300,7 +302,10 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
                 continue;
             }
             match msg {
-                WriterMsg::Event(InputEvent::Raw(ev), origin) => fw.write(&ev, origin),
+                WriterMsg::Event(InputEvent::Raw(ev), origin) => {
+                    fw.write(&ev, origin);
+                    wrote = true;
+                }
                 #[allow(unreachable_patterns)]
                 WriterMsg::Event(..) => {}
                 WriterMsg::SourceGone(gone) => {
@@ -322,6 +327,9 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
             }
         }
         fw.end_frame();
+        if wrote {
+            last_events = Some(Instant::now());
+        }
         if let Some(written) = fw.trace.take()
             && !written.is_empty()
         {
@@ -345,8 +353,13 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
         let notes = ["closed: releasing held keys".to_string()];
         crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
     }
-    if released && !close_delay.is_zero() && !crate::testing::memory_backend() {
-        tokio::time::sleep(close_delay).await;
+    if released {
+        last_events = Some(Instant::now());
+    }
+    if let Some(last) = last_events
+        && !crate::testing::memory_backend()
+    {
+        tokio::time::sleep(close_delay.saturating_sub(last.elapsed())).await;
     }
     drop(fw); // destroys the uinput device
     if let Some(Some(ack)) = closing {
@@ -892,6 +905,27 @@ mod tests {
         assert_eq!(*rec.lock().unwrap(), vec![(ctrl, 0), (A, 0), (SYN, 0)]);
         assert!(!w.release_all(), "nothing left");
         assert!(lock(&w.shared.pressed).is_empty());
+    }
+
+    #[test]
+    fn device_stays_for_the_close_delay_after_the_last_event() {
+        let delay = Duration::from_millis(150);
+        let close = |events: Vec<EvdevInputEvent>| {
+            let (w, _) = fw();
+            let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
+            for ev in events {
+                let _ = tx.send(WriterMsg::Event(InputEvent::Raw(ev), Origin::Local));
+            }
+            let (ack_tx, ack_rx) = std_mpsc::channel();
+            let _ = tx.send(WriterMsg::Close(Some(ack_tx)));
+            let start = Instant::now();
+            get_runtime().spawn(writer_task(w, rx, delay));
+            ack_rx.recv().unwrap();
+            start.elapsed()
+        };
+        assert!(close(vec![ev(A, 1)]) >= delay, "key released on close");
+        assert!(close(vec![ev(A, 1), ev(A, 0)]) >= delay, "key released before");
+        assert!(close(vec![]) < delay);
     }
 
     const B: EventCode = EventCode::EV_KEY(EV_KEY::KEY_B);

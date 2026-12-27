@@ -40,7 +40,7 @@ Timings that were fixed are now arguments with the old values as defaults (all i
 - `ModifierMapper(tap_duration=50)`: how long the default click holds the trigger key down.
 - `TextMapper(callback_delay=10)`: per erased character, how long a hotstring callback waits after
   the backspaces.
-- `Writer(close_delay=20)`: how long a closing Writer keeps its device after releasing its keys.
+- `Writer(close_delay=20)`: how long a closing Writer keeps its device after its last event.
 - `Reader.close(timeout=1000)` and `Device.close(timeout=1000)`, like `Writer.close()`.
 
 `ModifierMapper.interrupt()` acts as if another key was pressed while the trigger is held: the
@@ -141,6 +141,8 @@ the click.
   kept the mode from before the call.
 - Ctrl+C while `Writer.close()` waits raises `KeyboardInterrupt`. It was lost if closing took longer than
   50 ms.
+- A closing Writer keeps its device for `close_delay` (20 ms) after its last event, not only when it still had
+  keys to release. The last characters of a script that types something and exits could get lost.
 
 ## [3.0.0] - 2026-12-25
 

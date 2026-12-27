@@ -1535,8 +1535,8 @@ class Writer:
             capabilities: Events the device can emit (default: keys, buttons and relative axes).
             clone_from: Copy name and capabilities of a device: a path, a :class:`Device` or a
                 :class:`Reader` (its first open device). Can't be combined with ``capabilities``.
-            close_delay: On :meth:`close`, how long the device stays after its keys were released,
-                in milliseconds, so programs reading it see the releases (default 20; 0 destroys it
+            close_delay: On :meth:`close`, how long the device stays after its last event, in
+                milliseconds, so programs reading it see everything (default 20; 0 destroys it
                 right away).
             model: XKB model used to turn characters in :meth:`send` into keys.
             layout: XKB layout.
