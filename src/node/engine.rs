@@ -319,7 +319,7 @@ impl KeyEngine {
         shared.flush(self.emitter.output_mut(), hop.saturating_add(1));
         let info = CallInfo {
             node_name: shared.name.clone(),
-            key: callback_key_name(&key, self.input.held_modifiers().hardware(), &shared.transformer),
+            key: callback_key_name(&key, self.effective_mods().hardware(), &shared.transformer),
             state: state_name(value),
             value: None,
             extra: vec![],

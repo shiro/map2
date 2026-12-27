@@ -120,6 +120,8 @@ the click.
   filled its last memory page could crash the compositor.
 - Several `*` mappings no longer switch each other off. With `map("*capslock", "{esc}")` and
   `map("*^h", "{left}")`, ctrl+capslock stayed capslock.
+- Callbacks no longer get `"A"` for a when the shift you hold is remapped or the trigger of a
+  `ModifierMapper`. The mapping matched without shift, only the name had it.
 
 ## [3.0.0] - 2026-12-25
 

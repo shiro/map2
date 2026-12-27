@@ -587,6 +587,14 @@ def test_interrupt_before_hold_after_engages_early(io):
     assert x("-capslock") == "-leftctrl"
 
 
+def test_callback_names_ignore_a_modifier_used_as_the_trigger(io):
+    x = io(map2.ModifierMapper("left_shift"))
+    seen = []
+    x.nodes[0].map("a", lambda key, state: seen.append(key))
+    x("+left_shift a -left_shift")
+    assert seen == ["a", "a"]
+
+
 def test_reset_while_trigger_held_skips_its_up_mapping(io):
     x = io(map2.ModifierMapper("tab"))
     m = x.nodes[0]
