@@ -50,7 +50,7 @@ struct DeviceEntry {
 
 enum Ctl {
     Hotplug(HotplugEvent, crate::testing::Token),
-    InitialScanDone(std_mpsc::Sender<ScanResult>),
+    InitialScanDone(std_mpsc::Sender<ScanResult>, crate::testing::Token),
     Ended {
         sys_path: PathBuf,
         conn: u64,
@@ -267,7 +267,7 @@ fn control_loop(
                         wait_ended(&shared);
                     }
                 }
-                Ctl::InitialScanDone(ack) => {
+                Ctl::InitialScanDone(ack, _token) => {
                     // nobody waits for the result when the Reader was created in a callback, or any more when the
                     // constructor gave up waiting
                     if let Err(unsent) = ack.send(scan.take().unwrap_or_default())
@@ -454,7 +454,7 @@ impl Reader {
             // devices open in the background and errors are logged (the receiver is dropped)
             let (scan_tx, scan_rx) = std_mpsc::channel();
             let scan_rx = crate::user_code::may_wait().then_some(scan_rx);
-            let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx));
+            let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx, crate::testing::Token::new()));
             *lock(&inner.ctl) = Some(ctl_tx.clone());
 
             let thread_inner = inner.clone();
