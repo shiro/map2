@@ -38,8 +38,7 @@ Check these if they apply to your script:
 - You relied on the device being grabbed instantly, or on keys being written with a delay.
   [Details](#grabbing-waits-for-released-keys)
 
-Typos fail loudly now: an unknown keyword argument raises `TypeError`, so a misspelled option
-can't silently do nothing anymore. Run your script once after upgrading and fix what it reports.
+An unknown keyword argument now raises `TypeError`; 2.x ignored misspelled options. Run your script once after upgrading and fix what it reports.
 
 ## Readers: `patterns` becomes `filter`
 
@@ -323,7 +322,7 @@ If an application relied on keys arriving slowly,
 
 ## New in 3.x
 
-Not needed for upgrading, but worth a look:
+You don't need these to upgrade:
 
 - [`ModifierMapper`](/map2/reference/modifier-mapper/): turn capslock or tab into a modifier with its
   own layer.

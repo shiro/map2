@@ -1,13 +1,12 @@
 ---
 title: How it works
-description: Nodes, links, grabbing and the virtual output device, the model behind every map2 script.
+description: What nodes and links are, and what happens to your keyboard while a script runs.
 sidebar:
   order: 3
 ---
 
 Every map2 script builds a small graph of **nodes** connected by **links**. Input events enter the
-graph at a source, flow along the links through mappers, and leave it at a writer. Once you know
-the three kinds of nodes, every script reads the same way.
+graph at a source, flow along the links through mappers, and leave it at a writer.
 
 ```text
  keyboard ──► Reader ──► Mapper ──► Writer ──► virtual keyboard ──► your desktop
@@ -33,8 +32,8 @@ the three kinds of nodes, every script reads the same way.
 
 **Writers** are where events leave the graph.
 
-- A `Writer` creates a virtual input device through `/dev/uinput` and writes events to it. To the
-  rest of the system it is an ordinary keyboard, mouse or gamepad.
+- A `Writer` creates a virtual keyboard, mouse or gamepad through `/dev/uinput` and writes events to
+  it.
 
 ## Links
 
@@ -63,8 +62,8 @@ variable. See [Routing](/map2/guides/routing/).
 ## Grabbing
 
 When a `Reader` opens a device it **grabs** it: the kernel then delivers that device's events only
-to map2, and your desktop sees only what the writer emits. That's what lets a mapping *replace* a
-key rather than add to it.
+to map2, and your desktop sees only what the writer emits. Without the grab, your
+desktop would get both the original key and the mapped one.
 
 By default the grab waits until no key is held on the device, so keys you're holding when the
 script starts (like Enter) are released normally first. `grab_immediately=True` grabs right away,
@@ -85,7 +84,7 @@ map2 decides what a key does when it goes **down**, and remembers it. The key's 
 release then follow that decision, even if the mappings, the active window or the held modifiers
 change in the meantime. If `capslock` was pressed as `esc`, releasing it releases `esc`.
 
-The same bookkeeping makes cleanup reliable:
+Keys are also released in these cases:
 
 - When a modifier is released so that a mapping no longer matches (`^a` mapped to `b`, release ctrl
   while still holding `a`), `b` is released right away.
@@ -113,7 +112,7 @@ The default timings and limits suit most setups, and you can change all of them.
 
 - **Settings of one node** are arguments of its constructor. For example, `ChordMapper(timeout=...)`
   sets how close together chord keys must be, and `Reader(grab_timeout=...)` how long a grab waits
-  for held keys. The guides introduce each one where it matters.
+  for held keys.
 - **Settings of the whole script** go through
   [`map2.default()`](/map2/reference/map2/#defaultoptions): the keyboard layout, the loop limits,
   and the callback and shutdown timeouts.

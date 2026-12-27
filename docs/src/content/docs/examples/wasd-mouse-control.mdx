@@ -21,7 +21,7 @@ for continuous movement.
 - `reader_mouse = map2.Reader()` has no device. It is a source the script sends motion into, linked
   to `writer_mouse`, a virtual mouse with relative axes and buttons.
 - `mapper_kbd.map("w down", ...)` and `map("w up", ...)` map single key states, and
-  `nop("w repeat")` drops auto-repeats. So w itself is never typed.
+  `nop("w repeat")` drops auto-repeats, so w itself is never typed.
 - On key down, `send()` moves the pointer by 15 units right away (`{relative Y -15}`). A
   `setInterval` thread then repeats that every 20 ms. On key up the interval is cancelled.
 - The interval runs on a daemon thread, so it never keeps the script alive.

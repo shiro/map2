@@ -5,11 +5,10 @@ sidebar:
   order: 18
 ---
 
-`map2.testing` runs your mappings without touching real hardware. Inside a testing session, every
-Reader, Writer and Window uses an in-memory backend. No device is opened or grabbed, and no uinput
-device is created, so tests run anywhere, without root, in CI. Time is virtual, so tests of taps and
-chords give the same result every time. An exception raised in a callback fails the test instead of
-being logged.
+Inside a `map2.testing` session, every Reader, Writer and Window uses an in-memory backend instead
+of real devices, so tests run anywhere, including CI, without root. Time is virtual, so tests of
+taps and chords give the same result every time. An exception raised in a callback fails the test
+instead of being logged.
 
 ```py title="test_remap.py"
 import map2
@@ -131,7 +130,7 @@ assert t.drain(writer) == "-left_ctrl"
 assert reader.devices == []
 ```
 
-Devices added later show up through hotplug, just like real ones. `open_errno=` makes opening fail
+Devices added later show up through hotplug, like real ones. `open_errno=` makes opening fail
 (e.g. `errno.EACCES` to test your `map2.DevicePermissionError` handling). `t.devices()` lists the fake
 devices that are plugged in.
 
@@ -258,9 +257,9 @@ these options:
 
 ## Testing a script file
 
-You don't have to restructure a script to test it. Plug in fake devices at the paths the script
-uses, run it with `runpy`, and inspect the nodes it created. `map2.wait()` returns at once in a
-session, so the script runs to the end and returns its globals:
+To test a script without changing it, plug in fake devices at the paths it uses, run it with
+`runpy`, and inspect the nodes it created. `map2.wait()` returns at once in a session, so the script
+runs to the end and returns its globals:
 
 ```py title="test_my_script.py"
 import runpy
@@ -274,36 +273,6 @@ def test_capslock_types_escape():
     kbd.write("capslock")
     t.settle()
     assert t.drain(script["writer"]) == "+esc -esc"
-```
-
-The same thing, runnable here, with the script inlined as a string:
-
-```python
-import pathlib
-import runpy
-import tempfile
-from map2 import testing as t
-
-SCRIPT = '''
-import map2
-reader = map2.Reader(filter="/dev/input/by-id/test-kbd")
-mapper = map2.Mapper()
-writer = map2.Writer(clone_from=reader)
-map2.link([reader, mapper, writer])
-mapper.map("capslock", "{esc}")
-map2.wait()
-'''
-
-kbd = t.add_device("Test Keyboard", path="/dev/input/by-id/test-kbd")
-with tempfile.TemporaryDirectory() as tmp:
-    path = pathlib.Path(tmp) / "my_script.py"
-    path.write_text(SCRIPT)
-    script = runpy.run_path(str(path), run_name="__main__")
-t.settle()
-
-kbd.write("capslock")
-t.settle()
-assert t.drain(script["writer"]) == "+esc -esc"
 ```
 
 `map2.exit(code)` doesn't exit during a session. The codes are recorded and available as

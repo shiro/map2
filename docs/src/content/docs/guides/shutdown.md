@@ -5,9 +5,8 @@ sidebar:
   order: 14
 ---
 
-A map2 script sets up its nodes, then hands control to `map2.wait()`. When the script ends, for
-whatever reason, map2 cleans up: it releases every key it pressed, ungrabs your devices and removes
-its virtual devices. You don't have to do anything for that.
+A map2 script sets up its nodes, then hands control to `map2.wait()`. When the script ends,
+map2 releases every key it pressed, ungrabs your devices and removes its virtual devices.
 
 ```python
 import map2
@@ -44,8 +43,8 @@ them afterwards. Ctrl+C therefore makes `wait()` return `"SIGINT"` instead of ra
 `KeyboardInterrupt`. Code after `wait()` still runs with everything active; cleanup happens when
 the script ends.
 
-`wait()` is optional. Any other way of keeping the main thread alive works too, e.g. your own
-event loop or GUI. The timeout makes a demo script stop by itself:
+`wait()` is optional: any other way of keeping the main thread alive works too, e.g. your own event
+loop or GUI. The timeout makes a demo script stop by itself:
 
 ```python
 import map2
@@ -117,12 +116,9 @@ mapper.map("^!+q", quit_script)  # ctrl+alt+shift+q stops the script
 map2.wait()
 ```
 
-A callback runs on the press **and** the release, so this one checks the state. It doesn't have
-to: calling `exit()` again while an exit is already pending does nothing (the first exit code
-wins), so you get one `SystemExit`, not one per call.
+Calling `exit()` again while an exit is already pending does nothing, the first exit code wins.
 
-A keyboard shortcut like this is a good safety net while you develop a script that grabs your
-keyboard.
+Add a shortcut like this while you develop a script that grabs your keyboard, so you can always stop it.
 
 ## Your own cleanup
 

@@ -3,8 +3,8 @@ title: Troubleshooting
 description: Fixes for common problems with map2 scripts.
 ---
 
-Most problems come down to permissions, the wrong device, or a missing link. When in doubt, turn
-on the trace first to see what map2 does with each key (see [Tracing events](#tracing-events)).
+Most problems are caused by permissions, the wrong device or a missing link. To see what map2 does
+with each key, turn on the trace (see [Tracing events](#tracing-events)).
 
 ## Permission denied
 
@@ -149,7 +149,7 @@ In tests, collect the lines with [`capture_trace()`](/map2/reference/testing/#ca
 
 ## A key is stuck
 
-This shouldn't happen. map2 releases every key it pressed, even when modifiers change, a device is
+map2 releases every key it pressed, even when modifiers change, a device is
 unplugged or the script exits. If a key is stuck anyway:
 
 - Press and release it on the keyboard; that usually clears it.

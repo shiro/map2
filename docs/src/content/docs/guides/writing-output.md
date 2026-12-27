@@ -7,9 +7,9 @@ sidebar:
 
 Everything map2 emits ends up in a **Writer**: a virtual input device (created through
 `/dev/uinput`) that your desktop sees as one more keyboard, mouse or gamepad. You usually put one at
-the end of a chain. You can also send events into it directly.
+the end of a chain, but you can also send events into it directly.
 
-For text that your keyboard layout can't type, there is **VirtualWriter**. It asks the Wayland
+For text that your keyboard layout can't type, there is **VirtualWriter**, which asks the Wayland
 compositor to type the text instead of simulating key presses.
 
 ## Creating a Writer
@@ -43,15 +43,15 @@ map2.wait()
 - a **Device**: e.g. one from `reader.devices` or an `on_connect` callback.
 - a **path**: `"/dev/input/by-id/..."` or `"/dev/input/eventN"`.
 
-Cloning is the simplest way to get a Writer that can emit everything the real device can. It can't
+A clone can emit everything the real device can. `clone_from=` can't
 be combined with `capabilities=` (`TypeError`).
 
 ### `capabilities`
 
 A dict with `keys`, `buttons`, `rel` (all `bool`) and `abs` (`bool`, or a dict of axes with their
-ranges). The default is `{"keys": True, "buttons": True, "rel": True}`. Absolute axes are needed
-for gamepads and tablets. They are explained in
-[Mice and gamepads](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities).
+ranges). The default is `{"keys": True, "buttons": True, "rel": True}`. Gamepads and tablets need
+absolute axes, which are explained in [Mice and
+gamepads](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities).
 
 ### Names
 
@@ -106,9 +106,9 @@ that mapper's input. See [Routing](/map2/guides/routing/).
 | `close(timeout=1000)` | writes what is queued, releases every held key and removes the device; calling it again does nothing |
 | `closed` | whether `close()` was called |
 
-You rarely need these. At shutdown (the end of the script, Ctrl+C, `SIGTERM`, `map2.exit()`), map2
-releases every key it holds and removes all virtual devices by itself, so keys don't get stuck. See
-[Running and stopping](/map2/guides/shutdown/).
+You rarely need these, since map2 releases every key it holds and removes all virtual devices at
+shutdown (the end of the script, Ctrl+C, `SIGTERM`, `map2.exit()`). See [Running and
+stopping](/map2/guides/shutdown/).
 
 A short script that only types something and exits should end inside
 [`with map2.session():`](/map2/guides/shutdown/), which flushes everything and removes the device

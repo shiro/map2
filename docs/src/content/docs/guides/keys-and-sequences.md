@@ -269,8 +269,8 @@ If a key prints nothing:
 2. **Check whether Linux sees the key.** Run `sudo evtest`, pick the device and press the key. A line with
    `code 164 (KEY_PLAYPAUSE)` gives you the evdev name, so the map2 name is `playpause`. If you only get a
    code, look it up under [All keys by code](/map2/reference/keys/#all-keys-by-code).
-3. **If evtest shows nothing either,** the keyboard handles the key itself. That's common for fn. Some
-   keyboards let you change such keys in their own software.
+3. **If evtest shows nothing either,** the keyboard handles the key itself, as is common for fn, and
+   only its own software may be able to change it.
 
 map2 has no name for some codes that were added to the kernel recently, such as `KEY_EMOJI_PICKER`. You
 can't map those keys, and a Writer can't send them, so they do nothing while map2 grabs the keyboard.
@@ -287,7 +287,7 @@ can't map those keys, and a Writer can't send them, so they do nothing while map
 | `map("btn_a", ...)` | `map2.ParseError` | `map("btn_south", ...)` |
 | `map("a", ...)` and expecting shift+a | shift+a isn't mapped | `map("*a", ...)`, or map `"A"` too |
 
-The last one surprises people most: a mapping without `*` fires only when no other modifier is held.
+The last mistake is the most common: a mapping without `*` fires only when no other modifier is held.
 
 ## Errors
 

@@ -5,9 +5,8 @@ sidebar:
   order: 2
 ---
 
-A map2 script is a normal Python file. It builds a small pipeline (read from the keyboard, change
-the events, write them to a virtual keyboard) and then waits while map2 does the work in the
-background. This page builds one step by step. Make sure you finished
+A map2 script is a Python file that reads from your keyboard, changes the events and writes them to a
+virtual keyboard. This page builds one step by step. Finish
 [Installation](/map2/getting-started/installation/) first.
 
 ## 1. Read from your keyboard
@@ -146,13 +145,12 @@ If you get a `map2.DevicePermissionError`, revisit the permission step of
 [Installation](/map2/getting-started/installation/).
 
 Press Ctrl+C in the terminal to stop. `map2.wait()` returns and the script ends; on the way out map2
-releases every key it was holding, ungrabs your keyboard and removes the virtual device. Your
-keyboard works normally again right away. The same cleanup runs when the script is killed with
-SIGTERM or crashes with an exception.
+releases every key it was holding, ungrabs your keyboard and removes the virtual device. The same
+cleanup runs when the script is killed with SIGTERM or crashes with an exception.
 
 :::tip
 Mapping mistakes can make the keyboard hard to use. Keep the terminal you started the script from
-focused while trying out new mappings, so Ctrl+C is always one keystroke away.
+focused while trying out new mappings, so you can press Ctrl+C.
 :::
 
 ## Next steps

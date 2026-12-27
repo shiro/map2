@@ -9,7 +9,7 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/hello_world.py?raw';
 
 This script creates a virtual keyboard, types "Hello world!" and exits. It uses no real device, so
-it is a good first check that map2 can create virtual devices on your system. It shows
+you can use it to check that map2 can create virtual devices on your system. It shows
 [Writers](/map2/reference/writer/), sending key sequences and `map2.session()`. See also
 [Writing output](/map2/guides/writing-output/).
 
@@ -28,7 +28,7 @@ it is a good first check that map2 can create virtual devices on your system. It
 
 ## Try it
 
-Focus a text editor and run `python examples/hello_world.py`. There is no device filter to change.
-If you get a `map2.DevicePermissionError` or `map2.DeviceNotFound` for `/dev/uinput`, see
-[Running without root](/map2/guides/secure-setup/). If your desktop doesn't use a US layout, change
-`layout="us"` to yours, otherwise some characters come out wrong.
+Focus a text editor and run `python examples/hello_world.py`. If you get a
+`map2.DevicePermissionError` or `map2.DeviceNotFound` for `/dev/uinput`, see [Running without
+root](/map2/guides/secure-setup/). If your desktop doesn't use a US layout, change `layout="us"` to
+yours, otherwise some characters come out wrong.

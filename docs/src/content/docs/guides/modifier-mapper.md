@@ -6,8 +6,8 @@ sidebar:
 ---
 
 A `ModifierMapper` turns one key, the *trigger*, into a modifier of your own. While you hold the
-trigger, other keys use the mapper's mappings. If you tap the trigger by itself, it still does
-something useful: by default it types the key itself.
+trigger, other keys use the mapper's mappings. If you tap the trigger by itself, it types its own
+key, or whatever you choose.
 
 A common setup is capslock as a navigation layer: capslock+h/j/k/l are the arrow keys and a tap of
 capslock is escape.
@@ -43,12 +43,12 @@ Replace the filter with your own keyboard (see [Choosing devices](/map2/guides/d
 - **Regular modifiers** (ctrl, alt, shift, meta) always pass through and don't cancel the tap. So
   capslock+ctrl, released without another key, still counts as a tap.
 
-There is no time limit on a tap. If you hold the trigger for a few seconds and release it without
-pressing another key, the click action still runs (a dual-role key can turn long holds into a
-hold instead, see [`hold_after`](#holding-without-another-key-hold_after)). The default click
-presses the trigger and releases it 50 ms later (or as soon as the next key event arrives), so
-applications register the press. If an application still misses it, or you want quicker taps, set
-the length with `tap_duration`:
+There is no time limit on a tap: if you hold the trigger for a few seconds and release it without
+pressing another key, the click action still runs (a dual-role key can turn long holds into a hold
+instead, see [`hold_after`](#holding-without-another-key-hold_after)). The default click presses the
+trigger and releases it 50 ms later (or as soon as the next key event arrives), so applications
+register the press. If an application still misses it, or you want quicker taps, set the length with
+`tap_duration`:
 
 ```python
 import map2
@@ -62,8 +62,8 @@ map it separately, e.g. `nav.map("+h", "{shift down}{left}{shift up}")`.
 
 ## Mapping keys while the trigger is held
 
-`map(src, dst)` and `map_key(src, dst)` work exactly like their [Mapper](/map2/reference/mapper/)
-counterparts. The only difference is that they apply while the trigger is held:
+`map(src, dst)` and `map_key(src, dst)` work as on a [Mapper](/map2/reference/mapper/), but only apply
+while the trigger is held:
 
 ```python
 import map2
@@ -132,7 +132,7 @@ rarely hold while typing make better triggers.
 
 ## Dual-role keys: tap for one key, hold for another
 
-With `hold=`, the trigger also works as a regular key while you hold it. The best-known setup is
+With `hold=`, the trigger also works as a regular key while you hold it. A common setup is
 capslock as escape when tapped and ctrl when held:
 
 ```python title="caps-esc-ctrl.py"
@@ -273,9 +273,9 @@ tab.map("h", "{home}")   # tab+h: home
 map2.wait()
 ```
 
-Order matters. The first mapper sees the raw keys, and the second one only sees what the first lets
-through. If you hold both triggers, the first mapper in the chain handles the key: with capslock and
-tab held, h is the left arrow.
+The first mapper sees the raw keys, and the second one only sees what the first lets through. If you
+hold both triggers, the first mapper in the chain handles the key: with capslock and tab held, h is
+the left arrow.
 
 A trigger that is tapped reaches the next mapper as a tap. The
 [multiple custom modifiers example](/map2/examples/multiple-custom-modifiers/) uses this. With b

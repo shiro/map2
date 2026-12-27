@@ -157,9 +157,9 @@ mapper.map("#enter", open_terminal)
 
 `subprocess.Popen(["kitty"])` also works: it returns without waiting for the program.
 
-A callback that never returns freezes its node for good. That happens, for example, when it waits
-for something only its own node can do. If a callback runs longer than 2000 ms, map2 reports it as
-an [error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
+A callback that never returns, for example because it waits for something only its own node can do,
+freezes its node for good. If a callback runs longer than 2000 ms, map2 reports it as an
+[error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
 script whose callbacks are slow on purpose can move that threshold with
 [`map2.default(slow_callback=...)`](/map2/reference/map2/#defaultoptions):
 
@@ -197,28 +197,19 @@ mapper.map("f5", lookup)
   by 100 ms. Other nodes keep running. For long work, start a task with `asyncio.create_task(...)`,
   keep a reference to it and return right away. The node doesn't wait for the task.
 - **At most 5000 ms.** A coroutine still running after 5000 ms is cancelled, its event is dropped
-  and an [error is reported](#errors-in-callbacks); the node goes on with its next event. So a
-  coroutine can't freeze a node for good, even if it waits for a key that only the same node can
-  deliver. Change the limit with
-  [`map2.default(async_timeout=...)`](/map2/reference/map2/#defaultoptions), e.g.
-  `async_timeout=15_000` for a coroutine that asks a slow web service.
+  and an [error is reported](#errors-in-callbacks); the node goes on with its next event. Change the
+  limit with [`map2.default(async_timeout=...)`](/map2/reference/map2/#defaultoptions), e.g.
+  `async_timeout=15_000` for a coroutine that asks a slow web service. `slow_callback` doesn't apply
+  to coroutines.
 - All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)
   holds up every coroutine. Use `await asyncio.to_thread(...)` for those. While the loop is blocked,
   async callbacks of other keys are dropped with an error. Nodes without async callbacks aren't
   affected.
-- Exceptions raised by the coroutine are [reported](#errors-in-callbacks) and the event is dropped,
-  as for regular callbacks.
-- A coroutine is a callback too: map2 calls made from it
-  [never wait](#in-a-callback-map2-calls-never-wait), including from `asyncio.to_thread(...)` (calls
-  that only wait, such as `sync()` and `writer.flush()`, raise `RuntimeError` there).
-- `slow_callback` doesn't apply to coroutines, because the `async_timeout` limit above covers them.
-  A regular function that returns a coroutine is still reported if the function itself is slow.
-- `asyncio.to_thread(...)` and `run_in_executor(None, ...)` run on map2's own daemon threads: work
-  still running there doesn't delay the end of your script or map2's cleanup.
-- If your code stops or breaks the event loop, for example with `loop.stop()`, the coroutines it was
-  running are dropped with an error. The next one starts a new loop.
+- A coroutine is a callback too: its exceptions are [reported](#errors-in-callbacks), and map2 calls
+  made from it [never wait](#in-a-callback-map2-calls-never-wait), including from
+  `asyncio.to_thread(...)`.
 - At shutdown, coroutines that are still running get a short grace period, then they are cancelled
-  (`asyncio.CancelledError`; their events are dropped) and the loop is stopped.
+  (`asyncio.CancelledError`). Work in `asyncio.to_thread(...)` doesn't delay the end of your script.
 - In tests, [`settle()`](/map2/reference/testing/) waits until running coroutines have finished.
   `asyncio.sleep` uses real time (the virtual clock doesn't apply to it), so keep the sleeps in
   tested coroutines short.
@@ -258,9 +249,9 @@ Calls that normally wait for map2 to finish something (`sync()`, `reset()`, `rel
 don't wait when you make them in a callback. They are applied in order and return `None` right away.
 Waiting there could freeze map2: the thing you would wait for may be busy running your callback.
 
-Calls that only wait and do nothing else (`sync()` and `writer.flush()`) can't do that, so they raise
-`RuntimeError` in a callback. Don't call them there; the calls you make are applied in order anyway.
-`map2.wait()` and `map2.testing.settle()` raise it too.
+Calls that only wait and do nothing else (`sync()` and `writer.flush()`) can't do that, so they
+raise `RuntimeError` in a callback. You don't need them there, since your calls are applied in order
+anyway. `map2.wait()` and `map2.testing.settle()` raise it too.
 
 ```python
 import map2

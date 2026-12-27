@@ -5,8 +5,7 @@ sidebar:
   order: 16
 ---
 
-You usually want a remapping script to run all the time, starting at login or at boot. On most
-distributions, systemd does that. This page shows two setups:
+This page shows two ways to start a script automatically with systemd:
 
 - a **user service** that runs as you, when you log in. Use it if your user is in the `input` group
   ([option 1 of the secure setup](/map2/guides/secure-setup/#option-1-your-user-in-the-input-group)).

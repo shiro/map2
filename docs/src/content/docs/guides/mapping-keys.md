@@ -1,6 +1,6 @@
 ---
 title: Mapping keys
-description: Remap keys with a Mapper - to other keys, typed sequences or Python functions.
+description: Map keys to other keys, typed text or Python functions with a Mapper.
 sidebar:
   order: 3
 ---
@@ -198,7 +198,7 @@ numpad_keys.map_key("kp1", "^c")  # only on the numpad
 map2.wait()
 ```
 
-There is more on this in [Choosing devices](/map2/guides/devices/#several-keyboards).
+See also [Choosing devices](/map2/guides/devices/#several-keyboards).
 
 **In one application only.** See
 [Per-application mappings](/map2/guides/windows/#switching-mappings-per-application).
@@ -252,7 +252,7 @@ mapper.map("*^h", "{left}")  # ctrl+h, and ctrl+shift+h
 - `*` only works at the very start of a mapping source (`"*^h"`, not `"^*h"`). Alone, `"*"` is still
   the `*` key.
 
-This is handy for [virtual modifier](/map2/guides/virtual-keys/) layers: `"*{&nav}h"` keeps working
+Use it for [virtual modifier](/map2/guides/virtual-keys/) layers: `"*{&nav}h"` keeps working
 with shift held.
 
 ## Key states as sources
@@ -298,7 +298,7 @@ Mapped keys never reach the fallback. Return values are explained in
 Mappings are looked up when a key goes **down**. Its repeats and its release always follow what
 the press did, even if the mappings changed in between. If you swap mappings while `a` is held,
 the old target of `a` is released when you let go of `a`, and the new mapping applies from the
-next press. Keys can't get stuck because of a remap.
+next press.
 
 ### Releasing a modifier while the key is held
 

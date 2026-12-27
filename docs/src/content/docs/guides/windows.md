@@ -63,9 +63,8 @@ map2.wait()
 
 `on(event, callback)` registers `callback(info)` and returns a subscription:
 
-- `"focus"`: a window got the focus, or the focused one changed its title. A new focus callback is also called **right away** with the
-  current window, so you don't need special code for the window that is focused when the script
-  starts.
+- `"focus"`: a window got the focus, or the focused one changed its title. A new focus callback is
+  also called **right away** with the current window.
 - `"blur"`: the focus moved to no window, e.g. you closed the last window on a workspace. The
   callback gets the window that lost the focus.
 
@@ -100,7 +99,7 @@ except map2.NodeClosed:
     print("the window watcher is closed")
 ```
 
-You don't need to unsubscribe or close before exiting. map2 does that at shutdown.
+You don't need to unsubscribe or close before exiting, since map2 does that at shutdown.
 
 ## Switching mappings per application
 

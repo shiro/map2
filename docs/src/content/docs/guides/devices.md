@@ -62,7 +62,7 @@ Event numbers (`event3`) can change between boots. Prefer the stable symlinks in
 
 ## Filter
 
-`filter=` accepts several forms. Pick the one that identifies your device most reliably.
+`filter=` accepts these forms:
 
 | Form | Matches |
 | --- | --- |
@@ -123,8 +123,8 @@ Only `filter=` selects devices. `name=` is the node's own name, used in error me
 ## Grab
 
 By default a Reader **grabs** its devices: map2 takes them for itself, and the desktop only sees
-what map2 writes through a [Writer](/map2/reference/writer/). That's what lets a mapping
-replace a key instead of adding to it.
+what map2 writes through a [Writer](/map2/reference/writer/). Without the grab, the
+desktop would get both the original key and the mapped one.
 
 | Arguments | What happens |
 | --- | --- |
@@ -143,7 +143,7 @@ import map2
 reader = map2.Reader(filter={"kind": "keyboard"}, grab_timeout=5000)
 ```
 
-`grab=False` together with `grab_immediately=True` makes no sense and raises `ValueError`.
+`grab=False` together with `grab_immediately=True` raises `ValueError`.
 
 A read-only Reader suits hotkeys that run code without changing what you type. Don't link it to a
 Writer, or every key arrives twice:
@@ -319,8 +319,8 @@ map2.wait()
 
 ## A Reader without devices
 
-`map2.Reader()` with no filter opens nothing. It is still a valid source: `reader.send()` emits a
-[key sequence](/map2/guides/keys-and-sequences/) as if a device had typed it, through everything
+`map2.Reader()` with no filter opens nothing, but you can still send from it: `reader.send()` emits
+a [key sequence](/map2/guides/keys-and-sequences/) as if a device had typed it, through everything
 linked after it.
 
 ```python

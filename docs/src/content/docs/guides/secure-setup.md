@@ -11,10 +11,10 @@ map2 needs two kinds of access:
 - **write** access to `/dev/uinput`, to create virtual devices ([Writers](/map2/reference/writer/)).
 
 Running scripts as root gives them that, but it also gives them everything else: a bug or a
-malicious script can read your files or change your system. Anything that can read input devices
-can also log every key you type, passwords included. So choose who gets that access carefully.
+malicious script can read your files or change your system. Anything that can read input devices can
+also log every key you type, passwords included.
 
-This page shows two setups. Both need root once, for the setup itself.
+Both setups on this page need root only once, to set them up.
 
 | Setup | Effort | Who can read your keystrokes |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ should list `input`). Your scripts now run without `sudo`.
 
 :::caution
 Every program running as your user can now read all input devices, including a keylogger in some
-browser extension or downloaded tool. If that matters to you, use a dedicated user instead.
+browser extension or downloaded tool. A [dedicated user](#option-2-a-dedicated-user) avoids that.
 :::
 
 ## Option 2: a dedicated user

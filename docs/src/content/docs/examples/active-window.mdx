@@ -9,7 +9,7 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/active_window.py?raw';
 
 This script prints the class and title of every window that gets the focus. When the focus moves
-to no window, it prints the window that lost it. It is the quickest way to find the class names for
+to no window, it prints the window that lost it. Use it to find the class names for
 [per-application mappings](/map2/guides/windows/).
 
 <Code code={source} lang="python" title="examples/active_window.py" />
@@ -27,5 +27,5 @@ to no window, it prints the window that lost it. It is the quickest way to find 
 
 ## Try it
 
-There is no device filter to change. Run the script and switch between windows. Use the printed
-class in a [focus callback](/map2/guides/windows/#switching-mappings-per-application).
+Run the script, switch between windows and use the printed class in a [focus
+callback](/map2/guides/windows/#switching-mappings-per-application).

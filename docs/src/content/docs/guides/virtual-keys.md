@@ -45,7 +45,7 @@ map2.wait()
   shift held, `*{&nav}h` sends shift+left. Releasing `capslock` (so `&nav`) while `h` is held
   releases `left`, but pressing or releasing shift doesn't. See
   [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-).
-- While `&nav` is held, keys without a `{&nav}…` mapping in the layer node pass through unchanged.
+- While `&nav` is held, keys without a `{&nav}` mapping in the layer node pass through unchanged.
 - Mappers that never mention `&nav` ignore it: their mappings keep working while the layer is on.
 
 :::note[Two mappers]
@@ -115,8 +115,8 @@ map2.wait()
 
 ## Virtual keys
 
-A virtual key is a key with a name you choose. It is useful to connect mappers: one mapper decides
-*when* something happens, another one decides *what* happens.
+A virtual key is a key with a name you choose. Use one to split a mapping over two mappers:
+the first decides which keys trigger it, the second what it does.
 
 ```python
 import map2
@@ -150,8 +150,6 @@ print(nav.is_held("&nav"))  # True while capslock is held
 print("&nav" in nav.modifiers)  # the same, as a set
 print(base.output_keys)  # frozenset({'&nav'}) while capslock is held
 ```
-
-Names are plain strings, so you can build them, store them or send them somewhere else.
 
 ## How other nodes treat them
 

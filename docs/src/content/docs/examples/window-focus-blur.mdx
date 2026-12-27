@@ -8,10 +8,10 @@ sidebar:
 import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/window_focus_blur.py?raw';
 
-A more detailed version of [active window](/map2/examples/active-window/). It prints class, instance
-and title on every focus change, keeps the focused window in a variable, and unsubscribes
-explicitly. It shows the full [Window](/map2/reference/window/) API. See also
-[Per-application mappings](/map2/guides/windows/).
+A more detailed version of [active window](/map2/examples/active-window/) that prints class,
+instance and title on every focus change, keeps the focused window in a variable, and unsubscribes
+explicitly. It shows the full [Window](/map2/reference/window/) API. See also [Per-application
+mappings](/map2/guides/windows/).
 
 <Code code={source} lang="python" title="examples/window_focus_blur.py" />
 
@@ -24,10 +24,10 @@ explicitly. It shows the full [Window](/map2/reference/window/) API. See also
 - `instance` is only filled on X11. On Hyprland and wlroots-based compositors it is an empty string.
 - Window callbacks run one at a time on a map2 thread, never at the same time as each other.
 - `map2.wait()` handles Ctrl+C itself and returns `"SIGINT"`, so the `except KeyboardInterrupt`
-  branch normally doesn't run. That doesn't matter: map2 removes the subscriptions at exit anyway.
+  branch normally doesn't run. map2 removes the subscriptions at exit anyway.
 
 ## Try it
 
-There is no device filter to change. Run the script and switch windows, or switch to an empty
-workspace to see a blur event. It needs Hyprland, X11 or a wlroots-style compositor such as Sway (see
-[supported desktops](/map2/guides/windows/#supported-desktops)).
+Run the script and switch windows, or switch to an empty workspace to see a blur event. It needs
+Hyprland, X11 or a wlroots-style compositor such as Sway (see [supported
+desktops](/map2/guides/windows/#supported-desktops)).

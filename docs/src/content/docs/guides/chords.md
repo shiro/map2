@@ -65,10 +65,9 @@ chords.map(["j", "k"], "{esc}")
   the modifiers you held when you pressed it. Press the modifier before the chord, not in the middle.
 - Keys that aren't part of any chord pass through without a delay.
 
-So keys used in chords reach applications up to one window late. You'll rarely notice 50 ms. But if
-you type fast, keep frequent letters out of chords: pressing k before you've let go of j can fire
-j+k. A shorter `timeout` helps with that. A longer one makes chords easier to hit and delays those
-keys more.
+So keys used in chords reach applications up to one window late. If you type fast, keep frequent
+letters out of chords: pressing k before you've let go of j can fire j+k. A shorter `timeout` helps
+with that, while a longer one makes chords easier to hit but delays those keys more.
 
 After a chord fires, its keys are "used up": their auto-repeat and release are swallowed. You must
 release a key and press it again to start a new chord.
@@ -107,8 +106,7 @@ don't run again on repeat or release.
 
 ## Combining with other mappers
 
-Put the `ChordMapper` in a chain like any other mapper. Usually it goes first, so later mappers see
-the chord's output:
+Usually the `ChordMapper` goes first in a chain, so later mappers see the chord's output:
 
 ```python
 import map2

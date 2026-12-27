@@ -124,8 +124,8 @@ Use the same layout as your desktop. Set it on the Writer too: the Writer turns 
 
 To type characters your layout doesn't have (emoji, kanji, math symbols), you need a
 [VirtualWriter](/map2/guides/writing-output/#virtualwriter-typing-any-text). It types text through
-the Wayland compositor instead of pressing keys. It only works on compositors that support the
-virtual-keyboard protocol, so this snippet isn't runnable everywhere:
+the Wayland compositor instead of pressing keys, which only works on compositors that support the
+virtual-keyboard protocol:
 
 ```py
 import map2

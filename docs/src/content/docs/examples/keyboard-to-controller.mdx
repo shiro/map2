@@ -9,9 +9,9 @@ import { Code } from '@astrojs/starlight/components';
 import source from '../../../../../examples/keyboard_to_controller.py?raw';
 
 WASD drives the left stick, IJKL the right stick, TFGH the d-pad, and other keys become gamepad
-buttons. Games see a regular controller. Space exits. It shows a Writer with
-[absolute axes](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities) and how to
-emit `{absolute ...}` events.
+buttons, so games see a regular controller. Space exits the script. It shows a Writer with [absolute
+axes](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilities) and how to emit
+`{absolute ...}` events.
 
 <Code code={source} lang="python" title="examples/keyboard_to_controller.py" />
 
@@ -28,7 +28,7 @@ emit `{absolute ...}` events.
 - `mapper.map("space", lambda key, state: map2.exit() if state == "down" else None)` ends the script.
   The callback runs on every key state, so it checks for `"down"`.
 - The keyboard is grabbed and its keys only go to the controller, so you can't type while the script
-  runs. That is why space exits.
+  runs and need a key such as space to exit.
 
 ## Try it
 

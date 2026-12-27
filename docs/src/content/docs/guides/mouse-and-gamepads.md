@@ -5,10 +5,9 @@ sidebar:
   order: 8
 ---
 
-map2 handles more than keys. Mouse buttons and gamepad buttons are keys too (`btn_left`,
-`btn_south`), so `map()` works for them. Mouse motion, scroll wheels and gamepad sticks are *axes*.
-`map_relative()` and `map_absolute()` react to them, and `{relative ...}` and `{absolute ...}` in a
-key sequence send them.
+Mouse and gamepad buttons are keys too (`btn_left`, `btn_south`), so `map()` works for them. Mouse
+motion, scroll wheels and gamepad sticks are *axes*. `map_relative()` and `map_absolute()` react to
+them, and `{relative ...}` and `{absolute ...}` in a key sequence send them.
 
 ## Buttons
 
@@ -45,7 +44,7 @@ unchanged until you set a handler:
 
 Axis names are the lowercase evdev names: `rel_x`, `rel_y`, `rel_wheel`, `rel_hwheel` for mice and
 `abs_x`, `abs_y`, `abs_rx`, `abs_ry`, `abs_z`, `abs_hat0x`, ... for gamepads. The handler's return
-value decides what happens. This works the same way as for [key callbacks](/map2/guides/callbacks/):
+value decides what happens, as for [key callbacks](/map2/guides/callbacks/):
 
 | Return | Effect |
 | --- | --- |
@@ -77,7 +76,7 @@ mapper.map_relative(on_motion)
 map2.wait()
 ```
 
-Handlers run for every event. A mouse sends hundreds per second, so keep them fast. Like key
+Handlers run for every event and a mouse sends hundreds per second, so keep them fast. Like key
 callbacks, a handler can also take fewer parameters or a `ctx` keyword.
 
 :::note
@@ -215,8 +214,8 @@ route the keys you don't map to a second Writer (see [Routing](/map2/guides/rout
 
 ## Continuous movement with a timer
 
-Holding a key should move the mouse smoothly, not at the keyboard's repeat rate. map2 has no timer
-API. Use a Python thread that sends motion while the key is held:
+To move the mouse smoothly while a key is held, and not at the keyboard's repeat rate, send the
+motion from a Python thread (map2 has no timer API):
 
 ```python
 import threading

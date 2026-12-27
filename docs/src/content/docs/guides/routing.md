@@ -148,13 +148,13 @@ map2.wait()
 ```
 
 A single mapper can't do this: its mappings match the keys you press, not the keys it emits.
-Order matters too. With the two mappers swapped, `shortcuts` would see capslock+c and not match.
+With the two mappers swapped, `shortcuts` would see capslock+c and not match.
 
 ## Cycles
 
 Links may form loops: a node can be linked back to an earlier node, or to itself. A callback may
-also send keys into its own node, or into a node that leads back to it. This is useful for feedback
-setups, but an event can then go around forever. map2 stops that with a **hop limit**.
+also send keys into its own node, or into a node that leads back to it. An event can then
+go around forever. map2 stops that with a **hop limit**.
 
 Every event counts the nodes it has passed through:
 
