@@ -153,7 +153,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
 /// Whether a `state` event's array (native-endian u32 values) contains `activated`.
 fn has_activated(raw: &[u8]) -> bool {
     let activated = zwlr_foreign_toplevel_handle_v1::State::Activated as u32;
-    raw.chunks_exact(4).any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == activated)
+    raw.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == activated)
 }
 
 impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {

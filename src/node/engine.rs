@@ -334,11 +334,7 @@ impl KeyEngine {
                     self.emitter.press(HolderId::Activation(act.id), act.key);
                     act.passed = true;
                 }
-                2 => {
-                    if act.passed {
-                        self.emitter.repeat(act.key);
-                    }
-                }
+                2 if act.passed => self.emitter.repeat(act.key),
                 _ => {}
             },
         }

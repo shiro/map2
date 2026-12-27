@@ -1,4 +1,3 @@
-use crate::key_primitives::*;
 use crate::modifier::{ModifierPattern, ModifierSet};
 use crate::*;
 
