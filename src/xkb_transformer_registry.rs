@@ -18,11 +18,24 @@ impl TransformerParams {
         options: Option<String>,
     ) -> Self {
         let default = global::DEFAULT_TRANSFORMER_PARAMS.read().unwrap();
-        let model = model.unwrap_or(default.model.clone());
-        let layout = layout.unwrap_or(default.layout.clone());
-        let variant = variant.or(default.variant.clone());
-        let options = options.or(default.options.clone());
-        Self { model, layout, variant, options }
+        default.clone().with(model, layout, variant.map(Some), options.map(Some))
+    }
+
+    /// Replaces the given parts. A variant belongs to its layout, so another layout without a variant drops it.
+    pub fn with(
+        self,
+        model: Option<String>,
+        layout: Option<String>,
+        variant: Option<Option<String>>,
+        options: Option<Option<String>>,
+    ) -> Self {
+        let same_layout = layout.as_ref().is_none_or(|l| *l == self.layout);
+        Self {
+            model: model.unwrap_or(self.model),
+            layout: layout.unwrap_or(self.layout),
+            variant: variant.unwrap_or(self.variant.filter(|_| same_layout)),
+            options: options.unwrap_or(self.options),
+        }
     }
 }
 

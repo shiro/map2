@@ -481,3 +481,17 @@ def test_version_matches_cargo_toml():
     version = re.search(r'^version = "([^"]+)"', cargo, re.M).group(1)
     assert map2.__version__ == version
     assert map2.map2.__version__ == version
+
+
+def test_another_layout_does_not_inherit_the_default_variant():
+    map2.default(layout="us", variant="dvorak")
+    w = map2.Writer()
+    w.send("s")
+    t.settle()
+    assert t.drain(w) == "semicolon"
+    w = map2.Writer(layout="fr")
+    w.send("a")
+    t.settle()
+    assert t.drain(w) == "q"
+    with pytest.raises(ValueError, match="layout 'fr', variant 'colemak'"):
+        map2.Mapper(layout="fr", variant="colemak")

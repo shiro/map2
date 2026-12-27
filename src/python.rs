@@ -145,19 +145,8 @@ fn default(options: Option<PyBound<PyDict>>) -> PyResult<()> {
     let (model, layout, variant, opts) =
         (string("model")?, string("layout")?, optional("variant")?, optional("options")?);
 
-    let mut params = global::DEFAULT_TRANSFORMER_PARAMS.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(model) = model {
-        params.model = model;
-    }
-    if let Some(layout) = layout {
-        params.layout = layout;
-    }
-    if let Some(variant) = variant {
-        params.variant = variant;
-    }
-    if let Some(opts) = opts {
-        params.options = opts;
-    }
+    let params = global::DEFAULT_TRANSFORMER_PARAMS.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let params = params.with(model, layout, variant, opts);
     // fail here rather than in every node created later
     crate::xkb_transformer_registry::XKB_TRANSFORMER_REGISTRY
         .get(&params)

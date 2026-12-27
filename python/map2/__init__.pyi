@@ -353,7 +353,7 @@ def default(
     Args:
         model: XKB model, e.g. ``"pc105"``.
         layout: XKB layout, e.g. ``"us"`` or ``"de"``.
-        variant: XKB variant, e.g. ``"dvorak"``, or None.
+        variant: XKB variant, e.g. ``"dvorak"``, or None. Setting another layout without a variant clears it.
         options: XKB options, e.g. ``"caps:escape"``, or None.
         max_hops: Loop limit (>= 1, default 64; None restores it), applied right away: an event that went
             through this many nodes (keys sent by a callback continue the count of the key that called it)

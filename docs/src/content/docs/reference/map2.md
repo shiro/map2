@@ -57,7 +57,7 @@ already exist keep their layout.
 
 - `model`: XKB model, e.g. `"pc105"`.
 - `layout`: XKB layout, e.g. `"us"` or `"de"`.
-- `variant`: XKB variant, e.g. `"dvorak"`, or `None`.
+- `variant`: XKB variant, e.g. `"dvorak"`, or `None`. Setting another `layout` without a variant clears it.
 - `options`: XKB options, e.g. `"caps:escape"`, or `None`.
 
 **Loop limits**, applied right away to every node. See [Cycles](/map2/guides/routing/#cycles).

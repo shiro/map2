@@ -104,6 +104,8 @@ the click.
   dropped them.
 - `python -m map2 monitor` prints the yen key of Japanese keyboards as `yen`. The backslash it showed maps
   another key.
+- `layout=` on a node or in `map2.default()` no longer inherits the `variant` of the default layout, and a
+  layout that can't be loaded is reported with its variant.
 
 ## [3.0.0] - 2026-12-25
 

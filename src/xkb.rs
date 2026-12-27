@@ -67,7 +67,10 @@ impl XKBTransformer {
             options,
             xkb::COMPILE_NO_FLAGS,
         )
-        .ok_or_else(|| anyhow!("failed to initialize XKB keyboard (layout '{layout}')"))?;
+        .ok_or_else(|| {
+            let variant = variant.map(|v| format!(", variant '{v}'")).unwrap_or_default();
+            anyhow!("failed to initialize XKB keyboard (layout '{layout}'{variant})")
+        })?;
 
         let mut utf_to_raw_map: HashMap<Keysym, (EV_KEY, ModifierSet)> = HashMap::new();
         let mut raw_to_utf_map: HashMap<(EV_KEY, ModifierSet), char> = HashMap::new();
