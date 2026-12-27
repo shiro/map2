@@ -73,6 +73,8 @@ the click.
   the left key.
 - `Device.send()` on a Reader's device uses the Reader's layout. With `Reader(layout="de")`, `send("z")`
   typed y.
+- `map2.testing.settle()` waits for keys sent with `Device.send()`. A test could read the Writer before they
+  arrived.
 
 ## [3.0.0] - 2026-12-25
 

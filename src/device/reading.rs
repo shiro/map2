@@ -284,8 +284,8 @@ enum DevCtl {
         release: bool,
         reply: Reply,
     },
-    /// events with the hop count they start at
-    Inject(Vec<EvdevInputEvent>, crate::hops::Hop),
+    /// Events with the hop count they start at. The token keeps `map2.testing.settle()` waiting until they are forwarded.
+    Inject(Vec<EvdevInputEvent>, crate::hops::Hop, crate::testing::Token),
 }
 
 /// State of one device connection, shared by its read task and its Python `Device` object.
@@ -502,7 +502,8 @@ impl DeviceShared {
 
     /// Injects events as if the device sent them.
     pub fn inject(&self, events: Vec<EvdevInputEvent>, hop: crate::hops::Hop) -> PyResult<()> {
-        let sent = lock(&self.ctl).as_ref().map(|c| c.send(DevCtl::Inject(events, hop)).is_ok()).unwrap_or(false);
+        let msg = DevCtl::Inject(events, hop, crate::testing::Token::new());
+        let sent = lock(&self.ctl).as_ref().map(|c| c.send(msg).is_ok()).unwrap_or(false);
         if sent { Ok(()) } else { Err(self.not_connected()) }
     }
 
@@ -607,7 +608,7 @@ pub fn spawn_device_task(
         let mut gate_rx = gate_rx;
         let gate_timeout = tokio::time::sleep(timeouts.on_connect);
         tokio::pin!(gate_timeout);
-        let mut queued_inject: Vec<(EvdevInputEvent, crate::hops::Hop)> = Vec::new();
+        let mut queued_inject: Vec<(Vec<EvdevInputEvent>, crate::hops::Hop, crate::testing::Token)> = Vec::new();
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
         let mut idle_deadline = tokio::time::Instant::now() + timeouts.grab;
@@ -639,14 +640,12 @@ pub fn spawn_device_task(
                         }
                         gated = false;
                         idle_deadline = tokio::time::Instant::now() + timeouts.grab;
-                        for (ev, hop) in std::mem::take(&mut queued_inject) {
-                            if tracker.filter(&ev) {
-                                shared.emit_hop(ev, hop);
-                            }
+                        for (events, hop, _token) in std::mem::take(&mut queued_inject) {
+                            shared.forward(&mut tracker, events, Some("Device.send()"), hop);
                         }
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events, hop))) if gated => {
-                        queued_inject.extend(events.into_iter().map(|ev| (ev, hop)))
+                    Step::Ctl(Some(DevCtl::Inject(events, hop, token))) if gated => {
+                        queued_inject.push((events, hop, token))
                     }
                     Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
                     Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
@@ -683,7 +682,7 @@ pub fn spawn_device_task(
                         }
                         reply.send(&info, res);
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events, hop))) => {
+                    Step::Ctl(Some(DevCtl::Inject(events, hop, _token))) => {
                         shared.forward(&mut tracker, events, Some("Device.send()"), hop)
                     }
                     Step::IdleDeadline => {

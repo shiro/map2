@@ -620,3 +620,11 @@ def test_close_takes_a_timeout(kbd):
     dev = map2.Device.open(kbd.path)
     dev.close(timeout=500)
     assert not dev.connected
+
+
+def test_settle_waits_for_device_send(kbd):
+    r, w = read_chain(filter=kbd.path)
+    for _ in range(50):
+        r.devices[0].send("a")
+        t.settle()
+        assert t.drain(w) == "a"
