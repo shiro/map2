@@ -237,8 +237,8 @@ map2.link([reader, hyper, writer])
 def fallback(key, state):
     if state != "down":
         return None  # drop repeats and releases
-    # key is "a", "[" or a name such as "f1"; names need braces in a sequence
-    k = key if len(key) == 1 else "{" + key + "}"
+    # names such as "f1" need braces in a sequence, "\\" types any character as it is
+    k = "\\" + key if len(key) == 1 else "{" + key + "}"
     return "{alt down}{meta down}{shift down}" + k + "{alt up}{meta up}{shift up}"
 
 hyper.map_fallback(fallback)
@@ -246,9 +246,8 @@ hyper.map_fallback(fallback)
 map2.wait()
 ```
 
-The handler gets the key's name: the character for keys that type one (`"a"`, `"["`), otherwise the
-key name (`"f1"`, `"space"`). In a key sequence, a name like `space` would be typed letter by letter,
-so wrap it in braces before you emit it.
+The handler gets the character for keys that type one (`"a"`, `"["`), otherwise the key name (`"f1"`,
+`"space"`).
 
 Explicit mappings take priority over the fallback. If you only want the trigger to act as one
 modifier (ctrl+key), use [`hold=`](#dual-role-keys-tap-for-one-key-hold-for-another) instead: it also

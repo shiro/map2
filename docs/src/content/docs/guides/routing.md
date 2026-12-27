@@ -47,7 +47,7 @@ at a time:
 
 `map2.link()` and `map2.unlink()` raise `TypeError` for a node in the wrong position (a Writer as a
 source, a Reader as a destination); a Writer has no `link_to()` method and a Reader no
-`link_from()`. Linking twice is harmless.
+`link_from()`. Linking twice is harmless. Removing a link releases the keys held through it.
 
 `insert_after()` and `insert_before()` add a layer to a running graph without knowing its
 neighbours:

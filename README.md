@@ -92,6 +92,7 @@ To build from source, make sure Python and Rust are installed.
 # create a python virtual environment
 python -m venv .env
 source .env/bin/activate
+pip install maturin
 
 # build the library
 maturin develop

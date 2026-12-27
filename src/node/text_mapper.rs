@@ -47,7 +47,8 @@ pub type TextMapperLink = NodeShared<TextTable>;
 
 /// Hotstrings: when the typed text ends with a mapped string, it is erased with backspaces and replaced by the
 /// mapping (a key sequence) or a callback `callback(text, "down")` runs. All input passes through unchanged.
-/// Typing with ctrl/alt/meta held, Delete, Enter, Escape, Tab, navigation keys and mouse buttons reset the buffer.
+/// Typing with ctrl, left alt or meta held, Delete, Enter, Escape, Tab, navigation keys and mouse buttons reset the
+/// buffer.
 ///
 /// `TextMapper(*, name=None, model=None, layout=None, variant=None, options=None, callback_delay=10)`; the
 /// layout decides which characters keys type. A hotstring callback runs `callback_delay` per erased character

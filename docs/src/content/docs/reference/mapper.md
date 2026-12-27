@@ -414,8 +414,7 @@ mapper.map("j", on_j)
 
 Releases every key this node holds downstream, and clears the text buffer, the pending chord and the
 pending tap. Keys currently held on the input are ignored until they are pressed again. Mappings are
-kept (see [`clear_mappings()`](#clear_mappings)). Doesn't wait when called from this node's own
-callback. [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every node.
+kept (see [`clear_mappings()`](#clear_mappings)). [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every node.
 
 Returns `None`. In a callback the reset is queued in order and the call returns at once.
 

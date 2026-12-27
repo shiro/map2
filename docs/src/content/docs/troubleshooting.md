@@ -60,8 +60,10 @@ The script runs without errors but your mappings have no effect:
   `map2.link([reader, mapper, writer])`. Check `reader.next` and `mapper.next`.
 - **Wrong device.** Print `reader.devices`: is your keyboard in it? Laptops often have an internal
   keyboard and external ones.
-- **Not grabbed yet.** The grab waits until no key is held on the device (at most 2000 ms, see `grab_timeout`).
-  `reader.devices[0].grabbed` tells you whether it happened.
+- **Another program grabbed the device**, a second map2 script for example. It then gets all the
+  events. Creating the Reader raises `map2.DeviceBusy`, or map2 logs a warning if the grab came later.
+- **Not grabbed yet.** The grab waits until no key is held on the device (at most 2000 ms, see
+  `grab_timeout`). `reader.devices[0].grabbed` tells you whether it happened.
 - **Mapping doesn't match.** Matching is exact: `map("a", ...)` doesn't fire while shift is held,
   use `map("+a", ...)` for that. A callback that returns `None` drops the key.
 - **The script ended.** Without `map2.wait()` at the end, the script exits and map2 cleans up.
@@ -136,34 +138,14 @@ configured logging, `map2.trace()` adds a handler that prints them to stderr; wi
 differently from the actual flow, and lines are written a moment after the event. While the trace is
 off, the only cost is one flag check per event.
 
-In tests, collect the lines with `map2.testing.capture_trace()` (or pytest's `caplog`). Like the
-[testing guide](/map2/guides/testing/), this example is a test body that runs inside a testing
-session:
-
-```python
-import map2
-from map2 import testing as t
-
-reader, mapper, writer = map2.Reader(), map2.Mapper(name="nav"), map2.Writer()
-map2.link([reader, mapper, writer])
-mapper.map("a", "b")
-
-with t.capture_trace(nodes=["nav"]) as lines:
-    t.push(reader, "+a")
-    t.settle()
-
-assert lines == ['[Mapper \'nav\'] +a => +b  (mapping "a": hold b)']
-```
+In tests, collect the lines with [`capture_trace()`](/map2/reference/testing/#capture_trace-nodesnone).
 
 ## Keys are typed twice
 
-You see both the original and the mapped key. The reader isn't grabbing the device, so your desktop
-still gets the original events while the writer adds the mapped ones. There are two causes:
-
-- **The Reader has `grab=False`.** Remove it, the default is `True`.
-- **Something else grabbed the device first**, such as another program, a second map2 script or
-  another `Reader`. Creating the Reader then raises `map2.DeviceBusy`. If the grab had to wait for
-  held keys, map2 logs a warning instead and keeps trying. Stop the other program.
+- **The original and the mapped key:** the Reader has `grab=False`, so your desktop still gets the
+  original events. Remove it, the default is `True`.
+- **The same key twice:** the events reach two Writers, see
+  [Fan-in and fan-out](/map2/guides/routing/#fan-in-and-fan-out).
 
 ## A key is stuck
 
