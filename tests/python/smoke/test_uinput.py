@@ -85,6 +85,19 @@ def test_end_to_end_grab_and_mapping():
     assert ("a", "down") not in rec.events
 
 
+def test_broad_filter_skips_own_writers():
+    out = unique("own")
+    w = map2.Writer(device_name=out)  # udev calls it a keyboard
+    wait_for(lambda: map2.list_devices({"name": out, "kind": "keyboard"}), "the Writer's device")
+    r = map2.Reader(filter={"kind": "keyboard"}, grab=False)
+    later = unique("own later")
+    w2 = map2.Writer(device_name=later)
+    named = map2.Reader(filter={"name": later}, grab=False)
+    wait_for(lambda: named.devices, "the reader that asks for the Writer by name")
+    assert not {out, later} & {d.name for d in r.devices}
+    del w, w2
+
+
 def test_second_exclusive_grab_is_device_busy():
     name = unique("busy")
     src = map2.Writer(device_name=name, capabilities={"keys": True})

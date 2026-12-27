@@ -301,18 +301,13 @@ pub fn call_on_disconnect(py: Python, device: &Py<DevicePy>) {
     }
 }
 
-fn devices_matching(py: Python, filter: Option<&DeviceFilter>) -> PyResult<Vec<DeviceInfo>> {
+fn devices_matching(py: Python, matches: impl Fn(&DeviceInfo) -> bool + Send) -> PyResult<Vec<DeviceInfo>> {
     if crate::testing::memory_backend() && !backend::has_custom_input_backend() {
         return Ok(vec![]);
     }
     let backend = backend::input_backend();
-    let all = py
-        .allow_threads(|| backend.list())
-        .map_err(|err| crate::error::backend_unavailable(format!("cannot list input devices: {err:#}")))?;
-    Ok(match filter {
-        None => all,
-        Some(f) => py.allow_threads(|| all.into_iter().filter(|i| f.is_match(i)).collect()),
-    })
+    py.allow_threads(|| Ok(backend.list()?.into_iter().filter(matches).collect()))
+        .map_err(|err: anyhow::Error| crate::error::backend_unavailable(format!("cannot list input devices: {err:#}")))
 }
 
 fn filter_arg(
@@ -342,7 +337,8 @@ fn filter_arg(
 #[pyo3(signature = (filter=None))]
 pub fn list_devices(py: Python, filter: Option<Bound<PyAny>>) -> PyResult<Vec<PyObject>> {
     let filter = filter.filter(|f| !f.is_none()).map(|f| matcher::parse_device_filter(&f)).transpose()?;
-    devices_matching(py, filter.as_ref())?.into_iter().map(|info| DeviceInfoPy::new_py(py, info)).collect()
+    let found = devices_matching(py, |info| filter.as_ref().is_none_or(|f| f.is_match(info)))?;
+    found.into_iter().map(|info| DeviceInfoPy::new_py(py, info)).collect()
 }
 
 #[pymethods]
@@ -423,7 +419,7 @@ impl DevicePy {
         let Some(filter) = filter else {
             return Err(PyTypeError::new_err("Device.open() needs a filter, e.g. Device.open(\"/dev/input/event3\")"));
         };
-        let mut found = devices_matching(py, Some(&filter))?;
+        let mut found = devices_matching(py, |info| filter.is_match_for_reading(info))?;
         let info = match found.len() {
             0 => {
                 return Err(device_err(Map2Exc::DeviceNotFound, "no input device matches the filter", None, None));

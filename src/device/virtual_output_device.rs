@@ -5,11 +5,14 @@ use std::io;
 use evdev_rs::{UInputDevice, UninitDevice};
 
 use crate::device::backend::{OutputBackend, OutputDevice};
+use crate::device::own_writers;
 use crate::device::virt_device::{self, DeviceCapabilities};
 use crate::*;
 
 pub struct VirtualOutputDevice {
+    // dropped first: the device is gone before its registration
     output_device: UInputDevice,
+    _registration: Option<own_writers::Registration>,
 }
 
 impl OutputDevice for VirtualOutputDevice {
@@ -48,15 +51,20 @@ pub fn init_virtual_output_device(init_policy: &DeviceInitPolicy) -> Result<Virt
         }
     }
 
-    // keep the io::Error as the root cause: it decides the map2.DeviceError subclass
-    let output_device = UInputDevice::create_from_device(&new_device).map_err(|err| {
-        let msg = if err.kind() == io::ErrorKind::NotFound {
-            "failed to create a virtual device: /dev/uinput is missing (load the module: `modprobe uinput`)"
-        } else {
-            "failed to create a virtual device through /dev/uinput"
-        };
-        anyhow::Error::new(err).context(msg)
+    let cloned_name = matches!(init_policy, DeviceInitPolicy::CloneExistingDevice { name: None, .. });
+    let (output_device, _registration) = own_writers::register(cloned_name, || {
+        // keep the io::Error as the root cause: it decides the map2.DeviceError subclass
+        let device = UInputDevice::create_from_device(&new_device).map_err(|err| {
+            let msg = if err.kind() == io::ErrorKind::NotFound {
+                "failed to create a virtual device: /dev/uinput is missing (load the module: `modprobe uinput`)"
+            } else {
+                "failed to create a virtual device through /dev/uinput"
+            };
+            anyhow::Error::new(err).context(msg)
+        })?;
+        let sys_path = device.syspath().map(std::path::PathBuf::from);
+        Ok((device, sys_path))
     })?;
 
-    Ok(VirtualOutputDevice { output_device })
+    Ok(VirtualOutputDevice { output_device, _registration })
 }

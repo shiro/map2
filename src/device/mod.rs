@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod device_logging;
 pub mod matcher;
+pub mod own_writers;
 pub mod py;
 pub mod reading;
 pub mod sources;

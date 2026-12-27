@@ -94,6 +94,9 @@ either = map2.Reader(filter=[re.compile("My Keyboard"), {"kind": "mouse"}], grab
 
 (The extra readers use `grab=False` because only one program can [grab](#grab) a device.)
 
+A Reader skips the virtual devices of your own Writers, unless the filter gives the exact `path` or `name` of
+one. A `name` that `clone_from=` copied doesn't count.
+
 ### Dict keys
 
 | Key | Value | Matches |

@@ -306,7 +306,7 @@ fn control_loop(
                     if close_ack.is_some() || lock(&inner.devices).contains_key(&info.sys_path) {
                         break 'msg;
                     }
-                    if !filter.is_match(&info) {
+                    if !filter.is_match_for_reading(&info) {
                         break 'msg;
                     }
                     // udev can report a device twice (listed and as an event)

@@ -19,6 +19,7 @@ use pyo3::types::PyList;
 
 use crate::conversions::{get_py_type, suggest};
 use crate::device::backend::{DEVICE_KINDS, DeviceInfo};
+use crate::device::own_writers;
 use crate::device::virtual_input_device::canonicalize_device_path;
 use crate::python::*;
 use crate::python_util::PyRegex;
@@ -192,8 +193,6 @@ pub enum DeviceFilter {
     Callable(Py<PyAny>),
     /// Matches if any matches (a list in `filter=`).
     Any(Vec<DeviceFilter>),
-    /// Matches if all match.
-    All(Vec<DeviceFilter>),
 }
 
 impl DeviceFilter {
@@ -215,7 +214,29 @@ impl DeviceFilter {
                 }
             }),
             DeviceFilter::Any(filters) => filters.iter().any(|f| f.is_match(info)),
-            DeviceFilter::All(filters) => filters.iter().all(|f| f.is_match(info)),
+        }
+    }
+}
+
+impl DeviceFilter {
+    /// [`Self::is_match`] for opening a device: skips the devices of this process's own Writers, unless the filter
+    /// names one with its exact path or the exact `device_name` that the script gave it.
+    pub fn is_match_for_reading(&self, info: &DeviceInfo) -> bool {
+        match own_writers::find(&info.sys_path) {
+            None => self.is_match(info),
+            Some(cloned_name) => self.names_writer(info, cloned_name),
+        }
+    }
+
+    fn names_writer(&self, info: &DeviceInfo, cloned_name: bool) -> bool {
+        match self {
+            DeviceFilter::Matcher(m) => {
+                let by_path = matches!(m.path, Some(MatcherValue::Str(_)));
+                let by_name = matches!(m.name, Some(MatcherValue::Str(_))) && !cloned_name;
+                (by_path || by_name) && m.is_match(info)
+            }
+            DeviceFilter::Callable(_) => false,
+            DeviceFilter::Any(filters) => filters.iter().any(|f| f.names_writer(info, cloned_name)),
         }
     }
 }
@@ -275,6 +296,38 @@ mod tests {
         props.insert("PRODUCT".into(), "3/5ac/24f/111".into());
         props.insert("ID_INPUT_KEYBOARD".into(), "1".into());
         DeviceInfo::from_properties("/dev/input/event3".into(), "/sys/x/event3".into(), props)
+    }
+
+    #[test]
+    fn own_writers_are_read_only_when_named() {
+        let filter = |path: Option<&str>, name: Option<&str>, kind: Option<&str>| {
+            let str = |v: &str| MatcherValue::Str(v.into());
+            DeviceFilter::Matcher(DeviceMatcher {
+                path: path.map(str),
+                name: name.map(str),
+                kind: kind.map(|k| k.into()),
+                ..Default::default()
+            })
+        };
+        let i = info();
+        let by_kind = filter(None, None, Some("keyboard"));
+        let by_name = filter(None, Some("Keychron K2"), None);
+        let by_path = filter(Some("/dev/input/event3"), None, None);
+        assert!(by_kind.is_match_for_reading(&i) && by_name.is_match_for_reading(&i));
+
+        let writer = |cloned| own_writers::register(cloned, || Ok(((), Some("/sys/x".into())))).unwrap().1;
+        let named = writer(false);
+        assert!(!by_kind.is_match_for_reading(&i));
+        assert!(by_name.is_match_for_reading(&i) && by_path.is_match_for_reading(&i));
+        assert!(!filter(Some("/dev/input/event4"), None, None).is_match_for_reading(&i));
+        drop(named);
+        assert!(by_kind.is_match_for_reading(&i));
+
+        // clone_from= copies the name, so the filter for the real device matches the Writer too
+        let _cloned = writer(true);
+        assert!(!by_name.is_match_for_reading(&i));
+        assert!(by_path.is_match_for_reading(&i));
+        assert!(DeviceFilter::Any(vec![by_kind, by_path]).is_match_for_reading(&i));
     }
 
     #[test]

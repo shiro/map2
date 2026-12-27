@@ -80,6 +80,9 @@ the click.
 - A Reader keeps trying to open a matching device that is busy or not permitted yet. It gave up after the
   first try until the device was plugged in again. When no matching device can be opened, the constructor
   still raises.
+- A Reader or `Device.open()` with a broad filter such as `{"kind": "keyboard"}` no longer opens the virtual
+  devices of the script's own Writers. Grabbing one took the output away from the desktop and fed it back
+  into the script. Give the exact `path` or `name` of such a device to read it.
 
 ## [3.0.0] - 2026-12-25
 
