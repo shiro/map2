@@ -20,8 +20,8 @@ under X11, Wayland and on the console alike.
    ```bash
    pip install map2
    ```
-   Works globally or in a virtual environment. Wheels contain the compiled Rust core, no Rust
-   toolchain needed.
+   Many distributions only allow this in a virtual environment (`python -m venv .env`, then
+   `source .env/bin/activate`). Wheels contain the compiled Rust core, no Rust toolchain needed.
    </TabItem>
    <TabItem label="AUR">
    On Arch Linux and derivatives, install the `python-map2` package from the AUR with your AUR
@@ -70,11 +70,11 @@ under X11, Wayland and on the console alike.
 3. Check that map2 can see your devices.
 
    ```bash
-   python -c "import map2; print(map2.list_devices())"
+   python -m map2 devices
    ```
 
-   You should see a list of `DeviceInfo(...)` entries (`python -m map2 devices` prints the same as a
-   table). Listing doesn't open the devices, so it works without permissions too. To check the permissions themselves:
+   You should see a table of your input devices. Listing doesn't open them, so it works without
+   permissions too. To check the permissions themselves:
 
    ```bash
    groups                                  # should include "input"
@@ -86,7 +86,7 @@ under X11, Wayland and on the console alike.
 
 4. Find the device you want to remap.
 
-   `list_devices()` takes the same `filter` as `Reader`, so you can narrow the list down:
+   In Python, `map2.list_devices()` gives you the same list. It takes the same `filter` as `Reader`:
 
    ```python
    import map2

@@ -33,6 +33,5 @@ emit `{absolute ...}` events.
 ## Try it
 
 Replace `"/dev/input/by-id/example-keyboard"` with your keyboard. Find it with
-`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[Choosing devices](/map2/guides/devices/)). Check the virtual controller with a gamepad tester such as
-`evtest` or `jstest-gtk`, or in Steam's controller settings.
+`python -m map2 devices` (see [Choosing devices](/map2/guides/devices/)). Check the virtual controller with a
+gamepad tester such as `evtest` or `jstest-gtk`, or in Steam's controller settings.

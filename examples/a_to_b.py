@@ -1,8 +1,7 @@
 """
 Maps the 'a' key to 'b', and meta+q to t, on one keyboard.
 
-Find your keyboard with `python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` and put
-its path (or `{"name": ...}`) in the filter below.
+Find your keyboard with `python -m map2 devices` and put its path (or `{"name": ...}`) in the filter below.
 """
 import map2
 

@@ -29,8 +29,7 @@ function that counts how often you typed it. It shows the
 
 ## Try it
 
-Replace `"/dev/input/by-id/example"` with your keyboard. Find it with
-`python -c "import map2; print(map2.list_devices({'kind': 'keyboard'}))"` (see
-[Choosing devices](/map2/guides/devices/)). Open a text editor and type "hello". If your desktop doesn't use
-a US layout, call `map2.default(layout="...")` before creating the nodes (see
-[keyboard layouts](/map2/guides/text-mapping/#keyboard-layouts-and-non-ascii-text)).
+Replace `"/dev/input/by-id/example"` with your keyboard. Find it with `python -m map2 devices` (see
+[Choosing devices](/map2/guides/devices/)). Open a text editor and type "hello". If your desktop
+doesn't use a US layout, call `map2.default(layout="...")` before creating the nodes (see [keyboard
+layouts](/map2/guides/text-mapping/#keyboard-layouts-and-non-ascii-text)).

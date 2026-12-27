@@ -11,8 +11,8 @@ plugged in later, and passes their events to the nodes it is linked to. The devi
 sees what map2 sends through a [Writer](/map2/reference/writer/). See
 [Choosing devices](/map2/guides/devices/) for filters and grabbing.
 
-In the examples, replace the filter with one that matches your own device (`print(map2.list_devices())`
-shows them).
+In the examples, replace the filter with one that matches your own device (`python -m map2 devices`
+lists them).
 
 ```python
 import re
