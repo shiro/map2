@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::Duration;
 
 use crate::platform::{Platform, get_platform};
 use crate::python::*;
@@ -49,6 +50,66 @@ pub struct WindowBackendHandle {
 impl WindowBackendHandle {
     pub fn new(guard: impl Send + Sync + 'static) -> Self {
         WindowBackendHandle { _guard: Box::new(guard) }
+    }
+}
+
+/// Tells a backend thread to end when dropped.
+pub struct Stop {
+    stopped: std::sync::atomic::AtomicBool,
+    pub wake: crate::platform::EventFd,
+}
+
+impl Stop {
+    pub fn new() -> PyResult<Arc<Self>> {
+        let wake =
+            crate::platform::EventFd::new().map_err(|err| PyRuntimeError::new_err(format!("eventfd failed: {err}")))?;
+        Ok(Arc::new(Stop { stopped: Default::default(), wake }))
+    }
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// The [`WindowBackendHandle`] guard of a [`Stop`].
+pub struct StopOnDrop(pub Arc<Stop>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.wake.signal();
+    }
+}
+
+/// Reports windows over `connection` with `run` until stopped. When the connection is lost (the display server went
+/// away), no window is active; tries to connect again until that works.
+pub fn run_connected<C>(
+    what: &str,
+    stop: &Stop,
+    sink: &WindowEventSink,
+    mut connection: C,
+    connect: impl Fn() -> anyhow::Result<C>,
+    run: impl Fn(C) -> anyhow::Result<()>,
+) {
+    const MAX_DELAY: Duration = Duration::from_secs(5);
+    loop {
+        let res = run(connection);
+        if stop.stopped() {
+            return;
+        }
+        let why = res.err().map(|err| format!(": {err}")).unwrap_or_default();
+        crate::logging::warn(format!("map2.Window lost the {what} connection, trying to reconnect{why}"));
+        sink(None);
+        let mut delay = Duration::from_millis(100);
+        connection = loop {
+            stop.wake.wait(delay);
+            if stop.stopped() {
+                return;
+            }
+            match connect() {
+                Ok(c) => break c,
+                Err(_) => delay = (delay * 2).min(MAX_DELAY),
+            }
+        };
     }
 }
 

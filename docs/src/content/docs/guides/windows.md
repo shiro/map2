@@ -63,7 +63,7 @@ map2.wait()
 
 `on(event, callback)` registers `callback(info)` and returns a subscription:
 
-- `"focus"`: a window got the focus. A new focus callback is also called **right away** with the
+- `"focus"`: a window got the focus, or the focused one changed its title. A new focus callback is also called **right away** with the
   current window, so you don't need special code for the window that is focused when the script
   starts.
 - `"blur"`: the focus moved to no window, e.g. you closed the last window on a workspace. The

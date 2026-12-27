@@ -1671,7 +1671,7 @@ class Window:
     def on(self, event: Literal["focus", "blur"], callback: Callable[[WindowInfo], object]) -> _WindowSubscription:
         """Calls ``callback(window)`` on ``"focus"`` or ``"blur"``.
 
-        ``"focus"``: a window got focus (also called right away with the current window).
+        ``"focus"``: a window got focus or changed its title (also called right away with the current window).
         ``"blur"``: focus moved to no window (called with the window that lost focus). ``window`` is
         a dict with ``class``, ``instance`` and ``title``.
 

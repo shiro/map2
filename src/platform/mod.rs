@@ -74,6 +74,11 @@ impl EventFd {
         self.0.as_raw_fd()
     }
 
+    /// Waits at most `timeout` for a signal.
+    pub fn wait(&self, timeout: std::time::Duration) {
+        let mut fd = libc::pollfd { fd: self.raw(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) };
+    }
     pub fn signal(&self) {
         let one: u64 = 1;
         unsafe {

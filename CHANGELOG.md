@@ -97,6 +97,9 @@ the click.
   error, Ctrl+C no longer did anything.
 - `VirtualWriter.send()` types every code point. Flags, joined emoji and combining accents lost all but
   their first one.
+- `map2.Window` connects again when the X11 or Wayland display server goes away and comes back; it stopped
+  for good. Until then no window counts as focused, on Hyprland too.
+- On X11, `map2.Window` notices when the focused window changes its title, as on the other desktops.
 
 ## [3.0.0] - 2026-12-25
 

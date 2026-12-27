@@ -2,15 +2,16 @@
 //! (`.socket2.sock`) on a dedicated thread, and asks the request socket (`.socket.sock`) for the
 //! active window at start.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::python::*;
-use crate::window::window_base::{ActiveWindowInfo, WindowBackend, WindowBackendHandle, WindowEventSink};
+use crate::window::window_base::{
+    ActiveWindowInfo, Stop, StopOnDrop, WindowBackend, WindowBackendHandle, WindowEventSink, run_connected,
+};
 
 pub struct HyprlandBackend;
 
@@ -52,77 +53,55 @@ fn query_active_window() -> anyhow::Result<Option<ActiveWindowInfo>> {
     Ok(Some(ActiveWindowInfo { class: class.to_string(), instance: String::new(), title: title.to_string() }))
 }
 
-struct Stop {
-    stop: Arc<AtomicBool>,
-    stream: Arc<Mutex<Option<UnixStream>>>,
+fn connect() -> anyhow::Result<UnixStream> {
+    let path =
+        socket_path(".socket2.sock").ok_or_else(|| anyhow::anyhow!("event socket not found in {:?}", socket_dirs()))?;
+    Ok(UnixStream::connect(path)?)
 }
 
-impl Drop for Stop {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // unblocks the reader thread's read()
-        if let Some(s) = self.stream.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+/// Reports the active window at the start and on every event until stopped. An error means the connection is lost.
+fn run(mut stream: UnixStream, sink: &WindowEventSink, stop: &Stop) -> anyhow::Result<()> {
+    match query_active_window() {
+        Ok(info) => sink(info),
+        Err(err) => crate::logging::warn(format!("could not query the active Hyprland window: {err}")),
+    }
+    let mut buffer = vec![];
+    while !stop.stopped() {
+        let mut fds = [
+            libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: stop.wake.raw(), events: libc::POLLIN, revents: 0 },
+        ];
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        if fds[0].revents == 0 {
+            continue;
+        }
+        let mut chunk = [0; 4096];
+        match stream.read(&mut chunk)? {
+            0 => return Err(anyhow::anyhow!("Hyprland closed the event socket")),
+            n => buffer.extend_from_slice(&chunk[..n]),
+        }
+        while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            if let Some(info) = parse_event(String::from_utf8_lossy(&line[..end]).as_ref()) {
+                sink(info);
+            }
         }
     }
+    Ok(())
 }
 
 impl WindowBackend for HyprlandBackend {
     fn start(&self, sink: WindowEventSink) -> PyResult<WindowBackendHandle> {
-        let connect = || -> std::io::Result<UnixStream> {
-            let path = socket_path(".socket2.sock").ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("event socket not found in {:?}", socket_dirs()),
-                )
-            })?;
-            UnixStream::connect(path)
-        };
-        let first = connect().map_err(|err| {
+        let stream = connect().map_err(|err| {
             crate::error::backend_unavailable(format!("cannot connect to Hyprland for map2.Window: {err}"))
         })?;
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let current: Arc<Mutex<Option<UnixStream>>> = Arc::new(Mutex::new(first.try_clone().ok()));
-        let (thread_stop, thread_current) = (stop.clone(), current.clone());
-
+        let stop = Stop::new()?;
+        let guard = StopOnDrop(stop.clone());
         crate::user_code::spawn_map2_thread("map2-hyprland", move || {
-            match query_active_window() {
-                Ok(info) => sink(info),
-                Err(err) => crate::logging::warn(format!("could not query the active Hyprland window: {err}")),
-            }
-            let mut stream = Some(first);
-            let mut backoff = Duration::from_millis(100);
-            while !thread_stop.load(Ordering::SeqCst) {
-                let s = match stream.take() {
-                    Some(s) => s,
-                    None => match connect() {
-                        Ok(s) => {
-                            *thread_current.lock().unwrap_or_else(|e| e.into_inner()) = s.try_clone().ok();
-                            backoff = Duration::from_millis(100);
-                            s
-                        }
-                        Err(_) => {
-                            std::thread::sleep(backoff);
-                            backoff = (backoff * 2).min(Duration::from_secs(5));
-                            continue;
-                        }
-                    },
-                };
-                if thread_stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                for line in BufReader::new(s).lines() {
-                    let Ok(line) = line else { break };
-                    if let Some(info) = parse_event(&line) {
-                        sink(info);
-                    }
-                }
-            }
+            run_connected("Hyprland", &stop, &sink, stream, connect, |stream| run(stream, &sink, &stop))
         })
         .map_err(|err| PyRuntimeError::new_err(format!("failed to start Hyprland thread: {err}")))?;
-
-        Ok(WindowBackendHandle::new(Stop { stop, stream: current }))
+        Ok(WindowBackendHandle::new(guard))
     }
 }
 

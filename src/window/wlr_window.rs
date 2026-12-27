@@ -8,9 +8,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
+use anyhow::anyhow;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
@@ -21,9 +20,10 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
     self, ZwlrForeignToplevelManagerV1,
 };
 
-use crate::platform::EventFd;
 use crate::python::*;
-use crate::window::window_base::{ActiveWindowInfo, WindowBackend, WindowBackendHandle, WindowEventSink};
+use crate::window::window_base::{
+    ActiveWindowInfo, Stop, StopOnDrop, WindowBackend, WindowBackendHandle, WindowEventSink, run_connected,
+};
 
 pub struct WlrBackend;
 
@@ -181,121 +181,89 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
     }
 }
 
-struct Stop {
-    stop: Arc<AtomicBool>,
-    wake: Arc<EventFd>,
-}
-
-impl Drop for Stop {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.wake.signal();
-    }
-}
-
 const NEEDS: &str = "map2.Window on Wayland needs Hyprland or a compositor with the \
                      wlr-foreign-toplevel-management protocol (e.g. Sway, river, Wayfire, labwc, niri)";
 
-/// Reads and dispatches Wayland events until stopped, the compositor goes away or stops sending
-/// toplevel events. Reports the active window after each batch of events if it changed.
-fn run(
+struct Wlr {
     conn: Connection,
-    mut queue: EventQueue<State>,
-    mut state: State,
-    mut last: Option<ActiveWindowInfo>,
-    sink: WindowEventSink,
-    stop: Arc<AtomicBool>,
-    wake: Arc<EventFd>,
-) {
-    let lost = |err: &dyn std::fmt::Display| {
-        crate::logging::warn(format!("Wayland connection lost, map2.Window stops: {err}"));
-    };
-    while !stop.load(Ordering::SeqCst) {
-        if let Err(err) = queue.dispatch_pending(&mut state) {
-            lost(&err);
-            return;
-        }
-        let active = state.tracker.active();
-        if active != last {
-            last = active.clone();
-            sink(active);
-        }
-        if state.finished {
-            crate::logging::warn("the compositor stopped sending toplevel events, map2.Window stops");
-            return;
-        }
-        if let Err(err) = conn.flush() {
-            lost(&err);
-            return;
-        }
-        // events were queued meanwhile: dispatch them first
-        let Some(guard) = queue.prepare_read() else { continue };
-        let mut fds = [
-            libc::pollfd { fd: guard.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: wake.raw(), events: libc::POLLIN, revents: 0 },
-        ];
-        let res = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
-        if res < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            lost(&err);
-            return;
-        }
-        if stop.load(Ordering::SeqCst) {
-            return;
-        }
-        if fds[0].revents != 0 {
-            match guard.read() {
-                Ok(_) => {}
-                Err(wayland_client::backend::WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                }
-                Err(err) => {
-                    lost(&err);
-                    return;
-                }
-            }
-        }
-    }
+    queue: EventQueue<State>,
+    state: State,
+    /// kept for as long as toplevel events are read
+    _manager: ZwlrForeignToplevelManagerV1,
 }
 
-impl WindowBackend for WlrBackend {
-    fn start(&self, sink: WindowEventSink) -> PyResult<WindowBackendHandle> {
-        use crate::error::backend_unavailable;
-
+impl Wlr {
+    /// Connects and lists the windows. The error says what is missing.
+    fn connect() -> anyhow::Result<Self> {
         let conn = Connection::connect_to_env()
-            .map_err(|err| backend_unavailable(format!("cannot connect to the Wayland compositor ({err}); {NEEDS}")))?;
-        let (globals, mut queue) = registry_queue_init::<State>(&conn)
-            .map_err(|err| backend_unavailable(format!("Wayland registry error ({err}); {NEEDS}")))?;
-        let manager: ZwlrForeignToplevelManagerV1 = globals.bind(&queue.handle(), 1..=3, ()).map_err(|err| {
-            backend_unavailable(format!(
-                "the compositor does not support zwlr_foreign_toplevel_manager_v1 ({err}); {NEEDS}"
-            ))
+            .map_err(|err| anyhow!("cannot connect to the Wayland compositor ({err}); {NEEDS}"))?;
+        let (globals, mut queue) =
+            registry_queue_init::<State>(&conn).map_err(|err| anyhow!("Wayland registry error ({err}); {NEEDS}"))?;
+        let manager = globals.bind(&queue.handle(), 1..=3, ()).map_err(|err| {
+            anyhow!("the compositor does not support zwlr_foreign_toplevel_manager_v1 ({err}); {NEEDS}")
         })?;
 
         // the first roundtrip announces the toplevels, the second makes sure every handle's
         // initial properties and `done` arrived
         let mut state = State { tracker: ToplevelTracker::default(), finished: false };
         for _ in 0..2 {
-            queue
-                .roundtrip(&mut state)
-                .map_err(|err| backend_unavailable(format!("Wayland error while listing windows: {err}")))?;
+            queue.roundtrip(&mut state).map_err(|err| anyhow!("Wayland error while listing windows: {err}"))?;
         }
-        let initial = state.tracker.active();
-        sink(initial.clone());
+        Ok(Wlr { conn, queue, state, _manager: manager })
+    }
 
-        let wake = Arc::new(EventFd::new().map_err(|err| PyRuntimeError::new_err(format!("eventfd failed: {err}")))?);
-        let stop = Arc::new(AtomicBool::new(false));
-        let (thread_wake, thread_stop) = (wake.clone(), stop.clone());
+    /// Reads and dispatches Wayland events until stopped. Reports the active window at the start and after each batch
+    /// of events if it changed. An error means the connection is lost.
+    fn run(mut self, sink: &WindowEventSink, stop: &Stop) -> anyhow::Result<()> {
+        let mut last = None;
+        while !stop.stopped() {
+            self.queue.dispatch_pending(&mut self.state)?;
+            let active = Some(self.state.tracker.active());
+            if active != last {
+                last = active.clone();
+                sink(active.flatten());
+            }
+            if self.state.finished {
+                return Err(anyhow!("the compositor stopped sending toplevel events"));
+            }
+            self.conn.flush()?;
+            // events were queued meanwhile: dispatch them first
+            let Some(guard) = self.queue.prepare_read() else { continue };
+            let mut fds = [
+                libc::pollfd { fd: guard.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: stop.wake.raw(), events: libc::POLLIN, revents: 0 },
+            ];
+            let res = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+            if res < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err.into());
+            }
+            if fds[0].revents != 0 && !stop.stopped() {
+                match guard.read() {
+                    Ok(_) => {}
+                    Err(wayland_client::backend::WaylandError::Io(err))
+                        if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl WindowBackend for WlrBackend {
+    fn start(&self, sink: WindowEventSink) -> PyResult<WindowBackendHandle> {
+        let wlr = Wlr::connect().map_err(|err| crate::error::backend_unavailable(err.to_string()))?;
+        let stop = Stop::new()?;
+        let guard = StopOnDrop(stop.clone());
         crate::user_code::spawn_map2_thread("map2-wlr", move || {
-            // keep the manager proxy for as long as toplevel events are read
-            let _manager = manager;
-            run(conn, queue, state, initial, sink, thread_stop, thread_wake)
+            run_connected("Wayland", &stop, &sink, wlr, Wlr::connect, |wlr| wlr.run(&sink, &stop))
         })
         .map_err(|err| PyRuntimeError::new_err(format!("failed to start Wayland window thread: {err}")))?;
-
-        Ok(WindowBackendHandle::new(Stop { stop, wake }))
+        Ok(WindowBackendHandle::new(guard))
     }
 }
 
