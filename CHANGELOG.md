@@ -147,6 +147,8 @@ the click.
   `NodeClosed` when they changed a mapping.
 - `examples/hello_world.py` waits a second before typing. Desktops miss what a new virtual keyboard sends before
   they have opened it, so the text could get lost.
+- `VirtualWriter.send()` can be called from several threads at once, e.g. by callbacks of two mappers. One text
+  is typed after the other; the second call failed with `RuntimeError: Already borrowed` and its text was lost.
 
 ## [3.0.0] - 2026-12-25
 

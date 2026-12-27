@@ -170,6 +170,19 @@ class Xkb:
         return chr(self.lib.xkb_state_key_get_utf32(state, key + 8))
 
 
+def typed_text(keys):
+    xkb, states, typed = Xkb(), {}, ""
+    for (key, down, keymap), (key2, down2, _) in zip(keys[::2], keys[1::2]):
+        assert (key, down, down2) == (key2, 1, 0)
+        if keymap not in states:
+            fd, size = keymap
+            data = os.pread(fd, size + 1, 0)
+            assert len(data) == size and data.index(b"\0") == size - 1
+            states[keymap] = xkb.state(data)
+        typed += xkb.char(states[keymap], key)
+    return typed
+
+
 def test_virtual_writer_types_text(compositor):
     path, _, accept, _ = compositor
     text = "Hi é\n\u65e5\u672c \U0001f1ef\U0001f1f5e\u0301~"
@@ -178,14 +191,20 @@ def test_virtual_writer_types_text(compositor):
     proc = subprocess.Popen([sys.executable, "-c", script], env=env)
     c = accept()
     assert proc.wait(20) == 0
+    assert typed_text(c.keys) == text.replace("\n", "\r") + "again"  # Enter
 
-    xkb, states, typed = Xkb(), {}, ""
-    for (key, down, keymap), (key2, down2, _) in zip(c.keys[::2], c.keys[1::2]):
-        assert (key, down, down2) == (key2, 1, 0)
-        if keymap not in states:
-            fd, size = keymap
-            data = os.pread(fd, size + 1, 0)
-            assert len(data) == size and data.index(b"\0") == size - 1
-            states[keymap] = xkb.state(data)
-        typed += xkb.char(states[keymap], key)
-    assert typed == text.replace("\n", "\r") + "again"  # Enter
+
+def test_virtual_writer_types_one_text_after_the_other(compositor):
+    path, _, accept, _ = compositor
+    script = """
+import map2
+from concurrent.futures import ThreadPoolExecutor
+w = map2.VirtualWriter()
+with ThreadPoolExecutor(3) as pool:
+    list(pool.map(w.send, ["a" * 200, "b" * 200, "c" * 200]))
+"""
+    proc = subprocess.Popen([sys.executable, "-c", script], env={**os.environ, "WAYLAND_DISPLAY": path})
+    c = accept()
+    assert proc.wait(20) == 0
+    parts = {typed_text(c.keys[i : i + 400]) for i in (0, 400, 800)}
+    assert parts == {"a" * 200, "b" * 200, "c" * 200}

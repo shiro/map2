@@ -26,7 +26,8 @@ use zwp_virtual_keyboard_manager_v1::Event as KeyboardManagerEvent;
 /// `map2.BackendUnavailable` where the protocol isn't available.
 #[pyclass(module = "map2")]
 pub struct VirtualWriter {
-    keyboard: VirtualKeyboard,
+    /// callbacks on several threads may type at the same time
+    keyboard: std::sync::Mutex<VirtualKeyboard>,
 }
 
 #[pymethods]
@@ -40,13 +41,12 @@ impl VirtualWriter {
         };
         crate::conversions::check_kwargs(&options, &[], "VirtualWriter")?;
         let keyboard = VirtualKeyboard::new()?;
-        Ok(Self { keyboard })
+        Ok(Self { keyboard: keyboard.into() })
     }
 
     /// Types `val` through the compositor's virtual-keyboard protocol.
-    pub fn send(&mut self, py: Python, val: String) -> PyResult<()> {
-        let keyboard = &mut self.keyboard;
-        py.allow_threads(|| keyboard.send(&val)).map_err(|err| {
+    pub fn send(&self, py: Python, val: String) -> PyResult<()> {
+        py.allow_threads(|| crate::node_util::lock(&self.keyboard).send(&val)).map_err(|err| {
             crate::error::map2_err(crate::error::Map2Exc::Error, format!("VirtualWriter.send failed: {err:#}"))
         })
     }
