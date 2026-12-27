@@ -62,7 +62,7 @@ jobs:
           pip install maturin pytest pytest-timeout mypy pyright
           maturin develop
       - name: pytest
-        run: source .env/bin/activate && python -m pytest -q -m "not uinput" tests/python
+        run: source .env/bin/activate && python -m pytest -q -m "not uinput" --timeout 60 tests/python
       - name: stubtest
         run: source .env/bin/activate && python -m mypy.stubtest map2 --allowlist python/stubtest-allowlist.txt
       - name: pyright (examples)
@@ -96,7 +96,7 @@ jobs:
       - name: pytest -m uinput
         run: |
           source .env/bin/activate
-          sudo -E env "PATH=$PATH" python -m pytest -q -m uinput tests/python
+          sudo -E env "PATH=$PATH" python -m pytest -q -m uinput --timeout 60 tests/python
 
   wheels:
     name: Build wheels (${{ matrix.target }})
@@ -119,6 +119,14 @@ jobs:
           sccache: 'true'
           manylinux: auto
           before-script-linux: "./ci/prepare-ci-container.sh"
+      - name: Install and import the wheel
+        if: matrix.target == 'x86_64'
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-index --find-links dist map2
+          cd "$RUNNER_TEMP"
+          venv/bin/python -m map2 --version
+          venv/bin/python -c "import map2.testing"
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
