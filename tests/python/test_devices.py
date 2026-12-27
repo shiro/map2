@@ -1,6 +1,7 @@
 """Devices, Reader groups, Watcher, filters and hotplug (D1-D3, D13) on map2.testing's fake device hub."""
 
 import re
+import sys
 import threading
 import time
 
@@ -698,3 +699,32 @@ def test_reader_grab_tries_every_device(kbd, mouse):
         r.grab()
     assert free.grabbed
     other.close()
+
+
+@pytest.fixture
+def keep_gil():
+    """Other threads get the GIL only when this one waits."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(60)
+    yield
+    sys.setswitchinterval(interval)
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.usefixtures("keep_gil")
+def test_grab_and_ungrab_reach_a_device_that_is_opening(before):
+    reader = map2.Reader(filter="/dev/input/late", grab=before)
+    t.settle()
+    device = t.add_device("Late Keyboard", path="/dev/input/late")
+    # the reader's thread opens the device and then needs the GIL to announce it
+    end = time.monotonic() + 0.1
+    while time.monotonic() < end:
+        pass
+    assert reader.devices == []
+    if before:
+        reader.ungrab()
+    else:
+        reader.grab()
+    t.settle()
+    assert [d.grabbed for d in reader.devices] == [not before]
+    assert device.grabbed is not before

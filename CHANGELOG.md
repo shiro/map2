@@ -137,6 +137,8 @@ the click.
   moment. The next `wait()` went on, and every later `exit()` did nothing.
 - `map2.testing`: a timer of a node that was freed no longer fails the session as a dropped event.
 - `VirtualWriter.send()` presses Enter for `"\n"`. It sent the Linefeed key, which most applications ignore.
+- `Reader.grab()` and `Reader.ungrab()` also reach a device that was plugged in and is still being opened. It
+  kept the mode from before the call.
 
 ## [3.0.0] - 2026-12-25
 
