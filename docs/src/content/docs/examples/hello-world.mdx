@@ -20,6 +20,7 @@ you can use it to check that map2 can create virtual devices on your system. It 
 - `map2.default(layout="us")` sets the keyboard layout used to turn characters into key presses.
 - `map2.Reader()` without a filter opens no device. It is a source you only feed with `send()`.
 - `map2.Writer(capabilities={"keys": True})` creates a virtual keyboard that can only emit keys.
+- `time.sleep(1)` gives the desktop time to open the new keyboard. What is typed before that is lost.
 - `reader.send("Hello world!")` emits the text as key presses (with shift for the capitals and `!`).
   They flow through the link into the Writer. Sending to the Writer directly would work too; going
   through a Reader shows how events travel through a [chain](/map2/guides/routing/).

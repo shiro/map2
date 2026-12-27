@@ -145,6 +145,8 @@ the click.
   keys to release. The last characters of a script that types something and exits could get lost.
 - A `map2.Window` is closed when map2 shuts down, as documented. Its callbacks kept running and failed with
   `NodeClosed` when they changed a mapping.
+- `examples/hello_world.py` waits a second before typing. Desktops miss what a new virtual keyboard sends before
+  they have opened it, so the text could get lost.
 
 ## [3.0.0] - 2026-12-25
 

@@ -1,6 +1,8 @@
 """
 Creates a virtual keyboard and types "Hello world!" on it.
 """
+import time
+
 import map2
 
 map2.default(layout="us")
@@ -12,4 +14,6 @@ with map2.session():
 
     map2.link([reader, writer])
 
+    # the desktop misses what a new device sends before it has opened it
+    time.sleep(1)
     reader.send("Hello world!")

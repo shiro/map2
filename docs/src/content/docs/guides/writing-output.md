@@ -110,16 +110,19 @@ stopping](/map2/guides/shutdown/).
 
 A short script that only types something and exits should end inside
 [`with map2.session():`](/map2/guides/shutdown/), which flushes everything and removes the device
-when the block ends:
+when the block ends. It should also wait a moment before typing: the desktop misses what a new
+device sends before it has opened it.
 
 ```python
 import map2
+import time
 
 with map2.session():
     reader = map2.Reader()
     writer = map2.Writer(capabilities={"keys": True})
     map2.link([reader, writer])
 
+    time.sleep(1)
     reader.send("Hello world!")
 ```
 
@@ -138,9 +141,9 @@ except map2.NodeClosed:
     print("closed:", writer.closed)  # closed: True
 ```
 
-Before the device disappears, `close()` (and shutdown) keep it around for 20 ms after releasing its
-keys, so programs that read the device directly (games, remappers stacked behind map2) see the
-releases. `Writer(close_delay=...)` changes that pause; `0` removes the device right away.
+Before the device disappears, `close()` (and shutdown) keep it around for 20 ms after its last event,
+so the desktop and other programs that read it see everything. `Writer(close_delay=...)` changes
+that pause; `0` removes the device right away.
 
 ## Several writers
 
