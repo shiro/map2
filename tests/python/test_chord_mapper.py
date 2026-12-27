@@ -234,3 +234,10 @@ def test_custom_timeout(io, timeout):
 def test_invalid_timeout(bad, exc):
     with pytest.raises(exc):
         map2.ChordMapper(timeout=bad)
+
+
+def test_pending_keys_keep_their_order_when_the_later_one_is_released_first(io):
+    x = io(map2.ChordMapper())
+    x.nodes[0].map(["j", "k", "l"], "x")
+    assert x("+j +l -l") == "+j l"
+    assert x("-j", run_timers=True) == "-j"

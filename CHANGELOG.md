@@ -88,6 +88,8 @@ the click.
 - `TextMapper` matches what appears on screen when Caps Lock is on: typing btw shows BTW, so the hotstring
   `"btw"` no longer fires and `"BTW"` does. If your desktop gives Caps Lock another meaning with an XKB
   option such as `ctrl:nocaps`, set the same `options=` in `map2.default()`.
+- `ChordMapper` types held-back keys in the order you pressed them. Pressing j and l and letting go of l
+  first typed "lj" when a longer chord such as j+k+l was mapped.
 
 ## [3.0.0] - 2026-12-25
 

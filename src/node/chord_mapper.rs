@@ -16,7 +16,6 @@ use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// How long to wait for the other keys of a chord.
 /// Upper bound for `timeout` (longer windows delay every chord key that doesn't end up in a chord).
 const MAX_TIMEOUT: i64 = 1000;
 
@@ -296,8 +295,15 @@ impl ChordCore {
                     }
                     self.stack.remove(pos);
                     if !self.consumed.remove(&key) {
-                        // released before the chord was decided: it was a plain tap
+                        // released before the chord was decided: it was a plain tap; the pending keys pressed before
+                        // it go out first
                         self.cancel_timer();
+                        let earlier: Vec<Key> =
+                            self.stack[..pos].iter().filter(|k| !self.consumed.contains(k)).copied().collect();
+                        self.stack.retain(|k| !earlier.contains(k));
+                        for k in earlier {
+                            self.press_through(k);
+                        }
                         self.tap(key);
                         if !self.pending().is_empty() {
                             self.start_timer(shared);
