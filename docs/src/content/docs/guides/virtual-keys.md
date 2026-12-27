@@ -1,8 +1,6 @@
 ---
 title: Virtual keys and modifiers
 description: Keys and modifiers that only exist inside map2, such as &nav and %launch, for layers and per-application mappings.
-sidebar:
-  order: 11
 ---
 
 Virtual keys and modifiers only exist inside map2. You give them a name and use them like real

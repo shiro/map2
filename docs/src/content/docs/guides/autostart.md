@@ -1,8 +1,6 @@
 ---
 title: Autostart
 description: Start map2 scripts automatically with systemd, restart them on failure and read their logs.
-sidebar:
-  order: 16
 ---
 
 This page shows two ways to start a script automatically with systemd:

@@ -1,8 +1,6 @@
 ---
 title: Callbacks
 description: Run Python functions on key events, decide what they emit, and handle errors and slow work.
-sidebar:
-  order: 4
 ---
 
 Anywhere a mapping takes a destination, it also takes a Python function. The function decides what

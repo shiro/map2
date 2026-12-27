@@ -1,8 +1,6 @@
 ---
 title: Mice and gamepads
 description: Remap mouse motion and gamepad axes, emit motion from keys, and build virtual mice and gamepads.
-sidebar:
-  order: 8
 ---
 
 Mouse and gamepad buttons are keys too (`btn_left`, `btn_south`), so `map()` works for them. Mouse

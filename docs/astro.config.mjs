@@ -68,19 +68,56 @@ export default defineConfig({
 			plugins: [
 				starlightVersions({
 					current: { label: 'v3.x (latest)' },
-					// newest first, see src/content/docs/releases/versioning-the-docs.md
+					// newest first, see "Versions" in docs/README.md
 					versions: [{ slug: '2.x', label: 'v2.x' }],
 					exclude: ['releases/**'],
 				}),
 			],
 			sidebar: [
 				{ label: 'Getting started', items: [{ autogenerate: { directory: 'getting-started' } }] },
-				{ label: 'Guides', items: [{ autogenerate: { directory: 'guides' } }] },
+				{
+					label: 'Guides',
+					items: [
+						{
+							label: 'Basics',
+							items: [
+								{ slug: 'guides/devices' },
+								{ slug: 'guides/keys-and-sequences' },
+								{ slug: 'guides/mapping-keys' },
+								{ slug: 'guides/callbacks' },
+								{ slug: 'guides/writing-output' },
+								{ slug: 'guides/routing' },
+							],
+						},
+						{
+							label: 'Layers, chords and more',
+							items: [
+								{ slug: 'guides/modifier-mapper' },
+								{ slug: 'guides/virtual-keys' },
+								{ slug: 'guides/chords' },
+								{ slug: 'guides/text-mapping' },
+								{ slug: 'guides/mouse-and-gamepads' },
+								{ slug: 'guides/windows' },
+							],
+						},
+						{
+							label: 'Running scripts',
+							items: [
+								{ slug: 'guides/state-and-control' },
+								{ slug: 'guides/shutdown' },
+								{ slug: 'guides/errors' },
+								{ slug: 'guides/testing' },
+								{ slug: 'guides/secure-setup' },
+								{ slug: 'guides/autostart' },
+							],
+						},
+					],
+				},
 				{ label: 'Examples', items: [{ autogenerate: { directory: 'examples' } }] },
 				{ label: 'Reference', items: [{ autogenerate: { directory: 'reference' } }] },
 				{ label: 'Upgrading', items: [{ autogenerate: { directory: 'upgrading' } }] },
 				{ label: 'Troubleshooting', slug: 'troubleshooting' },
-				{ label: 'Releases', items: [{ autogenerate: { directory: 'releases' } }] },
+				{ label: 'Changelog', slug: 'releases/changelog' },
 			],
 		}),
 	],

@@ -1,8 +1,6 @@
 ---
 title: Choosing devices
 description: Pick which input devices a script reads, grab them, and follow devices as they are plugged in and out.
-sidebar:
-  order: 1
 ---
 
 A [Reader](/map2/reference/reader/) reads input devices (`/dev/input/event*`) and passes their

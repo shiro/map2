@@ -1,8 +1,6 @@
 ---
 title: Routing
 description: Link readers, mappers and writers into a graph that defines where events flow.
-sidebar:
-  order: 10
 ---
 
 A map2 script is a graph of **nodes**. Events flow along **links**, from sources (a

@@ -1,8 +1,6 @@
 ---
 title: Running without root
 description: Give map2 access to input devices and /dev/uinput without running scripts as root.
-sidebar:
-  order: 15
 ---
 
 map2 needs two kinds of access:

@@ -1,8 +1,6 @@
 ---
 title: Testing your scripts
 description: Test map2 scripts without real devices using map2.testing, fake devices, a virtual clock and pytest.
-sidebar:
-  order: 18
 ---
 
 Inside a `map2.testing` session, every Reader, Writer and Window uses an in-memory backend instead

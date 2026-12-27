@@ -1,8 +1,6 @@
 ---
 title: Keys and key sequences
 description: How to write keys, modifiers, key states and typed sequences in map2.
-sidebar:
-  order: 2
 ---
 
 Everything in map2 that takes keys takes a string: the key you map (`"^a"`), what it does

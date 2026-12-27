@@ -1,8 +1,6 @@
 ---
 title: Mapping keys
 description: Map keys to other keys, typed text or Python functions with a Mapper.
-sidebar:
-  order: 3
 ---
 
 A [Mapper](/map2/reference/mapper/) sits between a Reader and a Writer and changes keys as they pass

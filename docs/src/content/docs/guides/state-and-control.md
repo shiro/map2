@@ -1,8 +1,6 @@
 ---
 title: State and control
 description: Inspect what nodes hold, and press, release or reset keys from your script.
-sidebar:
-  order: 13
 ---
 
 Every node knows which keys it receives and which it holds down on its output. You can read that
