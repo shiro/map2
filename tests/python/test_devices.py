@@ -562,7 +562,7 @@ def test_grab_timeout_grabs_with_a_key_still_held(kbd, caplog):
     while not kbd.grabbed and time.monotonic() < deadline:
         time.sleep(0.01)
     assert kbd.grabbed
-    assert "grabbing anyway" in caplog.text
+    assert 'keys ["a"] still held' in caplog.text and "grabbing anyway" in caplog.text
     kbd.write("-a")
     t.settle()
 

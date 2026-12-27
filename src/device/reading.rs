@@ -691,7 +691,7 @@ pub fn spawn_device_task(
                         shared.forward(&mut tracker, events, Some("Device.send()"), hop)
                     }
                     Step::IdleDeadline => {
-                        let held = dev.pressed_keys();
+                        let held: Vec<_> = dev.pressed_keys().into_iter().map(crate::device::py::key_name).collect();
                         crate::logging::warn(format!(
                             "keys {held:?} still held on '{}' after {} (grab_timeout), grabbing anyway",
                             info.path.display(),
