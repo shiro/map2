@@ -13,6 +13,7 @@
 
 use crate::EvdevInputEvent;
 use crate::device::backend::{DeviceInfo, HotplugEvent, HotplugSink, InputBackend, InputDevice, WatchHandle};
+use crate::node_util::lock;
 use crate::testing::Token;
 use evdev_rs::enums::{EV_LED, EventCode};
 use std::collections::BTreeMap;
@@ -48,10 +49,6 @@ pub struct FakeDev {
     /// `open()` fails with this OS error.
     pub open_errno: Option<i32>,
     state: Mutex<DevState>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl FakeDev {

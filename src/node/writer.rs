@@ -25,6 +25,7 @@ use crate::conversions::{check_kwargs, extract_with_error};
 use crate::device::backend::{self, OutputDevice};
 use crate::device::virt_device::{DEFAULT_ABS_INFO, DeviceCapabilities, is_mt_axis};
 use crate::device::virtual_output_device::DeviceInitPolicy;
+use crate::node_util::lock;
 use crate::python::*;
 use crate::xkb::XKBTransformer;
 use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
@@ -93,10 +94,6 @@ struct Shared {
     /// `EV_KEY` codes currently pressed on the output device.
     pressed: Mutex<BTreeSet<u16>>,
     closed: AtomicBool,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn syn_report() -> EvdevInputEvent {
@@ -529,7 +526,7 @@ impl Writer {
         crate::shutdown::install_signal_handlers(py);
 
         let name = extract_with_error::<String>(&options, "name")?
-            .unwrap_or_else(|| format!("Writer {}", node_util::get_id_and_incremen(&ID_COUNTER)));
+            .unwrap_or_else(|| format!("Writer {}", node_util::next_id(&ID_COUNTER)));
         let device_name = extract_with_error::<String>(&options, "device_name")?;
         let close_delay = match options.get("close_delay").filter(|v| !v.is_none()) {
             None => DEFAULT_CLOSE_DELAY,

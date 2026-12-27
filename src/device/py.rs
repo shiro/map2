@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use evdev_rs::enums::{EV_KEY, EventCode, EventType};
+use evdev_rs::enums::{EventCode, EventType};
 use pyo3::types::{PyFrozenSet, PyList};
 
 use crate::ParsedKeyActionVecExt;
@@ -14,11 +14,8 @@ use crate::device::reading::{self, DeviceShared, DeviceTask, DeviceTimeouts, End
 use crate::error::{Map2Exc, device_err};
 use crate::node::routing::LinkSrcExt;
 use crate::node::{LinkDst, LinkSrc};
+use crate::node_util::lock;
 use crate::python::*;
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Lowercase code name without the type prefix: `REL_WHEEL` -> `wheel`.
 fn code_name(ev_type: EventType, code: u16) -> String {
@@ -612,9 +609,6 @@ impl DevicePy {
         format!("Device({}, {state})", info_repr(self.dinfo()))
     }
 }
-
-#[allow(dead_code)]
-fn _assert_key_type(_: EV_KEY) {}
 
 /// Adds the device classes and functions to the module.
 pub fn register(m: &Bound<PyModule>) -> PyResult<()> {

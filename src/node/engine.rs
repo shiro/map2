@@ -18,9 +18,10 @@ use evdev_rs::enums::EventCode;
 
 use super::callback::{self, CallInfo, Callback, CallbackReturn};
 use super::mapping_functions::{Mappings, RuntimeAction};
-use super::shell::{MappingTable, NodeShared, lock};
+use super::shell::{MappingTable, NodeShared};
 use super::state::*;
 use crate::modifier::{Modifier, ModifierPattern, ModifierSet};
+use crate::node_util::lock;
 use crate::*;
 
 /// A mapping table usable by the [`KeyEngine`].

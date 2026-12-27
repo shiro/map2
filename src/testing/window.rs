@@ -1,5 +1,6 @@
 //! Fake window backend for `map2.testing`: `focus(cls, title, instance)` / `blur()`.
 
+use crate::node_util::lock;
 use crate::python::*;
 use crate::window::{ActiveWindowInfo, WindowBackend, WindowBackendHandle, WindowEventSink, set_window_backend};
 use std::sync::{Arc, Mutex, Weak};
@@ -9,10 +10,6 @@ pub struct FakeWindows {
     current: Mutex<Option<ActiveWindowInfo>>,
     sinks: Arc<Mutex<Vec<(u64, WindowEventSink)>>>,
     next: Mutex<u64>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 struct Guard {

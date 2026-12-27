@@ -7,9 +7,10 @@ use super::callback::{self, CallInfo, Callback, CallbackReturn, parse_anyhow_to_
 use super::engine::{KeyEngine, KeyTable, ModifierScope};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, spawn_task};
 use super::state::*;
 use crate::event::InputEvent;
+use crate::node_util::lock;
 use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
 use crate::*;
 
@@ -168,7 +169,7 @@ pub(crate) fn transformer_from(
 }
 
 pub(crate) fn node_name(name: Option<String>, prefix: &str, counter: &AtomicU32) -> String {
-    name.unwrap_or_else(|| format!("{prefix} {}", node_util::get_id_and_incremen(counter)))
+    name.unwrap_or_else(|| format!("{prefix} {}", node_util::next_id(counter)))
 }
 
 crate::node_pymethods! {

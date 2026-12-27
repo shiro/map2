@@ -17,6 +17,7 @@ use evdev_rs::enums::{EV_KEY, EV_LED, EV_SYN, EventCode};
 use crate::EvdevInputEvent;
 use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
 use crate::node::state::SourceId;
+use crate::node_util::lock;
 use crate::python::*;
 
 /// Timeouts of one device connection (`Reader(grab_timeout=..., on_connect_timeout=...)`,
@@ -318,10 +319,6 @@ pub struct DeviceShared {
     pub on_disconnect: Mutex<Option<Arc<PyObject>>>,
     ctl: Mutex<Option<tokio::sync::mpsc::UnboundedSender<DevCtl>>>,
     stopper: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl DeviceShared {

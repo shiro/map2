@@ -10,6 +10,7 @@ use crate::conversions::{check_kwargs, extract_with_error};
 use crate::device::backend::{self, DeviceInfo, HotplugEvent};
 use crate::device::matcher::{self, DeviceFilter};
 use crate::device::py::DeviceInfoPy;
+use crate::node_util::lock;
 use crate::python::*;
 use crate::*;
 
@@ -52,10 +53,6 @@ pub fn close_all() {
             inner.close();
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn call_handler(handler: &Arc<PyObject>, info: &DeviceInfo, context: &str) {
@@ -133,7 +130,7 @@ impl Watcher {
         let filter = matcher::filter_from_kwargs(&options)?;
 
         let name = extract_with_error::<String>(&options, "name")?
-            .unwrap_or_else(|| format!("Watcher {}", node_util::get_id_and_incremen(&ID_COUNTER)));
+            .unwrap_or_else(|| format!("Watcher {}", node_util::next_id(&ID_COUNTER)));
 
         let inner = Arc::new(WatcherInner {
             name,

@@ -25,6 +25,7 @@ use crate::device::matcher::{self, DeviceFilter};
 use crate::device::py::DevicePy;
 use crate::device::reading::{self, DeviceShared, DeviceTask, DeviceTimeouts, EndReason, GrabMode};
 use crate::event::InputEvent;
+use crate::node_util::lock;
 use crate::python::*;
 use crate::xkb::XKBTransformer;
 use crate::xkb_transformer_registry::{TransformerParams, XKB_TRANSFORMER_REGISTRY};
@@ -135,10 +136,6 @@ pub(crate) struct ReaderInner {
     ctl: Mutex<Option<std_mpsc::Sender<Ctl>>>,
     closed: AtomicBool,
     py_weak: std::sync::OnceLock<Py<PyWeakrefReference>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Calls a hotplug callback with a Device; returns whether it returned `False` (errors are reported). The return
@@ -481,7 +478,7 @@ impl Reader {
         crate::shutdown::install_signal_handlers(py);
 
         let name = extract_with_error::<String>(&options, "name")?
-            .unwrap_or_else(|| format!("Reader {}", node_util::get_id_and_incremen(&ID_COUNTER)));
+            .unwrap_or_else(|| format!("Reader {}", node_util::next_id(&ID_COUNTER)));
 
         let kbd_model = extract_with_error::<String>(&options, "model")?;
         let kbd_layout = extract_with_error::<String>(&options, "layout")?;

@@ -9,10 +9,11 @@ use super::engine::{KeyEngine, KeyTable, ModifierScope, callback_key_name, looku
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task, start_timer};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, spawn_task, start_timer};
 use super::state::*;
 use crate::event::InputEvent;
 use crate::modifier::{Modifier, ModifierSet};
+use crate::node_util::lock;
 use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);

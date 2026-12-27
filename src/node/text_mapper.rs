@@ -9,11 +9,12 @@ use super::callback::{self, CallInfo, CallbackReturn};
 use super::mapper::{node_name, transformer_from};
 use super::mapping_functions::*;
 use super::routing::*;
-use super::shell::{MappingTable, NodeCore, NodeShared, edit, lock, spawn_task};
+use super::shell::{MappingTable, NodeCore, NodeShared, edit, spawn_task};
 use super::state::*;
 use super::suffix_tree::SuffixTree;
 use crate::event::InputEvent;
 use crate::modifier::{ModifierKind, ModifierPattern};
+use crate::node_util::lock;
 use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);

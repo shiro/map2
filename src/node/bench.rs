@@ -22,9 +22,10 @@ use super::engine::{KeyEngine, ModifierScope};
 use super::mapper::{MapperCore, MapperLink};
 use super::mapping_functions::{Destination, insert_mapping};
 use super::routing::{LinkDst, LinkSrc};
-use super::shell::{lock, spawn_task};
+use super::shell::spawn_task;
 use super::state::SourceId;
 use crate::event::InputEvent;
+use crate::node_util::lock;
 use crate::xkb::XKBTransformer;
 use crate::*;
 

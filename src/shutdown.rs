@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit};
 use pyo3::types::PyTuple;
 
+use crate::node_util::lock;
 use crate::python::*;
 
 const RUNNING: u8 = 0;
@@ -51,10 +52,6 @@ static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
 static WAKE_CV: Condvar = Condvar::new();
 static IN_WAIT: AtomicBool = AtomicBool::new(false);
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 fn wake(reason: Wake) {
     let mut w = lock(&WAKE);

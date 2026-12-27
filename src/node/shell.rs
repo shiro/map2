@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -27,14 +27,11 @@ use super::state::{Control, NodeMsg, NodeSnapshot, Reply, SharedSnapshot, Source
 use crate::event::InputEvent;
 use crate::fast_hash::FastSet;
 use crate::hops::Hop;
+use crate::node_util::lock;
 use crate::testing::channel::{Receiver, Sender};
 use crate::testing::stats::NodeStats;
 use crate::xkb::XKBTransformer;
 use crate::*;
-
-pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Runs `f` on the locked value and returns its result after the lock is released. Edits return what they
 /// replaced, so old Python objects are dropped without the lock held (dropping one can run Python code).
@@ -929,7 +926,7 @@ macro_rules! node_pymethods {
             /// Remove all mappings and handlers. Keys held right now still release correctly.
             pub fn clear_mappings(&self) {
                 // the old callbacks are dropped after the lock is released (dropping can run Python code)
-                let old = std::mem::take(&mut *$crate::node::shell::lock(&self.link.table));
+                let old = std::mem::take(&mut *$crate::node_util::lock(&self.link.table));
                 drop(old);
             }
 

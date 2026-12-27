@@ -720,7 +720,7 @@ pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
         if other.chars().count().abs_diff(len) > max {
             return;
         }
-        let d = levenshtein(&norm, &other);
+        let d = crate::conversions::edit_distance(&norm, &other);
         if d > max {
             return;
         }
@@ -739,21 +739,6 @@ pub fn suggest_key_names(name: &str, n: usize) -> Vec<String> {
     }
     best.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
     best.into_iter().take(n).map(|(_, s)| s).collect()
-}
-
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut cur = vec![i; b.len() + 1];
-        for j in 1..=b.len() {
-            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
-        }
-        prev = cur;
-    }
-    prev[b.len()]
 }
 
 /// JSON dump of the key table for the docs (`ValidKeysTable`): a list of

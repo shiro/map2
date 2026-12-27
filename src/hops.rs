@@ -21,6 +21,7 @@
 //! Cost on the event path: one `u32` beside each queued message, one relaxed atomic load and two compares per
 //! message; the bookkeeping below only runs for events within [`TRAIL`] hops of the limit.
 
+use crate::node_util::lock;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -159,10 +160,6 @@ const TRAIL_LOG_LEN: usize = 64;
 
 /// When each (node, what) burst last dropped something.
 static BURSTS: Mutex<Vec<(uuid::Uuid, String, Instant)>> = Mutex::new(Vec::new());
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Records that the node `name` handled a message at `hop` (call only when [`near_limit`]).
 pub fn record(name: &str, hop: Hop) {
