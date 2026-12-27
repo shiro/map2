@@ -175,9 +175,7 @@ def test_weakref_callback_run_by_the_shutdown_thread_never_waits():
 SIGINT_SCRIPT = """
 import os, signal, threading, time
 import map2
-m = map2.Mapper()
-w = map2.Writer(name="w")
-m.link_to(w)
+m = map2.Mapper()  # no Writer: this runs outside a testing session, so that would need /dev/uinput
 def cb(key, state):
     if state == "down":
         time.sleep(6)
