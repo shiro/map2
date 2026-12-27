@@ -309,13 +309,15 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
                 #[allow(unreachable_patterns)]
                 WriterMsg::Event(..) => {}
                 WriterMsg::SourceGone(gone) => {
-                    fw.release_where(|o| matches!(o, Origin::Device { source, .. } if *source == gone));
+                    wrote |= fw.release_where(|o| matches!(o, Origin::Device { source, .. } if *source == gone));
                 }
                 WriterMsg::Unlinked(id) => {
-                    fw.release_where(|o| o.link() == Some(&id));
+                    wrote |= fw.release_where(|o| o.link() == Some(&id));
                 }
                 WriterMsg::ReleaseAll => {
-                    if fw.release_all() && traced {
+                    let released = fw.release_all();
+                    wrote |= released;
+                    if released && traced {
                         notes.push("release_all()".to_string());
                     }
                 }
@@ -910,11 +912,12 @@ mod tests {
     #[test]
     fn device_stays_for_the_close_delay_after_the_last_event() {
         let delay = Duration::from_millis(150);
-        let close = |events: Vec<EvdevInputEvent>| {
+        let key = |value| WriterMsg::Event(InputEvent::Raw(ev(A, value)), Origin::Local);
+        let close = |msgs: Vec<WriterMsg>| {
             let (w, _) = fw();
             let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
-            for ev in events {
-                let _ = tx.send(WriterMsg::Event(InputEvent::Raw(ev), Origin::Local));
+            for msg in msgs {
+                let _ = tx.send(msg);
             }
             let (ack_tx, ack_rx) = std_mpsc::channel();
             let _ = tx.send(WriterMsg::Close(Some(ack_tx)));
@@ -923,9 +926,31 @@ mod tests {
             ack_rx.recv().unwrap();
             start.elapsed()
         };
-        assert!(close(vec![ev(A, 1)]) >= delay, "key released on close");
-        assert!(close(vec![ev(A, 1), ev(A, 0)]) >= delay, "key released before");
+        assert!(close(vec![key(1)]) >= delay, "key released on close");
+        assert!(close(vec![key(1), key(0)]) >= delay, "key released before");
         assert!(close(vec![]) < delay);
+    }
+
+    #[test]
+    fn close_delay_counts_from_a_release_without_an_event() {
+        let delay = Duration::from_millis(150);
+        let link = Uuid::from_u128(1);
+        for release in [WriterMsg::ReleaseAll, WriterMsg::Unlinked(link)] {
+            let (w, rec) = fw();
+            let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
+            get_runtime().spawn(writer_task(w, rx, delay));
+            let _ = tx.send(WriterMsg::Event(InputEvent::Raw(ev(A, 1)), Origin::Node(link)));
+            std::thread::sleep(delay);
+            let released = Instant::now();
+            let _ = tx.send(release);
+            while !rec.lock().unwrap().contains(&(A, 0)) {
+                std::thread::yield_now();
+            }
+            let (ack_tx, ack_rx) = std_mpsc::channel();
+            let _ = tx.send(WriterMsg::Close(Some(ack_tx)));
+            ack_rx.recv().unwrap();
+            assert!(released.elapsed() >= delay);
+        }
     }
 
     const B: EventCode = EventCode::EV_KEY(EV_KEY::KEY_B);
