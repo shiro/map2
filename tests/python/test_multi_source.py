@@ -273,6 +273,24 @@ def test_unplug_handover_of_a_latched_key_does_not_replay_downstream_mappings():
     assert m2.pressed_keys == frozenset()
 
 
+def test_unplug_handover_of_a_key_that_another_node_holds_too():
+    (k1,), r = keyboards(1)
+    m1, other, m2, w = map2.Mapper(), map2.Mapper(), map2.Mapper(), map2.Writer()
+    m1.map("a", "{x down}")
+    map2.link([r, m1, m2, w])
+    other.link_to(m2)
+    other.press("x")
+    t.settle()
+    write(k1, "+a -a")
+    k1.unplug()
+    t.settle()
+    m1.reset()
+    other.reset()
+    t.settle()
+    assert t.drain(w) == "+x -x"
+    assert m2.pressed_keys == frozenset()
+
+
 def test_unplug_handover_through_three_nodes_and_a_modifier():
     (k1, k2), r = keyboards()
     m1, m2, m3, w = map2.Mapper(), map2.Mapper(), map2.Mapper(), map2.Writer()

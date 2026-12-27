@@ -125,6 +125,8 @@ the click.
 - `map2.testing`: an event dropped by a node left over from an earlier session no longer fails the current one (`map2.reset_all()` reaches such nodes).
 - A mapper that is freed releases the keys it holds in the nodes behind it. A hotkey that replaced its own
   mapper (`map("^a", ...)`) left ctrl pressed on your desktop.
+- A key held by two mappers that feed the same node no longer stays down after the keyboard of one is
+  unplugged.
 
 ## [3.0.0] - 2026-12-25
 

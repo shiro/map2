@@ -146,17 +146,15 @@ impl InputTracker {
     }
 
     /// Moves `key` from `from` to `to` without a release or a press (the merged state doesn't change). Returns
-    /// whether `from` held it.
+    /// whether it moved: if `to` holds the key as well (another upstream node pressed it), `from`'s hold stays and
+    /// ends with its source.
     pub fn handover(&mut self, key: Key, from: SourceId, to: SourceId) -> bool {
-        if !self.by_source.get_mut(&from).is_some_and(|s| s.remove(&key)) {
+        let holds = |src| self.by_source.get(&src).is_some_and(|s| s.contains(&key));
+        if !holds(from) || holds(to) {
             return false;
         }
-        if !self.by_source.entry(to).or_default().insert(key) {
-            // `to` held it already: the two holds merge
-            if let Some(c) = self.count.get_mut(&key) {
-                *c = c.saturating_sub(1).max(1);
-            }
-        }
+        self.by_source.entry(from).or_default().remove(&key);
+        self.by_source.entry(to).or_default().insert(key);
         true
     }
 
