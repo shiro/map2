@@ -62,3 +62,16 @@ def test_on_and_off_after_close_raise_node_closed():
         w.on("focus", print)
     with pytest.raises(map2.NodeClosed):
         w.off(sub)
+
+
+def test_window_is_closed_by_shutdown():
+    w = map2.Window()
+    seen = []
+    w.on("focus", lambda win: seen.append(win["class"]))
+    t.settle()
+    map2.shutdown()
+    t.focus("a")
+    t.settle()
+    assert seen == []
+    with pytest.raises(map2.NodeClosed):
+        w.on("focus", print)

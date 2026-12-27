@@ -143,6 +143,8 @@ the click.
   50 ms.
 - A closing Writer keeps its device for `close_delay` (20 ms) after its last event, not only when it still had
   keys to release. The last characters of a script that types something and exits could get lost.
+- A `map2.Window` is closed when map2 shuts down, as documented. Its callbacks kept running and failed with
+  `NodeClosed` when they changed a mapping.
 
 ## [3.0.0] - 2026-12-25
 

@@ -4,5 +4,5 @@ mod wlr_window;
 mod x11_window;
 
 pub use window_base::{
-    ActiveWindowInfo, Window, WindowBackend, WindowBackendHandle, WindowEventSink, set_window_backend,
+    ActiveWindowInfo, Window, WindowBackend, WindowBackendHandle, WindowEventSink, close_all, set_window_backend,
 };

@@ -10,6 +10,7 @@ use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::node_util::lock;
 use crate::platform::{Platform, get_platform};
 use crate::python::*;
 use crate::window::hyprland_window::HyprlandBackend;
@@ -228,13 +229,36 @@ fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
     }
 }
 
+struct WindowInner {
+    tx: Mutex<std_mpsc::Sender<DispatchMsg>>,
+    backend: Mutex<Option<WindowBackendHandle>>,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl WindowInner {
+    fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(lock(&self.backend).take());
+        let _ = lock(&self.tx).send(DispatchMsg::Exit);
+    }
+}
+
+static ALL_WINDOWS: Mutex<Vec<std::sync::Weak<WindowInner>>> = Mutex::new(Vec::new());
+
+/// Closes every Window (used by `map2` shutdown).
+pub fn close_all() {
+    for window in std::mem::take(&mut *lock(&ALL_WINDOWS)) {
+        if let Some(inner) = window.upgrade() {
+            inner.close();
+        }
+    }
+}
+
 /// Calls functions when the active window changes
 #[pyclass(module = "map2")]
 pub struct Window {
-    tx: Mutex<std_mpsc::Sender<DispatchMsg>>,
+    inner: Arc<WindowInner>,
     next_id: Mutex<u32>,
-    backend: Mutex<Option<WindowBackendHandle>>,
-    closed: std::sync::atomic::AtomicBool,
 }
 
 #[pymethods]
@@ -255,10 +279,7 @@ impl Window {
 
         let sink_tx = Mutex::new(tx.clone());
         let sink: WindowEventSink = Arc::new(move |info| {
-            let _ = sink_tx
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .send(DispatchMsg::Active(info, crate::testing::Token::new()));
+            let _ = lock(&sink_tx).send(DispatchMsg::Active(info, crate::testing::Token::new()));
         });
         let handle = match backend.start(sink) {
             Ok(h) => h,
@@ -268,12 +289,17 @@ impl Window {
             }
         };
 
-        Ok(Window {
+        let inner = Arc::new(WindowInner {
             tx: Mutex::new(tx),
-            next_id: Mutex::new(0),
             backend: Mutex::new(Some(handle)),
             closed: std::sync::atomic::AtomicBool::new(false),
-        })
+        });
+        {
+            let mut all = lock(&ALL_WINDOWS);
+            all.retain(|w| w.strong_count() > 0);
+            all.push(Arc::downgrade(&inner));
+        }
+        Ok(Window { inner, next_id: Mutex::new(0) })
     }
 
     /// Calls `callback(window)` on `"focus"` (a window got focus; also called right away with the
@@ -286,18 +312,14 @@ impl Window {
     /// Removes a subscription returned by `on()`.
     fn off(&self, subscription: &WindowSubscription) -> PyResult<()> {
         self.check_open()?;
-        self.tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner.tx)
             .send(DispatchMsg::Unsubscribe(subscription.id))
             .map_err(|_| crate::error::node_closed("Window"))
     }
 
     /// Stops watching the active window. Idempotent.
     fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
-        drop(self.backend.lock().unwrap_or_else(|e| e.into_inner()).take());
-        let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(DispatchMsg::Exit);
+        self.inner.close();
     }
 }
 
@@ -305,7 +327,7 @@ impl Window {
     /// `on()`/`off()` after `close()` raise `NodeClosed` (the dispatcher thread may still be draining, so the
     /// channel alone can't tell).
     fn check_open(&self) -> PyResult<()> {
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.inner.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(crate::error::node_closed("Window"));
         }
         Ok(())
@@ -330,13 +352,11 @@ impl Window {
         }
         crate::node::callback::reject_async(callback.bind(py), "Window.on()")?;
         let id = {
-            let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
+            let mut next = lock(&self.next_id);
             *next += 1;
             *next
         };
-        self.tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner.tx)
             .send(DispatchMsg::Subscribe(id, Subscription { callback, kind }, crate::testing::Token::new()))
             .map_err(|_| crate::error::node_closed("Window"))?;
         Ok(WindowSubscription { id })

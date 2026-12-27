@@ -3,7 +3,7 @@
 //! One shutdown path, run from `atexit`, `with map2.session():`, `map2.exit()`,
 //! `map2.shutdown()` and the end of `wait()` on `exit()`:
 //! 1. run `on_shutdown` hooks (writers still alive, hooks may send),
-//! 2. close every Watcher, and every Reader: devices send synthetic key-ups through the still-linked graph, ungrab,
+//! 2. close every Watcher and Window, and every Reader: devices send synthetic key-ups through the still-linked graph, ungrab,
 //! 3. wait (bounded) until the mappers processed those releases (and running `async def` callbacks finished), then
 //!    cancel the async callbacks still running and stop their event loop (async callbacks of later events aren't
 //!    run),
@@ -186,8 +186,9 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
             }
         }
 
-        // 2. watchers, whose callbacks could open devices again; readers: synthetic releases, ungrab
+        // 2. watchers and windows, whose callbacks could open devices again; readers: synthetic releases, ungrab
         crate::node::watcher::close_all();
+        crate::window::close_all();
         let reader_deadline = Instant::now() + timeout / 2;
         let closed = run_bounded(py, "map2-shutdown-readers", reader_deadline + Duration::from_millis(50), move || {
             crate::device::py::close_all_standalone(reader_deadline);
