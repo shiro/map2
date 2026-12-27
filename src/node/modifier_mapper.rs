@@ -183,7 +183,9 @@ impl ModifierMapperCore {
                 }
             }
             0 => {
-                self.trigger_down = false;
+                if !std::mem::take(&mut self.trigger_down) {
+                    return; // held across a reset: its release is ignored
+                }
                 self.release_hold();
                 let (action, click) = {
                     let table = lock(&shared.table);

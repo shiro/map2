@@ -587,6 +587,16 @@ def test_interrupt_before_hold_after_engages_early(io):
     assert x("-capslock") == "-leftctrl"
 
 
+def test_reset_while_trigger_held_skips_its_up_mapping(io):
+    x = io(map2.ModifierMapper("tab"))
+    m = x.nodes[0]
+    m.map("tab up", "u")
+    assert x("+tab +a -a -tab") == "a u"
+    x("+tab +a -a")
+    m.reset()
+    assert x("-tab") == ""
+
+
 def test_interrupt_after_reset_does_nothing(esc_ctrl):
     m = esc_ctrl.nodes[0]
     esc_ctrl("+capslock")

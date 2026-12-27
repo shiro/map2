@@ -113,6 +113,8 @@ the click.
   before letting go of 1 gave `!A`, and with `map_key("c", "^c")` the next letter became a ctrl shortcut.
   Pressing another key now ends such a mapping first, as it already did for `map("^a", "b")`. A key mapped to
   a modifier keeps it for the following keys.
+- After `ModifierMapper.reset()`, letting go of a trigger that was held no longer runs a mapping of its `"up"`
+  state, as for every other key held during a reset.
 
 ## [3.0.0] - 2026-12-25
 
