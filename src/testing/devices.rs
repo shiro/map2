@@ -217,12 +217,7 @@ impl FakeHub {
         lock(&self.sinks).iter().map(|s| s.sink.clone()).collect()
     }
 
-    /// Plug in a device: every active watch gets an `Add`.
-    pub fn add(&self, info: DeviceInfo) -> Arc<FakeDev> {
-        self.add_with(info, None)
-    }
-
-    /// Like [`FakeHub::add`]; `open_errno` makes opening the device fail with that OS error.
+    /// Plug in a device: every active watch gets an `Add`. `open_errno` makes opening the device fail with that OS error.
     pub fn add_with(&self, info: DeviceInfo, open_errno: Option<i32>) -> Arc<FakeDev> {
         let dev = Arc::new(FakeDev { info: info.clone(), open_errno, state: Mutex::new(DevState::default()) });
         lock(&self.devices).push(dev.clone());

@@ -58,7 +58,3 @@ pub fn report_py_error(context: impl Into<String>, err: PyErr) -> bool {
 pub fn take() -> Vec<CapturedError> {
     std::mem::take(&mut *INBOX.lock().unwrap_or_else(|e| e.into_inner()))
 }
-
-pub fn pending() -> usize {
-    INBOX.lock().unwrap_or_else(|e| e.into_inner()).len()
-}

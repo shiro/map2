@@ -12,14 +12,6 @@ pub use pyo3::types::PyDict;
 pub use pyo3::types::PyString;
 use tokio::runtime::Runtime;
 
-#[pyclass]
-struct PyKey {
-    #[pyo3(get, set)]
-    code: u32,
-    #[pyo3(get, set)]
-    value: i32,
-}
-
 /// Sets global defaults for nodes created afterwards: the XKB keyboard `model`, `layout`,
 /// `variant` and `options` (all `str`; `variant`/`options` may be `None` to clear them).
 /// The combination is validated right away (`ValueError` for an unknown layout).

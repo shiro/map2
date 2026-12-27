@@ -196,7 +196,7 @@ pub fn map2_err(exc: Map2Exc, message: impl Into<String>) -> PyErr {
 }
 
 /// `map2.ParseError(message, input, position, hint)`. `message` should already contain the
-/// caret display; see [`caret_message`].
+/// caret display.
 pub fn parse_error(message: impl Into<String>, input: &str, position: Option<usize>, hint: Option<String>) -> PyErr {
     let message = message.into();
     let input = input.to_string();
@@ -207,19 +207,6 @@ pub fn parse_error(message: impl Into<String>, input: &str, position: Option<usi
             Err(err) => err,
         }
     })
-}
-
-/// Formats "message\n  input\n     ^ hint" for parse errors (`position` in characters).
-pub fn caret_message(message: &str, input: &str, position: Option<usize>, hint: Option<&str>) -> String {
-    let mut out = message.to_string();
-    out.push_str(&format!("\n    {input}"));
-    if let Some(pos) = position {
-        out.push_str(&format!("\n    {}^", " ".repeat(pos.min(input.chars().count()))));
-    }
-    if let Some(hint) = hint {
-        out.push_str(&format!("\n{hint}"));
-    }
-    out
 }
 
 /// A device error with errno and path: `map2.DeviceError(message, errno, path)` or the matching
@@ -325,39 +312,15 @@ pub fn with_cause(err: PyErr, cause: PyErr) -> PyErr {
 
 #[derive(Error, Debug)]
 pub enum ApplicationError {
-    #[error("unsupported platform, supported platforms are: Hyprland, X11")]
-    UnsupportedPlatform,
-    #[error("invalid key:\n{0}")]
-    KeyParse(String),
-    #[error("invalid key sequence:\n{0}")]
-    KeySequenceParse(String),
-    #[error("invalid link target")]
-    InvalidLinkTarget,
     #[error("expected a callable object (i.e. a function)")]
     NotCallable,
-    #[error("expected input '{name}' to be of type {expected_type}, not {actual_type}")]
-    InvalidInputType { name: String, expected_type: String, actual_type: String },
     #[error("expected named input '{name}' to be of type {expected_type}, not {actual_type}")]
     InvalidNamedInputType { name: String, expected_type: String, actual_type: String },
-    #[error("expected only button inputs")]
-    NonButton,
-    #[error("can't keep up with event processing, dropping events!")]
-    TooManyEvents,
 }
 
 impl From<ApplicationError> for PyErr {
     fn from(value: ApplicationError) -> Self {
-        match value {
-            ApplicationError::InvalidInputType { .. }
-            | ApplicationError::InvalidNamedInputType { .. }
-            | ApplicationError::NotCallable
-            | ApplicationError::InvalidLinkTarget => PyTypeError::new_err(value.to_string()),
-            ApplicationError::KeyParse(_) | ApplicationError::KeySequenceParse(_) | ApplicationError::NonButton => {
-                map2_err(Map2Exc::ParseError, value.to_string())
-            }
-            ApplicationError::UnsupportedPlatform => backend_unavailable(value.to_string()),
-            ApplicationError::TooManyEvents => map2_err(Map2Exc::Error, value.to_string()),
-        }
+        PyTypeError::new_err(value.to_string())
     }
 }
 
@@ -483,14 +446,6 @@ pub fn on_error(py: Python, handler: Option<PyObject>) -> PyResult<Option<PyObje
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn caret() {
-        assert_eq!(
-            caret_message("unknown key", "{left_meta}", Some(1), Some("did you mean 'leftmeta'?")),
-            "unknown key\n    {left_meta}\n     ^\ndid you mean 'leftmeta'?"
-        );
-    }
 
     #[test]
     fn errno_classes() {

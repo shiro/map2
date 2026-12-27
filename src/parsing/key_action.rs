@@ -9,7 +9,6 @@ pub enum ParsedKeyAction {
 }
 
 pub trait ParsedKeyActionVecExt {
-    fn to_input_ev(self) -> Vec<EvdevInputEvent>;
     fn to_key_actions(self) -> Vec<KeyAction>;
     fn to_key_actions_with_mods(self) -> Vec<KeyActionWithMods>;
 }
@@ -55,9 +54,5 @@ impl ParsedKeyActionVecExt for Vec<ParsedKeyAction> {
                 acc
             }
         })
-    }
-
-    fn to_input_ev(self) -> Vec<EvdevInputEvent> {
-        self.to_key_actions().into_iter().map(|x| x.to_input_ev()).collect()
     }
 }

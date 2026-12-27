@@ -229,16 +229,10 @@ impl LinkDstExt for Arc<dyn LinkDst> {
 }
 
 pub trait SubscriberHashmapExt {
-    fn send_all(&self, ev: InputEvent);
     fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop);
 }
 
 impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
-    fn send_all(&self, ev: InputEvent) {
-        self.values().for_each(|link| {
-            let _ = link.send(ev.clone());
-        });
-    }
     fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop) {
         self.values().for_each(|link| {
             let _ = link.send_from(ev.clone(), source, origin, hop);
@@ -247,16 +241,10 @@ impl SubscriberHashmapExt for HashMap<Uuid, Arc<dyn LinkDst>> {
 }
 
 pub trait SubscriberVecExt {
-    fn send_all(&self, ev: InputEvent);
     fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop);
 }
 
 impl SubscriberVecExt for Vec<Arc<dyn LinkDst>> {
-    fn send_all(&self, ev: InputEvent) {
-        self.iter().for_each(|link| {
-            let _ = link.send(ev.clone());
-        });
-    }
     fn send_all_from(&self, ev: InputEvent, source: crate::node::state::SourceId, origin: Origin, hop: Hop) {
         self.iter().for_each(|link| {
             let _ = link.send_from(ev.clone(), source, origin, hop);

@@ -3,11 +3,6 @@
 //! Logging handlers are user code: they run inside a [`crate::user_code`] scope.
 
 use crate::python::*;
-use crate::*;
-
-pub fn print_debug(msg: impl AsRef<str>) {
-    println!("[DEBUG] {}", msg.as_ref());
-}
 
 fn log(level: &str, msg: &str) {
     let logged = crate::user_code::run(
@@ -50,17 +45,5 @@ pub fn log_exception(py: Python, msg: &str, err: &PyErr) {
     if logged.is_err() {
         eprintln!("map2: {msg}:");
         err.print(py);
-    }
-}
-
-pub fn print_input_event(ev: &EvdevInputEvent) -> String {
-    match ev.event_code {
-        EventCode::EV_SYN(_) => ev.event_type().map(|t| t.to_string()).unwrap_or_default(),
-        _ => format!(
-            "Event: type: {}, code: {}, value: {}",
-            ev.event_type().map(|ev_type| format!("{}", ev_type)).unwrap_or("None".to_string()),
-            ev.event_code,
-            ev.value,
-        ),
     }
 }

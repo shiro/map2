@@ -355,10 +355,6 @@ impl Emitter {
         &mut self.out
     }
 
-    pub fn has_output(&self) -> bool {
-        !self.out.is_empty()
-    }
-
     /// The only place key events are emitted. A press of a key that isn't down is tagged with the source of its
     /// first holder (or the current source if nobody holds it, e.g. a tap) and the tag is recorded; a repeat or
     /// release is tagged with the recorded tag. Repeats and releases of keys that aren't down are dropped (no up

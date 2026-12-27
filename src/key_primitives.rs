@@ -77,25 +77,6 @@ impl From<evdev_rs::enums::EV_KEY> for Key {
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-#[allow(unused)]
-pub enum KeyValue {
-    KEEP,
-    UP,
-    DOWN,
-}
-
-impl KeyValue {
-    #[allow(unused)]
-    fn to_event_value(self) -> i32 {
-        match self {
-            KeyValue::KEEP => 2,
-            KeyValue::UP => 0,
-            KeyValue::DOWN => 1,
-        }
-    }
-}
-
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct KeyAction {
     pub key: Key,
     pub value: i32,

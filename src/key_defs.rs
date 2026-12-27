@@ -1,12 +1,8 @@
 use evdev_rs::TimeVal;
-use evdev_rs::enums::{EV_SYN, EventCode};
 
 use crate::*;
 
 pub const INPUT_EV_DUMMY_TIME: TimeVal = TimeVal { tv_sec: 0, tv_usec: 0 };
-
-pub static SYN_REPORT: EvdevInputEvent =
-    EvdevInputEvent { event_code: EventCode::EV_SYN(EV_SYN::SYN_REPORT), value: 0, time: INPUT_EV_DUMMY_TIME };
 
 pub static ALL_KEYS: &[evdev_rs::enums::EV_KEY] = &[
     KEY_RESERVED,

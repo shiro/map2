@@ -587,11 +587,6 @@ impl DeviceTask {
     pub fn stop(&self) {
         let _ = self.stop.send(true);
     }
-
-    /// A clonable handle that can only stop the task.
-    pub fn stopper(&self) -> tokio::sync::watch::Sender<bool> {
-        self.stop.clone()
-    }
 }
 
 impl Drop for DeviceTask {

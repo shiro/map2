@@ -11,7 +11,7 @@
 //!         handle(&state, ev).await; // _token dropped after handling => in-flight -1
 //!     }
 //! });
-//! tx.send(ev)?; // in-flight +1 (or a counted drop on a full bounded channel)
+//! tx.send(ev)?; // in-flight +1
 //! ```
 
 use super::inflight::Token;
@@ -20,27 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
-enum Tx<T> {
-    Bounded(mpsc::Sender<(T, Token)>),
-    Unbounded(mpsc::UnboundedSender<(T, Token)>),
-}
-
-impl<T> Clone for Tx<T> {
-    fn clone(&self) -> Self {
-        match self {
-            Tx::Bounded(s) => Tx::Bounded(s.clone()),
-            Tx::Unbounded(s) => Tx::Unbounded(s.clone()),
-        }
-    }
-}
-
-enum Rx<T> {
-    Bounded(mpsc::Receiver<(T, Token)>),
-    Unbounded(mpsc::UnboundedReceiver<(T, Token)>),
-}
-
 pub struct Sender<T> {
-    tx: Tx<T>,
+    tx: mpsc::UnboundedSender<(T, Token)>,
     stats: Arc<NodeStats>,
 }
 
@@ -51,35 +32,24 @@ impl<T> Clone for Sender<T> {
 }
 
 pub struct Receiver<T> {
-    rx: Rx<T>,
+    rx: mpsc::UnboundedReceiver<(T, Token)>,
     stats: Arc<NodeStats>,
-}
-
-/// Bounded tracked channel. A full queue makes [`Sender::send`] fail and counts a drop.
-pub fn bounded<T>(stats: Arc<NodeStats>, cap: usize) -> (Sender<T>, Receiver<T>) {
-    let (tx, rx) = mpsc::channel(cap);
-    (Sender { tx: Tx::Bounded(tx), stats: stats.clone() }, Receiver { rx: Rx::Bounded(rx), stats })
 }
 
 /// Unbounded tracked channel (never drops while the receiver is alive).
 pub fn unbounded<T>(stats: Arc<NodeStats>) -> (Sender<T>, Receiver<T>) {
     let (tx, rx) = mpsc::unbounded_channel();
-    (Sender { tx: Tx::Unbounded(tx), stats: stats.clone() }, Receiver { rx: Rx::Unbounded(rx), stats })
+    (Sender { tx, stats: stats.clone() }, Receiver { rx, stats })
 }
 
 impl<T> Sender<T> {
-    /// Non-blocking send. On failure (queue full or receiver gone) the item is returned and a drop is
+    /// Non-blocking send. If the receiver is gone, the item is returned and a drop is
     /// counted in the node's stats.
     pub fn send(&self, item: T) -> Result<(), T> {
         let token = Token::new();
         // count as queued *before* the receiver can see it, so `queued` never underflows
         self.stats.queued.fetch_add(1, Ordering::Relaxed);
-        let res = match &self.tx {
-            Tx::Bounded(tx) => tx.try_send((item, token)).map_err(|e| match e {
-                mpsc::error::TrySendError::Full(v) | mpsc::error::TrySendError::Closed(v) => v,
-            }),
-            Tx::Unbounded(tx) => tx.send((item, token)).map_err(|e| e.0),
-        };
+        let res = self.tx.send((item, token)).map_err(|e| e.0);
         match res {
             Ok(()) => {
                 self.stats.received.fetch_add(1, Ordering::Relaxed);
@@ -99,12 +69,7 @@ impl<T> Sender<T> {
     pub fn send_quiet(&self, item: T) -> Result<(), T> {
         let token = Token::new();
         self.stats.queued.fetch_add(1, Ordering::Relaxed);
-        let res = match &self.tx {
-            Tx::Bounded(tx) => tx.try_send((item, token)).map_err(|e| match e {
-                mpsc::error::TrySendError::Full(v) | mpsc::error::TrySendError::Closed(v) => v,
-            }),
-            Tx::Unbounded(tx) => tx.send((item, token)).map_err(|e| e.0),
-        };
+        let res = self.tx.send((item, token)).map_err(|e| e.0);
         res.map_err(|(item, token)| {
             self.stats.queued.fetch_sub(1, Ordering::Relaxed);
             drop(token);
@@ -112,49 +77,19 @@ impl<T> Sender<T> {
         })
     }
 
-    /// Send, waiting for queue space on bounded channels (backpressure). Fails only if the receiver is gone.
-    pub async fn send_wait(&self, item: T) -> Result<(), T> {
-        match &self.tx {
-            Tx::Unbounded(_) => self.send(item),
-            Tx::Bounded(tx) => {
-                let token = Token::new();
-                self.stats.queued.fetch_add(1, Ordering::Relaxed);
-                match tx.send((item, token)).await {
-                    Ok(()) => {
-                        self.stats.received.fetch_add(1, Ordering::Relaxed);
-                        Ok(())
-                    }
-                    Err(e) => {
-                        self.stats.queued.fetch_sub(1, Ordering::Relaxed);
-                        self.stats.record_drop();
-                        let (item, token) = e.0;
-                        drop(token);
-                        Err(item)
-                    }
-                }
-            }
-        }
-    }
-
     pub fn stats(&self) -> &Arc<NodeStats> {
         &self.stats
     }
 
     pub fn is_closed(&self) -> bool {
-        match &self.tx {
-            Tx::Bounded(tx) => tx.is_closed(),
-            Tx::Unbounded(tx) => tx.is_closed(),
-        }
+        self.tx.is_closed()
     }
 }
 
 impl<T> Receiver<T> {
     /// Receive the next item together with its in-flight token. Keep the token until the item is handled.
     pub async fn recv(&mut self) -> Option<(T, Token)> {
-        let v = match &mut self.rx {
-            Rx::Bounded(rx) => rx.recv().await,
-            Rx::Unbounded(rx) => rx.recv().await,
-        };
+        let v = self.rx.recv().await;
         if v.is_some() {
             self.stats.queued.fetch_sub(1, Ordering::Relaxed);
         }
@@ -162,10 +97,7 @@ impl<T> Receiver<T> {
     }
 
     pub fn try_recv(&mut self) -> Option<(T, Token)> {
-        let v = match &mut self.rx {
-            Rx::Bounded(rx) => rx.try_recv().ok(),
-            Rx::Unbounded(rx) => rx.try_recv().ok(),
-        };
+        let v = self.rx.try_recv().ok();
         if v.is_some() {
             self.stats.queued.fetch_sub(1, Ordering::Relaxed);
         }
