@@ -148,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 1
     if not reader.devices:
-        print("# no matching device yet, waiting (python -m map2 devices lists them)")
+        _print_line("# no matching device yet, waiting (python -m map2 devices lists them)")
     map2.wait()
     return 0
 
