@@ -132,7 +132,7 @@ def test_unmapped_transparency(kind, seed):
     rng = random.Random(f"transparent-{kind}-{seed}")
     node = {
         "mapper": map2.Mapper,
-        "modifier_noop": lambda: map2.Mapper(),
+        "modifier_noop": lambda: map2.ModifierMapper("tab"),
         "chord_noop": map2.ChordMapper,
         "text_noop": map2.TextMapper,
     }[kind]()
@@ -169,3 +169,28 @@ def test_reset_releases_everything_and_is_idempotent(seed):
     m.reset()
     t.settle()
     assert t.drain(w) == ""
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_nodes_replaced_while_typing(seed):
+    """The replaced nodes are freed at once, some of them before they handled the releases for the removed link."""
+    rng = random.Random(f"replace-{seed}")
+    make = lambda: FACTORIES[rng.choice(list(FACTORIES))](rng)
+    kbd = t.add_device("Fake Keyboard")
+    chain = [map2.Reader(filter=kbd.path), make(), make(), map2.Writer()]
+    map2.link(chain)
+    t.settle()
+    inp = random_input(rng)
+    for event in inp.split():
+        kbd.write(event)
+        if rng.random() < 0.5:
+            t.settle()
+        if rng.random() < 0.2:
+            i = rng.choice([1, 2])
+            chain[i - 1].unlink_to(chain[i])
+            chain[i] = make()
+            map2.link(chain[i - 1 : i + 2])
+    t.settle()
+    t.run_timers()
+    check(t.drain(chain[-1]), f"replace seed={seed} input={inp!r}")
+    assert all(not node.pressed_keys and not node.output_keys for node in chain[1:3])
