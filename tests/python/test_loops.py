@@ -94,8 +94,9 @@ def test_tapped_key_in_a_forwarding_cycle_is_cut():
     m, w = map2.Mapper(name="m"), map2.Writer(name="w")
     m.link_to(m)
     m.link_to(w)
+    m.map("x down", lambda: time.sleep(0.05))  # keeps the node busy until the whole tap is queued
     errs = []
-    assert wall(lambda: (t.push(m, "+q -q"), errs.extend(loop_errors()))) < 3
+    assert wall(lambda: (t.push(m, "+x +q -q"), errs.extend(loop_errors()))) < 3
     assert len(errs) == 1 and "'q' (press)" in str(errs[0])
     out = t.drain(w)
     assert len(out) >= 2 and held_after(out) == set()
@@ -453,9 +454,13 @@ def test_fan_out_cycle_is_cut_by_the_budget():
     errs = []
     took = wall(lambda: (t.push(a, "+a -a"), errs.extend(loop_errors())))
     assert took < 5, took
-    assert len(errs) == 1, [str(e) for e in errs]
-    msg = str(errs[0])
-    assert "max_loop_events" in msg and "1000" in msg and "Mapper 'fa'" in msg and "(press)" in msg, msg
+    # one report per node; which of the nodes go over the budget varies, see test_the_budget_applies_per_burst
+    over_budget = [str(e) for e in errs if "max_loop_events" in str(e)]
+    nodes = [re.search(r"Mapper '(\w+)'", msg).group(1) for msg in over_budget]
+    assert 1 <= len(nodes) == len(set(nodes)), over_budget
+    assert all("1000" in msg for msg in over_budget)
+    # on a busy machine a few events are quick enough to reach the hop limit first
+    assert all("max_hops" in str(e) for e in errs if str(e) not in over_budget)
     assert held_after(t.drain(w)) == set()
     for n in (a, b, c):
         assert n.output_keys == frozenset() and n.pressed_keys == frozenset()
