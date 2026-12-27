@@ -211,6 +211,8 @@ fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysy
 
     keymap_file.write_all("};\n".as_bytes())?;
     keymap_file.write_all("};\n".as_bytes())?;
+    // compositors map the file and read it as a C string
+    keymap_file.write_all(b"\0")?;
     keymap_file.flush()?;
 
     keymap_file.seek(SeekFrom::Start(0))?;

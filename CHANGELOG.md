@@ -115,6 +115,8 @@ the click.
   a modifier keeps it for the following keys.
 - After `ModifierMapper.reset()`, letting go of a trigger that was held no longer runs a mapping of its `"up"`
   state, as for every other key held during a reset.
+- `VirtualWriter` ends its keymap with a NUL byte, which compositors read up to. Without it, a keymap that
+  filled its last memory page could crash the compositor.
 
 ## [3.0.0] - 2026-12-25
 
