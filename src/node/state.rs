@@ -59,6 +59,8 @@ pub enum NodeMsg {
     /// away, another one still holds the key). Not a press: moves the key's hold from `from` to `to` without running
     /// any mapping. Sent right before the `SourceGone(from)`.
     Handover(Key, SourceId, SourceId),
+    /// The link that `key` arrived over from this source is gone: release it, as if the source ended.
+    Unlinked(Key, SourceId),
     /// A device connection is about to end: the releases that follow are synthetic (an unplug, not the user).
     SourceClosing(SourceId),
 }

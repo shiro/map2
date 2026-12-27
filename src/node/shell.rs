@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::routing::{LinkDst, LinkSrc, Origin};
 use super::state::{Control, NodeMsg, NodeSnapshot, Reply, SharedSnapshot, SourceId, new_shared_snapshot};
 use crate::event::InputEvent;
+use crate::fast_hash::FastSet;
 use crate::hops::Hop;
 use crate::testing::channel::{Receiver, Sender};
 use crate::testing::stats::NodeStats;
@@ -64,6 +65,8 @@ pub struct NodeShared<M> {
     pub transformer: Arc<XKBTransformer>,
     /// The node's queue: each message with its hop count (see [`crate::hops`]).
     pub tx: Sender<(NodeMsg, Hop)>,
+    /// Keys that went down over each upstream link (by link id), released when the link is removed.
+    link_keys: Mutex<HashMap<Uuid, FastSet<(SourceId, Key)>>>,
     /// Changed only under this lock, which also republishes `next` (see [`NodeShared::update_next`]).
     links: Mutex<Links>,
     /// The values of `links.next`, for the per-message path: reading it takes no lock and allocates nothing.
@@ -96,6 +99,7 @@ impl<M: MappingTable> NodeShared<M> {
             name,
             transformer,
             tx,
+            link_keys: Mutex::new(HashMap::new()),
             links: Mutex::new(Links::default()),
             next: ArcSwap::from_pointee(Vec::new()),
             snapshot: new_shared_snapshot(),
@@ -135,6 +139,20 @@ impl<M: MappingTable> NodeShared<M> {
             return obj;
         }
         py.None()
+    }
+
+    /// Queues the release of the keys held over the removed link `id`, except those another link holds as well.
+    fn release_link_keys(&self, id: &Uuid) {
+        let mut links = lock(&self.link_keys);
+        let Some(keys) = links.remove(id) else { return };
+        if self.is_closed() {
+            return; // shut down: everything is released already, and callbacks shouldn't run any more
+        }
+        let mut keys: Vec<_> = keys.into_iter().filter(|k| !links.values().any(|other| other.contains(k))).collect();
+        keys.sort_by_key(|(src, key)| (key.is_modifier(), *key, *src));
+        for (src, key) in keys {
+            let _ = self.tx.send((NodeMsg::Unlinked(key, src), 0));
+        }
     }
 
     pub fn next_links(&self) -> Vec<Arc<dyn LinkDst>> {
@@ -275,12 +293,36 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
         Ok(())
     }
     fn unlink_from(&self, id: &Uuid) -> Result<bool> {
-        Ok(lock(&self.links).prev.remove(id).is_some())
+        let removed = lock(&self.links).prev.remove(id).is_some();
+        if removed {
+            self.release_link_keys(id);
+        }
+        Ok(removed)
+    }
+    fn upstream_freed(&self, id: &Uuid) {
+        lock(&self.links).prev.remove(id);
+        lock(&self.link_keys).remove(id);
     }
     fn send(&self, ev: InputEvent) -> Result<()> {
         self.send_from(ev, SourceId::UPSTREAM, Origin::Local, 0)
     }
-    fn send_from(&self, ev: InputEvent, source: SourceId, _origin: Origin, hop: Hop) -> Result<()> {
+    fn send_from(&self, ev: InputEvent, source: SourceId, origin: Origin, hop: Hop) -> Result<()> {
+        let InputEvent::Raw(raw) = &ev;
+        // held until the event is queued, so an unlink can't queue its releases in between
+        let _held;
+        if let Some(link) = origin.link()
+            && raw.value != 2
+            && let Some(key) = Key::from_key_event(&raw.event_code)
+        {
+            let mut links = lock(&self.link_keys);
+            let keys = links.entry(*link).or_default();
+            if raw.value == 0 {
+                keys.remove(&(source, key))
+            } else {
+                keys.insert((source, key))
+            };
+            _held = links;
+        }
         self.tx.send((NodeMsg::Event(ev, source), hop)).map_err(|_| anyhow!("node '{}' is closed", self.name))
     }
     fn source_closing(&self, source: SourceId, hop: Hop) {
@@ -290,13 +332,20 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
         let _ = self.tx.send((NodeMsg::SourceGone(source), hop));
     }
     fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId, hop: Hop) {
+        for keys in lock(&self.link_keys).values_mut() {
+            if keys.remove(&(from, key)) {
+                keys.insert((to, key));
+            }
+        }
         let _ = self.tx.send((NodeMsg::Handover(key, from, to), hop));
     }
     fn py_object(&self) -> Arc<PyObject> {
         Arc::new(Python::with_gil(|py| self.handle(py)))
     }
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>> {
-        lock(&self.links).prev.drain().filter_map(|(_, v)| v.upgrade()).collect()
+        let prev: Vec<_> = lock(&self.links).prev.drain().collect();
+        prev.iter().for_each(|(id, _)| self.release_link_keys(id));
+        prev.into_iter().filter_map(|(_, v)| v.upgrade()).collect()
     }
     fn prev(&self) -> Vec<Arc<dyn LinkSrc>> {
         lock(&self.links).prev.values().filter_map(|v| v.upgrade()).collect()
@@ -591,7 +640,9 @@ fn over_limit(msg: &mut NodeMsg) -> (bool, Option<String>) {
             | Control::Timer(_)
             | Control::Interrupt => (true, None),
         },
-        NodeMsg::SourceGone(_) | NodeMsg::SourceClosing(_) | NodeMsg::Handover(..) => (true, None),
+        NodeMsg::SourceGone(_) | NodeMsg::SourceClosing(_) | NodeMsg::Unlinked(..) | NodeMsg::Handover(..) => {
+            (true, None)
+        }
     }
 }
 
@@ -619,6 +670,7 @@ fn trace_input(msg: &NodeMsg) -> Option<(String, bool)> {
         },
         NodeMsg::SourceGone(src) => (format!("{} disconnected", crate::device::sources::label(*src)), true),
         NodeMsg::SourceClosing(src) => (format!("{} closing", crate::device::sources::label(*src)), true),
+        NodeMsg::Unlinked(k, _) => (format!("-{} (unlinked)", key(k)), false),
         NodeMsg::Handover(k, from, to) => (
             format!(
                 "{} handed over from {} to {}",

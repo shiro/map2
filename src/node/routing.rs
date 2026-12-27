@@ -63,8 +63,9 @@ pub fn connect(src: &Arc<dyn LinkSrc>, dst: &Arc<dyn LinkDst>) -> PyResult<()> {
 
 /// Removes the `src -> dst` link on both sides; true if it existed.
 pub fn disconnect(src: &Arc<dyn LinkSrc>, dst: &Arc<dyn LinkDst>) -> PyResult<bool> {
-    let a = dst.unlink_from(src.id()).map_err(err_to_py)?;
-    let b = src.unlink_to(dst.id()).map_err(err_to_py)?;
+    // the source first: once the destination releases what it holds for the link, nothing more arrives over it
+    let a = src.unlink_to(dst.id()).map_err(err_to_py)?;
+    let b = dst.unlink_from(src.id()).map_err(err_to_py)?;
     Ok(a || b)
 }
 
@@ -147,6 +148,11 @@ pub trait LinkDst: Send + Sync {
     fn id(&self) -> &Uuid;
     fn link_from(&self, node: Arc<dyn LinkSrc>) -> Result<()>;
     fn unlink_from(&self, id: &Uuid) -> Result<bool>;
+    /// The linked node `id` was garbage collected. The script didn't ask for that, so unlike [`Self::unlink_from`] it
+    /// runs no callbacks for keys held over the link.
+    fn upstream_freed(&self, id: &Uuid) {
+        let _ = self.unlink_from(id);
+    }
     fn send(&self, ev: InputEvent) -> Result<()>;
     fn py_object(&self) -> Arc<PyObject>;
     fn clear_prev(&self) -> Vec<Arc<dyn LinkSrc>>;
@@ -197,19 +203,21 @@ impl LinkDstExt for Arc<dyn LinkDst> {
     }
 
     fn py_unlink_from_all(self) {
-        for node in self.clear_prev() {
+        for node in self.prev() {
             let _ = node.unlink_to(self.id());
         }
+        self.clear_prev();
     }
 
     /// `prev... -> self` becomes `prev... -> target -> self`.
     fn py_insert_before(self, target: &PyBound<PyAny>) -> PyResult<()> {
         let target_src = node_to_link_src(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
         let target_dst = node_to_link_dst(target).ok_or_else(|| wrong_node(target, "source & destination"))?;
-        let moved = self.clear_prev();
+        let moved = self.prev();
         for node in &moved {
             let _ = node.unlink_to(self.id());
         }
+        self.clear_prev();
         for node in &moved {
             if node.id() != target_src.id() {
                 connect(node, &target_dst)?;

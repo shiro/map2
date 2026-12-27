@@ -133,3 +133,82 @@ def test_link_keeps_targets_alive():
     t.push(r, "a")
     t.settle()
     assert t.drain(w) == "b"
+
+
+def wiring(kbd, *nodes):
+    chain = [map2.Reader(filter=kbd.path), *nodes, map2.Writer()]
+    map2.link(chain)
+    t.settle()
+    return chain
+
+
+@pytest.mark.parametrize("node", [map2.Mapper, map2.ChordMapper, map2.TextMapper, lambda: map2.ModifierMapper("tab")])
+@pytest.mark.parametrize(
+    "unlink",
+    [
+        lambda r, a, b: r.unlink_to(a),
+        lambda r, a, b: a.unlink_from(r),
+        lambda r, a, b: a.unlink_from_all(),
+        lambda r, a, b: a.unlink_to_all(),
+        lambda r, a, b: b.unlink_from_all(),
+        lambda r, a, b: a.insert_after(map2.Mapper()),
+        lambda r, a, b: a.insert_before(map2.Mapper()),
+    ],
+)
+def test_unlinking_releases_the_keys_held_over_the_link(node, unlink):
+    kbd = t.add_device("Fake Keyboard")
+    r, a, b, w = wiring(kbd, node(), map2.Mapper())
+    kbd.write("+left_shift +x")
+    t.settle()
+    unlink(r, a, b)
+    t.settle()
+    assert t.drain(w) == "+left_shift +x -x -left_shift"
+    kbd.write("=x -x -left_shift")
+    t.settle()
+    assert t.drain(w) == ""
+    assert w.pressed_keys == b.pressed_keys == b.output_keys == frozenset()
+
+
+def test_unlinking_keeps_a_key_that_another_link_holds():
+    kbd = t.add_device("Fake Keyboard")
+    r, a, both, w = wiring(kbd, map2.Mapper(), map2.Mapper())
+    map2.link([r, both])
+    kbd.write("+x")
+    t.settle()
+    a.unlink_to(both)
+    t.settle()
+    assert t.drain(w) == "+x"
+    kbd.write("-x")
+    t.settle()
+    assert t.drain(w) == "-x"
+
+
+def test_no_callbacks_for_held_keys_once_the_script_is_done_with_the_nodes():
+    """Freeing the Reader, or unlinking after a shutdown, isn't a key release."""
+    calls = []
+    readers = [map2.Reader(), map2.Reader()]
+    mappers = [map2.Mapper(), map2.Mapper()]
+    for r, m in zip(readers, mappers):
+        m.map("a", lambda key, state: calls.append(state))
+        r.link_to(m)
+        t.push(r, "+a")
+    t.settle()
+    del r
+    readers.pop()
+    gc.collect()
+    t.settle()
+    map2.shutdown()
+    readers[0].unlink_to(mappers[0])
+    t.settle()
+    assert calls == ["down", "down"]
+
+
+def test_unlinking_a_held_trigger_is_not_a_tap():
+    kbd = t.add_device("Fake Keyboard")
+    r, mod, w = wiring(kbd, map2.ModifierMapper("tab"))
+    kbd.write("+tab")
+    t.settle()
+    r.unlink_to(mod)
+    t.settle()
+    t.advance(1000)
+    assert t.drain(w) == ""

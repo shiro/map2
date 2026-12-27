@@ -155,7 +155,7 @@ impl ModifierMapperCore {
         }
     }
 
-    /// `unplugged`: the release is synthetic (the source disappeared) and never counts as a tap.
+    /// `unplugged`: the release is synthetic (the source or the link to it disappeared) and never counts as a tap.
     async fn handle_trigger(&mut self, shared: &Arc<ModifierMapperLink>, src: SourceId, value: i32, unplugged: bool) {
         self.engine.emitter.source = src;
         let edge = self.engine.input.update(src, self.trigger, value);
@@ -256,6 +256,10 @@ impl NodeCore for ModifierMapperCore {
                         self.engine.emitter.passthrough_other(ev)
                     }
                 },
+                NodeMsg::Unlinked(key, src) if key == self.trigger => self.handle_trigger(shared, src, 0, true).await,
+                NodeMsg::Unlinked(key, src) => {
+                    self.engine.handle_key(shared, src, key, 0, self.trigger_down).await;
+                }
                 NodeMsg::Handover(key, from, to) => self.engine.handover(key, from, to),
                 NodeMsg::SourceClosing(src) => self.closing.push(src),
                 NodeMsg::SourceGone(src) => {

@@ -767,7 +767,9 @@ impl Drop for Reader {
         // only reached for send-only readers or after close(): open readers are kept alive by
         // OPEN_READERS
         self.inner.close(false);
-        self.unlink_all();
+        for node in self.link.clear_next() {
+            node.upstream_freed(&self.inner.id);
+        }
     }
 }
 

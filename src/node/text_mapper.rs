@@ -263,6 +263,11 @@ impl NodeCore for TextCore {
                         None => self.emitter.passthrough_other(ev),
                     }
                 }
+                NodeMsg::Unlinked(key, src) => {
+                    self.emitter.source = src;
+                    self.on_key(shared, src, key, 0).await;
+                    self.emitter.settle();
+                }
                 NodeMsg::Handover(key, from, to) => {
                     self.input.handover(key, from, to);
                 }

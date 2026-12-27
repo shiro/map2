@@ -90,6 +90,9 @@ the click.
   option such as `ctrl:nocaps`, set the same `options=` in `map2.default()`.
 - `ChordMapper` types held-back keys in the order you pressed them. Pressing j and l and letting go of l
   first typed "lj" when a longer chord such as j+k+l was mapped.
+- Removing a link (`unlink_to()`, `unlink_from()`, `insert_after()`, ...) while a key is held releases the
+  key in the node behind it. The key stayed down, and your desktop kept repeating it, until you pressed it
+  again with the link restored.
 
 ## [3.0.0] - 2026-12-25
 

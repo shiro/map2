@@ -119,6 +119,7 @@ impl NodeCore for MapperCore {
                 }
                 NodeMsg::SourceClosing(_) => {}
                 NodeMsg::SourceGone(src) => self.engine.source_gone(shared, src, true).await,
+                NodeMsg::Unlinked(key, src) => self.engine.handle_key(shared, src, key, 0, true).await,
                 NodeMsg::Handover(key, from, to) => self.engine.handover(key, from, to),
             }
         })
