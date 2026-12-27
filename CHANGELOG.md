@@ -118,6 +118,8 @@ the click.
   state, as for every other key held during a reset.
 - `VirtualWriter` ends its keymap with a NUL byte, which compositors read up to. Without it, a keymap that
   filled its last memory page could crash the compositor.
+- Several `*` mappings no longer switch each other off. With `map("*capslock", "{esc}")` and
+  `map("*^h", "{left}")`, ctrl+capslock stayed capslock.
 
 ## [3.0.0] - 2026-12-25
 

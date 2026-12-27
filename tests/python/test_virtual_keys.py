@@ -348,6 +348,15 @@ def test_exact_wins_over_wildcard(io):
     )
 
 
+def test_wildcards_of_other_keys_dont_interfere(io):
+    x = io(map2.Mapper())
+    m = x.nodes[0]
+    m.map("*a", "x")
+    m.map("*^b", "y")  # needs more modifiers, but is about another key
+    assert x("+left_ctrl a -left_ctrl") == "+left_ctrl x -left_ctrl"
+    assert x("+left_ctrl b -left_ctrl") == "+left_ctrl -left_ctrl y +left_ctrl -left_ctrl"
+
+
 def test_wildcard_layer_key(io):
     """`*capslock` holds the layer even when shift is already down."""
     base, nav = map2.Mapper(), map2.Mapper()

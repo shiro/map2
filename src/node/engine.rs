@@ -229,7 +229,8 @@ pub fn lookup_plan(mappings: &Mappings, key: Key, held: ModifierSet) -> Option<P
         (down.is_some() || repeat.is_some() || up.is_some()).then_some(Plan { pattern, down, repeat, up })
     };
     held.candidates().into_iter().find_map(plan).or_else(|| {
-        let wildcards = mappings.keys().map(|k| k.modifiers).filter(|p| p.wildcard && p.matches(held));
+        let wildcards =
+            mappings.keys().filter(|k| k.key == key).map(|k| k.modifiers).filter(|p| p.wildcard && p.matches(held));
         // ties: prefer exact sides, then an arbitrary but fixed order
         plan(wildcards.max_by_key(|p| (p.specificity(), p.exact.len(), p.exact, p.any))?)
     })
