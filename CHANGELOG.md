@@ -83,6 +83,8 @@ the click.
 - A Reader or `Device.open()` with a broad filter such as `{"kind": "keyboard"}` no longer opens the virtual
   devices of the script's own Writers. Grabbing one took the output away from the desktop and fed it back
   into the script. Give the exact `path` or `name` of such a device to read it.
+- `map2.shutdown()` closes Watchers, as documented. They kept calling `on_connect` afterwards and `closed`
+  stayed false.
 
 ## [3.0.0] - 2026-12-25
 

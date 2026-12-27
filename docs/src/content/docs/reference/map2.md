@@ -228,7 +228,7 @@ map2.wait()
 Releases every key map2 pressed, ungrabs all devices and destroys all virtual devices. Runs the
 [`on_shutdown`](#on_shutdowncallback) hooks, closes every Reader (held keys are released through the
 graph), waits for the mappers, then closes every Writer. Finally every existing node is closed:
-Readers and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and
+Readers, Watchers and Writers report `closed` and the mappers raise `NodeClosed` from `send()`, `press()` and
 the other methods that feed or drive them (configuring them with `map()` still works). Nodes created
 afterwards are open. Calling it again does nothing. It runs by itself when the script ends, so you
 rarely need it. See [Running and stopping](/map2/guides/shutdown/).

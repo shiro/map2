@@ -446,6 +446,17 @@ def test_watcher_sees_devices_without_grabbing(kbd):
 
 # --- Device -----------------------------------------------------------------------------------------------
 
+def test_shutdown_closes_watchers(kbd):
+    w = map2.Watcher()
+    seen = []
+    w.on_connect(lambda info: seen.append(info.name))
+    map2.shutdown()
+    assert w.closed
+    t.add_device("Later")
+    t.settle()
+    assert seen == ["Fake Keyboard"]
+
+
 def test_device_open_exactly_one(kbd, mouse):
     dev = map2.Device.open(kbd.path)
     assert dev.name == "Fake Keyboard"

@@ -15,6 +15,8 @@ use crate::*;
 
 static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
+static ALL_WATCHERS: Mutex<Vec<std::sync::Weak<WatcherInner>>> = Mutex::new(Vec::new());
+
 #[allow(clippy::large_enum_variant)] // rare messages; boxing buys nothing
 enum Ctl {
     Hotplug(HotplugEvent, crate::testing::Token),
@@ -30,6 +32,26 @@ struct WatcherInner {
     connect_lock: Mutex<()>,
     ctl: Mutex<Option<std_mpsc::Sender<Ctl>>>,
     closed: AtomicBool,
+}
+
+impl WatcherInner {
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(ctl) = lock(&self.ctl).take() {
+            let _ = ctl.send(Ctl::Close);
+        }
+    }
+}
+
+/// Closes every Watcher (used by `map2` shutdown).
+pub fn close_all() {
+    for watcher in std::mem::take(&mut *lock(&ALL_WATCHERS)) {
+        if let Some(inner) = watcher.upgrade() {
+            inner.close();
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -122,6 +144,11 @@ impl Watcher {
             ctl: Mutex::new(None),
             closed: AtomicBool::new(false),
         });
+        {
+            let mut all = lock(&ALL_WATCHERS);
+            all.retain(|w| w.strong_count() > 0);
+            all.push(Arc::downgrade(&inner));
+        }
 
         // [T] testing hook: no device access inside map2.testing.session() unless a fake input
         // backend is installed
@@ -217,12 +244,7 @@ impl Watcher {
 
     /// Stops watching. Idempotent.
     pub fn close(&self) {
-        if self.inner.closed.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        if let Some(ctl) = lock(&self.inner.ctl).take() {
-            let _ = ctl.send(Ctl::Close);
-        }
+        self.inner.close();
     }
 }
 
