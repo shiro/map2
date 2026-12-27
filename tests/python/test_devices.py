@@ -1,6 +1,7 @@
 """Devices, Reader groups, Watcher, filters and hotplug (D1-D3, D13) on map2.testing's fake device hub."""
 
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -728,3 +729,42 @@ def test_grab_and_ungrab_reach_a_device_that_is_opening(before):
     t.settle()
     assert [d.grabbed for d in reader.devices] == [not before]
     assert device.grabbed is not before
+
+
+def test_ungrab_while_an_opening_device_goes_away():
+    """The reader's thread must not wait for the GIL while it holds the lock that ungrab() takes with the GIL. A
+    deadlock would freeze the whole process, so this runs in one of its own."""
+    script = """
+import sys, time, map2
+from map2 import testing as t
+
+def ungrab(reader):
+    try:
+        reader.ungrab()
+    except map2.DeviceDisconnected:
+        pass
+
+def keep_gil():
+    end = time.monotonic() + 0.01
+    while time.monotonic() < end:
+        pass
+
+sys.setswitchinterval(60)
+with t.session():
+    for _ in range(20):
+        reader = map2.Reader(filter="/dev/input/late", on_connect_timeout=1)
+        t.settle()
+        device = t.add_device("Late Keyboard", path="/dev/input/late")
+        keep_gil()  # the device is opened meanwhile
+        ungrab(reader)
+        device.unplug()
+        keep_gil()
+        for _ in range(40):
+            time.sleep(0)
+            ungrab(reader)
+        reader.close()
+        t.settle()
+print("done")
+"""
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+    assert res.stdout == "done\n", res

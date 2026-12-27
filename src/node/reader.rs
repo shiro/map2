@@ -238,18 +238,21 @@ fn open_and_connect(
             .insert(info.sys_path.clone(), DeviceEntry { conn, shared: shared.clone(), task, py: py_ref });
         lock(&inner.on_connect).clone()
     };
-    {
-        // `grab()`/`ungrab()` may have come while the device was opening. They set the mode first and then ask the
-        // devices they find, so with the lock held this can't undo a later call.
-        let now = lock(&inner.mode);
-        if *now != mode {
-            let result = match *now {
-                GrabMode::ReadOnly => shared.ungrab(None, false),
-                _ => shared.grab(None, *now == GrabMode::Immediate),
-            };
-            // an error means that the device is gone again; a failed grab is reported in the background
-            let _ = result;
+    // `grab()`/`ungrab()` may have come while the device was opening. They set the mode first and then ask the devices
+    // they find. The lock isn't held while asking (creating an error takes the GIL), so compare again afterwards: a
+    // call in between must not be undone.
+    let mut asked = mode;
+    loop {
+        let now = *lock(&inner.mode);
+        if now == asked {
+            break;
         }
+        asked = now;
+        // an error means that the device is gone again; a failed grab is reported in the background
+        let _ = match now {
+            GrabMode::ReadOnly => shared.ungrab(None, false),
+            _ => shared.grab(None, now == GrabMode::Immediate),
+        };
     }
     // events stay held back until on_connect returned; returning False rejects
     let rejected = handler.is_some_and(|handler| {
