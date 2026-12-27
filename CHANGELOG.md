@@ -107,6 +107,8 @@ the click.
 - `layout=` on a node or in `map2.default()` no longer inherits the `variant` of the default layout, and a
   layout that can't be loaded is reported with its variant.
 - `python -m map2 monitor` prints every line at once when its output goes to a pipe or a file.
+- A mapping to an `"up"` or `"repeat"` state also runs when the key itself is mapped to a single key
+  (`map("a", "b")` and `map("a up", "c")`). It was ignored, except when a modifier ended the mapping.
 
 ## [3.0.0] - 2026-12-25
 

@@ -268,8 +268,8 @@ mapper.map("f2 up", "{esc}")      # f2 itself still goes through; its release al
 
 The rest of the key's events follow what its press did, see
 [below](#press-and-release-stay-together). If you map `"down"`, the key itself no longer goes
-through. If you map only `"up"` or `"repeat"`, the key goes through as usual and the mapping is sent
-as well.
+through. If you map only `"up"` or `"repeat"`, the key goes through (or holds the key it is mapped to) as
+usual and the mapping is sent as well.
 
 ## Fallback for unmapped keys
 

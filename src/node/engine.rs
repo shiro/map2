@@ -369,6 +369,10 @@ impl KeyEngine {
     async fn break_out<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>, k: (SourceId, Key), why: &str) {
         let Some(mut act) = self.active.remove(&k) else { return };
         self.emitter.note(|| format!("break-out of mapping \"{}\" ({why})", trigger(act.pattern, &act.key)));
+        if act.kind == ActKind::Hold {
+            // like a release: the held key first
+            self.emitter.release_holder(HolderId::Activation(act.id));
+        }
         if let Some(up) = act.on_up.take() {
             self.run_action(shared, &mut act, up, 0).await;
         }
@@ -587,6 +591,9 @@ impl KeyEngine {
                 if let Some(k) = act.hold_key {
                     self.emitter.repeat(k);
                 }
+                if let Some(a) = act.on_repeat.clone() {
+                    self.run_action(shared, &mut act, a, 2).await;
+                }
             }
             ActKind::Passthrough => {
                 self.emitter.repeat(key);
@@ -613,8 +620,8 @@ impl KeyEngine {
         let was_effective = act.counts_as_modifier();
         let holder = HolderId::Activation(act.id);
         match act.kind {
-            ActKind::Swallowed | ActKind::Hold => {}
-            ActKind::Passthrough => {
+            ActKind::Swallowed => {}
+            ActKind::Passthrough | ActKind::Hold => {
                 self.emitter.release_holder(holder);
                 if let Some(a) = act.on_up.take() {
                     self.run_action(shared, &mut act, a, 0).await;

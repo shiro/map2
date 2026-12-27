@@ -94,6 +94,17 @@ def test_rollover_a_shift_a_up_releases_b(io):
     assert out.count(t.Event("+b")) == out.count(t.Event("-b")) == 1
 
 
+def test_state_mappings_run_along_with_a_held_key(io):
+    x = io(map2.Mapper())
+    m = x.nodes[0]
+    m.map("^a", "b")
+    m.map("^a repeat", "r")
+    m.map("^a up", "x")
+    assert x("+left_ctrl +a =a -a") == "+left_ctrl -left_ctrl +b =b +r -r -b +x -x +left_ctrl"
+    # the same when the mapping ends because ctrl is released first
+    assert x("+a -left_ctrl -a") == "-left_ctrl +b -b +x -x"
+
+
 def test_ctrl_released_before_key_no_stray_up(io):
     x = io(map2.Mapper())
     x.nodes[0].map("^a", "b")
