@@ -69,6 +69,18 @@ fn wake(reason: Wake) -> bool {
     w.active
 }
 
+/// Takes the `exit()` that the last `wait()` left pending because it raised.
+fn take_undelivered_exit() -> Option<i32> {
+    let mut w = lock(&WAIT);
+    if w.active {
+        return None;
+    }
+    match w.reason.take() {
+        Some(Wake::Exit(code)) => Some(code),
+        _ => None,
+    }
+}
+
 fn is_main_thread(py: Python) -> bool {
     fn check(py: Python) -> PyResult<bool> {
         let threading = py.import("threading")?;
@@ -417,14 +429,16 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
         return Ok(());
     }
     let main = is_main_thread(py);
+    let exit_here = main && crate::user_code::may_wait();
+    let undelivered = if exit_here { take_undelivered_exit() } else { None };
     // repeated requests while one is pending are ignored: the first code wins
-    if EXIT_REQUESTED.swap(true, Ordering::SeqCst) {
+    if EXIT_REQUESTED.swap(true, Ordering::SeqCst) && undelivered.is_none() {
         return Ok(());
     }
-    if main && crate::user_code::may_wait() {
+    if exit_here {
         EXIT_REQUESTED.store(false, Ordering::SeqCst);
         shutdown_impl(py, default_timeout())?;
-        return Err(PySystemExit::new_err(code));
+        return Err(PySystemExit::new_err(undelivered.unwrap_or(code)));
     }
     EXIT_CODE.store(code, Ordering::SeqCst);
     if wake(Wake::Exit(code)) {

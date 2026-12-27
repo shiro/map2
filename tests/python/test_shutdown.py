@@ -291,3 +291,24 @@ def test_exit_after_a_callback_error_ends_the_next_wait():
         """
     )
     assert (res.stdout, res.returncode) == ("error\n", 3), res
+
+
+def test_exit_in_the_main_thread_delivers_a_pending_one():
+    res = run_script(
+        """
+        import threading, time, map2
+        r, m = map2.Reader(), map2.Mapper()
+        r.link_to(m)
+        exiting = threading.Event()
+        m.map("a down", lambda: 1 / 0)
+        m.map("b down", lambda: (map2.exit(3), exiting.set()) and None)
+        threading.Timer(0.2, lambda: r.send("ab")).start()
+        try:
+            map2.wait(raise_errors=True)
+        except ZeroDivisionError:
+            exiting.wait(10)
+            map2.exit(1)
+        print("still running")
+        """
+    )
+    assert (res.stdout, res.returncode) == ("", 3), res
