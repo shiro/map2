@@ -137,5 +137,4 @@ harness doesn't improve: it is dominated by the GIL hand-off from the main threa
 7. **Hashing**: the per-key maps use a small FxHash-style hasher instead of SipHash.
 
 Not included: caching a Python thread state per runtime thread (saves ~10 µs per callback) needs
-CPython API outside the stable ABI, so it isn't usable with abi3 wheels; see the
-`future/perf-thread-state` branch.
+CPython API outside the stable ABI, so it isn't usable with abi3 wheels.

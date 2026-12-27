@@ -2,9 +2,8 @@
 
 local
 target
-pytests/target
-pkg
 venv*
+.env/
 *.zst
 *.tar.gz
 dist
