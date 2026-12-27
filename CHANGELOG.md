@@ -123,6 +123,8 @@ the click.
 - Callbacks no longer get `"A"` for a when the shift you hold is remapped or the trigger of a
   `ModifierMapper`. The mapping matched without shift, only the name had it.
 - `map2.testing`: an event dropped by a node left over from an earlier session no longer fails the current one (`map2.reset_all()` reaches such nodes).
+- A mapper that is freed releases the keys it holds in the nodes behind it. A hotkey that replaced its own
+  mapper (`map("^a", ...)`) left ctrl pressed on your desktop.
 
 ## [3.0.0] - 2026-12-25
 

@@ -158,10 +158,14 @@ impl<M: MappingTable> NodeShared<M> {
 
     /// Changes the downstream links and republishes the list `flush` reads. Both happen under the links lock, so
     /// concurrent changes can't publish their lists out of order.
+    /// `f` returns the targets it removes: dropping the last reference to a node unlinks it (see `Drop`), so no target
+    /// may be dropped under the lock.
     fn update_next<R>(&self, f: impl FnOnce(&mut HashMap<Uuid, Arc<dyn LinkDst>>) -> R) -> R {
         let mut links = lock(&self.links);
         let r = f(&mut links.next);
-        self.next.store(Arc::new(links.next.values().cloned().collect()));
+        let old = self.next.swap(Arc::new(links.next.values().cloned().collect()));
+        drop(links);
+        drop(old);
         r
     }
 
@@ -259,6 +263,17 @@ impl<M: MappingTable> NodeShared<M> {
     }
 }
 
+impl<M> Drop for NodeShared<M> {
+    /// Nothing can release what the node holds downstream any more (a script that replaces a node while a key is
+    /// down may drop it before it handled the release), so its links are removed like with `unlink_to()`.
+    fn drop(&mut self) {
+        let links = self.links.get_mut().unwrap_or_else(|e| e.into_inner());
+        for target in std::mem::take(&mut links.next).into_values() {
+            let _ = target.unlink_from(&self.id);
+        }
+    }
+}
+
 impl<M: MappingTable> LinkSrc for NodeShared<M> {
     fn id(&self) -> &Uuid {
         &self.id
@@ -268,7 +283,7 @@ impl<M: MappingTable> LinkSrc for NodeShared<M> {
         Ok(())
     }
     fn unlink_to(&self, id: &Uuid) -> Result<bool> {
-        Ok(self.update_next(|next| next.remove(id).is_some()))
+        Ok(self.update_next(|next| next.remove(id)).is_some())
     }
     fn py_object(&self) -> Arc<PyObject> {
         Arc::new(Python::with_gil(|py| self.handle(py)))

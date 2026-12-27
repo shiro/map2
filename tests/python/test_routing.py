@@ -212,3 +212,55 @@ def test_unlinking_a_held_trigger_is_not_a_tap():
     t.settle()
     t.advance(1000)
     assert t.drain(w) == ""
+
+
+def test_replacing_a_mapper_in_its_callback_releases_held_modifiers():
+    """The old mapper is freed before the modifier of the hotkey goes up."""
+    kbd = t.add_device("Fake Keyboard")
+    r, w = map2.Reader(filter=kbd.path), map2.Writer()
+
+    def replace(key, state):
+        if state == "down":
+            r.unlink_to_all()
+            map2.link([r, map2.Mapper(), w])
+
+    old = map2.Mapper()
+    old.map("^a", replace)
+    map2.link([r, old, w])
+    del old
+    kbd.write("+left_ctrl +a")
+    t.settle()
+    assert t.drain(w) == "+left_ctrl -left_ctrl"
+    kbd.write("-a -left_ctrl b")
+    t.settle()
+    assert t.drain(w) == "b"
+
+
+def test_freed_mapper_releases_its_keys_in_the_next_nodes():
+    m1, m2, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    m2.map("x", "y")
+    map2.link([m1, m2, w])
+    m1.press("x")
+    t.settle()
+    del m1
+    gc.collect()
+    t.settle()
+    assert t.drain(w) == "+y -y"
+    assert m2.pressed_keys == frozenset()
+
+
+def test_unlinking_the_last_reference_to_a_node_in_a_cycle():
+    """The freed node unlinks itself from the node whose links are being changed."""
+    a, b, w = map2.Mapper(), map2.Mapper(), map2.Writer()
+    a.link_to(b)
+    b.link_to(a)
+    a.link_to(w)
+    b.press("x")
+    t.settle()
+    del b
+    gc.collect()
+    a.unlink_to(next(n for n in a.next if isinstance(n, map2.Mapper)))
+    gc.collect()
+    t.settle()
+    assert w.pressed_keys == frozenset()
+    assert a.prev == []
