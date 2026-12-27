@@ -706,7 +706,8 @@ pub fn start_timer(tx: &Sender<(NodeMsg, Hop)>, delay: Duration, id: u64, hop: H
     let tx = tx.clone();
     crate::testing::spawn(async move {
         crate::testing::sleep(delay).await;
-        let _ = tx.send((NodeMsg::Control(Control::Timer(id), None), hop));
+        // [T] quiet: the node may be freed by now
+        let _ = tx.send_quiet((NodeMsg::Control(Control::Timer(id), None), hop));
     })
 }
 

@@ -135,6 +135,7 @@ the click.
   such as `"v2"` never fired with the 2 of the numpad.
 - `map2.exit()` is no longer lost when `map2.wait(raise_errors=True)` raises a callback's error at the same
   moment. The next `wait()` went on, and every later `exit()` did nothing.
+- `map2.testing`: a timer of a node that was freed no longer fails the session as a dropped event.
 
 ## [3.0.0] - 2026-12-25
 

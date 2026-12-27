@@ -1,5 +1,6 @@
 """Self-tests of map2.testing: notation, settle(), the virtual clock, error capture."""
 
+import gc
 import threading
 
 import pytest
@@ -256,3 +257,14 @@ def test_event_equality_with_virtual_names_and_aliases():
     assert t.Event("-%launch") == "-%launch"
     assert t.Event("+left_ctrl") == "+leftctrl"  # aliases parse to the same event
     assert t.Event("+&nav") != "+%launch"
+
+
+def test_a_timer_of_a_freed_node_is_not_a_dropped_event():
+    m, w = map2.ChordMapper(), map2.Writer()
+    m.map(["a", "b"], "x")
+    m.link_to(w)
+    t.push(m, "+a")  # waits for b
+    t.settle()
+    del m
+    gc.collect()
+    t.run_timers()  # the end of the test's session fails if the timer counts
