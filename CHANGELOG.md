@@ -95,6 +95,8 @@ the click.
   again with the link restored.
 - `map2.wait(signals=[...])` with an unknown signal name leaves the signal handlers as they were. After the
   error, Ctrl+C no longer did anything.
+- `VirtualWriter.send()` types every code point. Flags, joined emoji and combining accents lost all but
+  their first one.
 
 ## [3.0.0] - 2026-12-25
 

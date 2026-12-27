@@ -8,7 +8,6 @@ use anyhow::{Result, anyhow};
 use itertools::Itertools;
 use pyo3::types::PyDict;
 use tempfile::tempfile;
-use unicode_segmentation::UnicodeSegmentation;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_keyboard::KeymapFormat::XkbV1;
 use wayland_client::protocol::wl_seat;
@@ -144,11 +143,7 @@ impl VirtualKeyboard {
     }
 
     pub fn send(&mut self, input: &str) -> Result<()> {
-        let keysyms: Vec<Keysym> = input
-            .graphemes(true)
-            .filter_map(|g| g.chars().next())
-            .map(|c| xkbcommon::xkb::utf32_to_keysym(c as u32))
-            .collect();
+        let keysyms = keysyms(input);
         if keysyms.is_empty() {
             return Ok(());
         }
@@ -174,6 +169,19 @@ impl VirtualKeyboard {
     }
 }
 
+/// One keysym per code point: flags, joined emoji and combining accents consist of several.
+fn keysyms(input: &str) -> Vec<Keysym> {
+    input.replace("\r\n", "\r").chars().map(|c| xkbcommon::xkb::utf32_to_keysym(c as u32)).collect()
+}
+
+/// The name of a keysym in a keymap. Unicode keysyms go by number: the compositor's xkbcommon may not know newer names.
+fn keysym_name(key: &Keysym) -> String {
+    match key.name().filter(|_| key.raw() < 0x100_0000) {
+        Some(name) => name[3..].to_string(),
+        None => format!("U{:X}", key.raw() & 0xFF_FFFF),
+    }
+}
+
 fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysym, u32>) -> Result<()> {
     let mut keymap_file = tempfile().map_err(|_| anyhow!("unable to create temporary file"))?;
 
@@ -196,12 +204,7 @@ fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysy
     for (key, idx) in keymap.iter().sorted() {
         keymap_file.write_all(format!("key <K{}> {{[", idx + 1).as_bytes())?;
 
-        let alias = if let Some(name) = key.name() {
-            name[3..name.len()].to_string()
-        } else {
-            format!("U{:X}", key.raw() & 0xFFFFF).to_string()
-        };
-        keymap_file.write_all(alias.as_bytes())?;
+        keymap_file.write_all(keysym_name(key).as_bytes())?;
 
         keymap_file.write_all("]};\n".as_bytes())?;
     }
@@ -218,4 +221,22 @@ fn init_virtual_keyboard(keyboard: &ZwpVirtualKeyboardV1, keymap: &HashMap<Keysy
     keyboard.keymap(XkbV1 as u32, keymap_fd, keymap_size);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_point_is_typed() {
+        let names = |s: &str| keysyms(s).iter().map(keysym_name).collect::<Vec<_>>();
+        assert_eq!(names("aé\r\n"), ["a", "eacute", "Return"]);
+        assert_eq!(names("e\u{301}"), ["e", "U301"]);
+        assert_eq!(names("🇯🇵"), ["U1F1EF", "U1F1F5"]);
+        assert_eq!(names("👩\u{200d}💻"), ["U1F469", "U200D", "U1F4BB"]);
+        assert_eq!(names("\u{10fffd}"), ["U10FFFD"]);
+        for (key, name) in keysyms("e\u{301}👩é\n").iter().zip(names("e\u{301}👩é\n")) {
+            assert_eq!(xkbcommon::xkb::keysym_from_name(&name, 0), *key, "{name}");
+        }
+    }
 }

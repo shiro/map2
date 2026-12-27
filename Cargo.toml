@@ -41,6 +41,5 @@ wayland-protocols-misc = { version = "0.2.0", features = [
 ] }
 wayland-protocols-wlr = { version = "0.2.0", features = ["client"] }
 xkeysym = "0.2.0"
-unicode-segmentation = "1.10.1"
 xkbcommon = { version = "0.7.0", features = ["wayland"] }
 
