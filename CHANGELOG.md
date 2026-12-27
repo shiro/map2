@@ -100,6 +100,8 @@ the click.
 - `map2.Window` connects again when the X11 or Wayland display server goes away and comes back; it stopped
   for good. Until then no window counts as focused, on Hyprland too.
 - On X11, `map2.Window` notices when the focused window changes its title, as on the other desktops.
+- A default Writer can send the keys `zoom` and `screen`. They were missing from its key list, so the kernel
+  dropped them.
 
 ## [3.0.0] - 2026-12-25
 

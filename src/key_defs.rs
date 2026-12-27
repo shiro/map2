@@ -272,8 +272,10 @@ pub static ALL_KEYS: &[evdev_rs::enums::EV_KEY] = &[
     KEY_TITLE,
     KEY_SUBTITLE,
     KEY_ANGLE,
+    KEY_ZOOM,
     KEY_MODE,
     KEY_KEYBOARD,
+    KEY_SCREEN,
     KEY_PC,
     KEY_TV,
     KEY_TV2,
@@ -877,6 +879,13 @@ mod tests {
         assert!(s.iter().any(|x| normalize_name(x) == "pagedown"), "{s:?}");
         let s = suggest_key_names("lft_ctrl", 3);
         assert!(s.iter().any(|x| x == "left_ctrl"), "{s:?}");
+    }
+
+    #[test]
+    fn a_default_writer_can_send_every_key() {
+        let missing: Vec<_> =
+            all_ev_keys().filter(|(k, name)| name.starts_with("KEY_") && !ALL_KEYS.contains(k)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]
