@@ -122,6 +122,7 @@ the click.
   `map("*^h", "{left}")`, ctrl+capslock stayed capslock.
 - Callbacks no longer get `"A"` for a when the shift you hold is remapped or the trigger of a
   `ModifierMapper`. The mapping matched without shift, only the name had it.
+- `map2.testing`: an event dropped by a node left over from an earlier session no longer fails the current one (`map2.reset_all()` reaches such nodes).
 
 ## [3.0.0] - 2026-12-25
 

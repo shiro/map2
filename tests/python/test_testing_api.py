@@ -147,6 +147,17 @@ def test_invalid_callback_return_raises_typeerror_on_settle(chain):
     assert t.drain(w) == ""  # the event is dropped
 
 
+def test_nodes_of_an_earlier_session_do_not_fail_the_next(chain):
+    r, m, w = chain(map2.Mapper())
+    t.push(r, "+a")
+    t.settle()
+    w.close()
+    t._session_exit()
+    with t.session():
+        map2.reset_all()  # also reaches m, which releases "a" into the closed writer
+    t._session_enter(clock="virtual", errors="collect")
+
+
 def test_stuck_work_does_not_leak_into_next_session():
     # leave work parked on a virtual timer, end the session without advancing, and check that a new session
     # starts quiescent
