@@ -94,8 +94,8 @@ the click.
 - Removing a link (`unlink_to()`, `unlink_from()`, `insert_after()`, ...) while a key is held releases the
   key in the node behind it. The key stayed down, and your desktop kept repeating it, until you pressed it
   again with the link restored.
-- `map2.wait(signals=[...])` with an unknown signal name leaves the signal handlers as they were. After the
-  error, Ctrl+C no longer did anything.
+- `map2.wait(signals=[...])` with a signal that is unknown, can't be handled or is listed twice leaves the
+  signal handlers as they were. Ctrl+C no longer did anything afterwards.
 - `VirtualWriter.send()` types every code point. Flags, joined emoji and combining accents lost all but
   their first one.
 - `map2.Window` connects again when the X11 or Wayland display server goes away and comes back; it stopped
@@ -133,6 +133,8 @@ the click.
   modifier.
 - `TextMapper` counts numpad digits as typed text while Num Lock is on. They cleared the buffer, so a hotstring
   such as `"v2"` never fired with the 2 of the numpad.
+- `map2.exit()` is no longer lost when `map2.wait(raise_errors=True)` raises a callback's error at the same
+  moment. The next `wait()` went on, and every later `exit()` did nothing.
 
 ## [3.0.0] - 2026-12-25
 

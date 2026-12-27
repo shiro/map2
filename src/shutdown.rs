@@ -48,17 +48,25 @@ enum Wake {
     Exit(i32),
 }
 
-static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+struct WaitState {
+    /// `wait()` is running
+    active: bool,
+    /// the first reason to end it
+    reason: Option<Wake>,
+}
+
+static WAIT: Mutex<WaitState> = Mutex::new(WaitState { active: false, reason: None });
 static WAKE_CV: Condvar = Condvar::new();
-static IN_WAIT: AtomicBool = AtomicBool::new(false);
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
-fn wake(reason: Wake) {
-    let mut w = lock(&WAKE);
-    if w.is_none() {
-        *w = Some(reason);
+/// Ends `wait()`; false if it isn't running.
+fn wake(reason: Wake) -> bool {
+    let mut w = lock(&WAIT);
+    if w.active {
+        w.reason.get_or_insert(reason);
+        WAKE_CV.notify_all();
     }
-    WAKE_CV.notify_all();
+    w.active
 }
 
 fn is_main_thread(py: Python) -> bool {
@@ -331,38 +339,35 @@ pub fn wait(
     }
     let signals = signals.unwrap_or_else(|| vec!["SIGINT".into(), "SIGTERM".into(), "SIGHUP".into()]);
     let deadline = timeout.map(|t| Instant::now() + crate::conversions::duration_ms(t));
-    *lock(&WAKE) = None;
-
-    // temporarily route the listed signals to us (signal handlers only work on the main thread)
     let signal_mod = py.import("signal")?;
-    let mut previous: Vec<(Bound<PyAny>, Bound<PyAny>)> = vec![];
-    if is_main_thread(py) {
-        let handler = wrap_pyfunction!(_wait_signal_handler, py)?;
-        // look up all of them first: an unknown one must not leave the others routed to us
-        let signums = signals
-            .iter()
-            .map(|name| {
-                signal_mod.getattr(name.as_str()).map_err(|_| {
-                    PyValueError::new_err(format!("unknown signal '{name}', expected names like 'SIGINT'"))
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        for signum in signums {
-            let prev = signal_mod.call_method1("getsignal", (&signum,))?;
-            signal_mod.call_method1("signal", (&signum, &handler))?;
-            previous.push((signum, prev));
-        }
+    {
+        let mut w = lock(&WAIT);
+        w.active = true;
+        // an `exit()` that couldn't be delivered because the last `wait()` raised is still pending
+        w.reason = w.reason.take().filter(|r| matches!(r, Wake::Exit(_)));
     }
 
-    IN_WAIT.store(true, Ordering::SeqCst);
-    let result = (|| -> PyResult<Option<Wake>> {
+    let mut previous: Vec<(Bound<PyAny>, Bound<PyAny>)> = vec![];
+    let result = (|| -> PyResult<()> {
+        // temporarily route the listed signals to us (signal handlers only work on the main thread)
+        if is_main_thread(py) {
+            let handler = wrap_pyfunction!(_wait_signal_handler, py)?;
+            for name in &signals {
+                let signum = signal_mod.getattr(name.as_str()).map_err(|_| {
+                    PyValueError::new_err(format!("unknown signal '{name}', expected names like 'SIGINT'"))
+                })?;
+                let prev = signal_mod.call_method1("getsignal", (&signum,))?;
+                signal_mod.call_method1("signal", (&signum, &handler))?;
+                previous.push((signum, prev));
+            }
+        }
         loop {
             let woken = py.allow_threads(|| {
-                let guard = lock(&WAKE);
+                let guard = lock(&WAIT);
                 let (guard, _) = WAKE_CV
-                    .wait_timeout_while(guard, Duration::from_millis(50), |w| w.is_none())
+                    .wait_timeout_while(guard, Duration::from_millis(50), |w| w.reason.is_none())
                     .unwrap_or_else(|e| e.into_inner());
-                guard.clone()
+                guard.reason.is_some()
             });
             py.check_signals()?;
             if raise_errors
@@ -371,20 +376,23 @@ pub fn wait(
             {
                 return Err(err);
             }
-            if let Some(w) = woken.or_else(|| lock(&WAKE).clone()) {
-                return Ok(Some(w));
-            }
-            if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Ok(None);
+            if woken || deadline.is_some_and(|d| Instant::now() >= d) {
+                return Ok(());
             }
         }
     })();
-    IN_WAIT.store(false, Ordering::SeqCst);
-    for (signum, prev) in previous {
+    for (signum, prev) in previous.into_iter().rev() {
         let _ = signal_mod.call_method1("signal", (signum, prev));
     }
+    // taken only now, so nothing that arrives after the loop ended is lost
+    let reason = {
+        let mut w = lock(&WAIT);
+        w.active = false;
+        if result.is_ok() { w.reason.take() } else { None }
+    };
+    result?;
 
-    match result? {
+    match reason {
         None => Ok(None),
         Some(Wake::Signal(name)) => Ok(Some(name)),
         Some(Wake::Exit(code)) => {
@@ -418,8 +426,7 @@ pub fn exit(py: Python, code: Option<i32>) -> PyResult<()> {
         return Err(PySystemExit::new_err(code));
     }
     EXIT_CODE.store(code, Ordering::SeqCst);
-    if IN_WAIT.load(Ordering::SeqCst) {
-        wake(Wake::Exit(code));
+    if wake(Wake::Exit(code)) {
         return Ok(());
     }
     if main {

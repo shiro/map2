@@ -258,15 +258,36 @@ def test_shutdown_and_session_default_to_the_shutdown_timeout():
     map2.shutdown(timeout=200)
 
 
-def test_wait_with_an_unknown_signal_leaves_the_handlers_alone():
+@pytest.mark.parametrize("other", ["SIGNOPE", "SIGKILL", "SIGINT"])  # unknown, can't be handled, listed twice
+def test_wait_restores_the_signal_handlers(other):
     res = run_script(
-        """
+        f"""
         import signal, map2
         before = signal.getsignal(signal.SIGINT)
         try:
-            map2.wait(signals=["SIGINT", "SIGNOPE"], timeout=10)
-        except ValueError:
-            print(signal.getsignal(signal.SIGINT) is before)
+            map2.wait(signals=["SIGINT", "{other}"], timeout=10)
+        except (ValueError, OSError):
+            pass
+        print(signal.getsignal(signal.SIGINT) is before)
         """
     )
     assert res.stdout == "True\n", res
+
+
+def test_exit_after_a_callback_error_ends_the_next_wait():
+    res = run_script(
+        """
+        import threading, map2
+        r, m = map2.Reader(), map2.Mapper()
+        r.link_to(m)
+        m.map("a down", lambda: 1 / 0)
+        m.map("b down", lambda: map2.exit(3))
+        threading.Timer(0.2, lambda: r.send("ab")).start()
+        try:
+            map2.wait(raise_errors=True)
+        except ZeroDivisionError:
+            print("error")
+        map2.wait(timeout=5000)
+        """
+    )
+    assert (res.stdout, res.returncode) == ("error\n", 3), res
