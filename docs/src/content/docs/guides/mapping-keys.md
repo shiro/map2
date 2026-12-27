@@ -224,7 +224,9 @@ mapper.map("^+c", "{ctrl down}c{ctrl up}")  # ctrl+shift+c gets the plain ctrl+c
 ```
 
 When a mapping fires, map2 sends exactly the destination's modifiers: for `map("^a", "b")` it lifts
-ctrl on the output before pressing `b`, and puts it back afterwards if you are still holding it.
+ctrl on the output before pressing `b`, and puts it back afterwards if you are still holding it. The next
+key you press ends a mapping that lifts or adds modifiers, so with `map("1", "!")`, typing 1 and a in one
+roll gives `!a`.
 
 ## Extra modifiers with `*`
 

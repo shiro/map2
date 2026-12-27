@@ -87,6 +87,24 @@ def test_break_out_when_modifier_added(m_io):  # break4
     assert m_io("+left_meta +q left_shift -q") == "+left_meta -left_meta +t -t +left_shift +left_meta -left_shift"
 
 
+def test_added_modifiers_end_with_the_next_key(io):
+    x = io(map2.Mapper())
+    m = x.nodes[0]
+    m.map("1", "!")
+    m.map_key("2", "^c")
+    # "!a", not "!A"
+    assert x("+1 +a -1 -a") == "+left_shift +1 -1 -left_shift +a -a"
+    # ctrl+c, not ctrl+shift+c
+    assert x("+1 +2 -1 -2") == "+left_shift +1 -1 -left_shift +left_ctrl +c -c -left_ctrl"
+    # modifiers that the user holds as well stay, and so does the mapping
+    assert x("+1 +left_shift +a -1 -a -left_shift") == "+left_shift +1 +a -1 -a -left_shift"
+    # a key that becomes a modifier with more modifiers keeps them for other keys
+    m.map_key("capslock", "^!left_shift")
+    assert x("+capslock +a -a -capslock") == (
+        "+left_ctrl +left_alt +left_shift +a -a -left_shift -left_alt -left_ctrl"
+    )
+
+
 def test_rollover_a_shift_a_up_releases_b(io):
     x = io(map2.Mapper())
     x.nodes[0].map("a", "b")

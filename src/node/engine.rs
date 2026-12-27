@@ -8,8 +8,8 @@
 //! and ctrl is released while `a` is held), the mapping's output is released right away (`b up`, or the callback is
 //! called with `"up"`) and the remaining repeat/up events of the physically held key are ignored. Mappings without
 //! modifiers (`a -> b`, `capslock -> leftctrl`) are not affected by modifier changes. Pressing another key while a
-//! mapping holds modifiers lifted (`^a -> b`, then `c`) breaks out of it as well, so the new key sees the real
-//! modifiers.
+//! mapping holds modifiers lifted (`^a -> b`, then `c`) or adds some (`a -> +b`, then `c`) breaks out of it as well,
+//! so the new key sees the real modifiers.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -111,6 +111,8 @@ pub struct Activation {
     pub on_repeat: Option<RuntimeAction>,
     pub on_up: Option<RuntimeAction>,
     pub hold_key: Option<Key>,
+    /// holds modifiers downstream that are meant for its output key only (`a -> +b`)
+    pub output_mods: bool,
     /// the original key was forwarded (passthrough, or a callback returned True)
     pub passed: bool,
     pub since: Instant,
@@ -382,6 +384,7 @@ impl KeyEngine {
         act.on_repeat = None;
         act.passed = false;
         act.hold_key = None;
+        act.output_mods = false;
         self.active.insert(k, act);
     }
 
@@ -414,8 +417,22 @@ impl KeyEngine {
         }
     }
 
-    /// Break out of the hold that currently has modifiers lifted (if any).
-    async fn break_out_masked<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>) {
+    /// Break out of the holds that change the modifiers for their output: those that add modifiers nobody else holds
+    /// and the one that currently has modifiers lifted (if any).
+    async fn break_out_modified<M: KeyTable>(&mut self, shared: &Arc<NodeShared<M>>) {
+        let own: Vec<HolderId> =
+            self.active.values().filter(|a| a.output_mods).map(|a| HolderId::Activation(a.id)).collect();
+        let adding = self.emitter.modifiers_held_only_by(&own);
+        let mut keys: Vec<((SourceId, Key), u64)> = self
+            .active
+            .iter()
+            .filter(|(_, a)| adding.contains(&HolderId::Activation(a.id)))
+            .map(|(k, a)| (*k, a.id))
+            .collect();
+        keys.sort_by_key(|(_, id)| *id);
+        for (k, _) in keys {
+            self.break_out(shared, k, "another key was pressed").await;
+        }
         let Some(owner) = self.emitter.mask_owner() else { return };
         let k = self.active.iter().find(|(_, a)| a.id == owner).map(|(k, _)| *k);
         match k {
@@ -484,7 +501,7 @@ impl KeyEngine {
                 self.break_out_mismatched(shared, eff_with_key, scope).await;
             }
         } else {
-            self.break_out_masked(shared).await;
+            self.break_out_modified(shared).await;
             self.emitter.settle();
         }
 
@@ -500,6 +517,7 @@ impl KeyEngine {
             on_repeat: None,
             on_up: None,
             hold_key: None,
+            output_mods: false,
             passed: false,
             since: crate::testing::now(),
         };
@@ -549,6 +567,7 @@ impl KeyEngine {
                             for m in mods.iter() {
                                 self.emitter.press(holder, m.key());
                             }
+                            act.output_mods = seq.last().is_some_and(|a| !a.key.is_modifier());
                         }
                         self.emitter.emit_seq(&seq);
                     }
@@ -565,6 +584,7 @@ impl KeyEngine {
                         }
                         self.emitter.press(holder, dst.key);
                         act.hold_key = Some(dst.key);
+                        act.output_mods = !dst.key.is_modifier();
                     }
                     Some(RuntimeAction::PythonCallback(cb)) => {
                         self.emitter.note(|| format!("mapping \"{}\": callback", t()));
@@ -679,6 +699,7 @@ impl KeyEngine {
             a.on_up = None;
             a.passed = false;
             a.hold_key = None;
+            a.output_mods = false;
         }
         self.script.clear();
     }

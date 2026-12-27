@@ -109,6 +109,10 @@ the click.
 - `python -m map2 monitor` prints every line at once when its output goes to a pipe or a file.
 - A mapping to an `"up"` or `"repeat"` state also runs when the key itself is mapped to a single key
   (`map("a", "b")` and `map("a up", "c")`). It was ignored, except when a modifier ended the mapping.
+- The modifiers of a mapping's destination no longer reach the next key. With `map("1", "!")`, pressing a
+  before letting go of 1 gave `!A`, and with `map_key("c", "^c")` the next letter became a ctrl shortcut.
+  Pressing another key now ends such a mapping first, as it already did for `map("^a", "b")`. A key mapped to
+  a modifier keeps it for the following keys.
 
 ## [3.0.0] - 2026-12-25
 

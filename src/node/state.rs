@@ -443,6 +443,15 @@ impl Emitter {
         v
     }
 
+    /// Those of `candidates` that hold a modifier nobody but them holds.
+    pub fn modifiers_held_only_by(&self, candidates: &[HolderId]) -> Vec<HolderId> {
+        self.holders
+            .iter()
+            .filter(|(k, hs)| k.is_modifier() && hs.iter().all(|(h, _)| candidates.contains(h)))
+            .flat_map(|(_, hs)| hs.iter().map(|(h, _)| *h))
+            .collect()
+    }
+
     pub fn physical_mods(&self) -> ModifierSet {
         self.down.iter().filter_map(|(k, _)| Modifier::from_key(k)).collect()
     }
