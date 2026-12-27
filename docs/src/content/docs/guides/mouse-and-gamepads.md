@@ -78,8 +78,8 @@ Handlers run for every event and a mouse sends hundreds per second, so keep them
 callbacks, a handler can also take fewer parameters or a `ctx` keyword.
 
 :::note
-Modern mice also send high-resolution wheel events (`rel_wheel_hi_res`). If scrolling behaves oddly
-after you change `rel_wheel`, handle or drop `rel_wheel_hi_res` too.
+High-resolution wheel events (`rel_wheel_hi_res`) aren't supported: handlers don't get them and a Writer
+doesn't send them. Such a wheel scrolls in whole steps.
 :::
 
 ## Emitting motion
