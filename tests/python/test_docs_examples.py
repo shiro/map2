@@ -12,6 +12,7 @@ map2.wait() returns at once in a testing session, and map2.exit() is allowed. Bl
 (fragments, shell sessions, code that needs a real desktop) are not run.
 """
 
+import logging
 import pathlib
 import re
 import textwrap
@@ -72,8 +73,12 @@ def test_docs_example_runs(path, line, code, capsys):
     t.add_device("My Mouse", path="/dev/input/by-id/my-mouse", kind="mouse")
     t.add_device("My Gamepad", path="/dev/input/by-id/my-gamepad", kind="joystick")
     compiled = compile(code, f"{path}:{line}", "exec")
+    logger = logging.getLogger("map2")
+    level = logger.level
     try:
         exec(compiled, {"__name__": "__main__"})
     except SystemExit:
         pass
+    finally:
+        logger.setLevel(level)
     t.settle()
