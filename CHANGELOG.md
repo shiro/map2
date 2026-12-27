@@ -129,6 +129,8 @@ the click.
   unplugged.
 - Linking a device of a Reader directly to a Writer that the Reader is linked to no longer leaves a key down
   that was held at that moment.
+- A modifier that a callback forwards by returning `True` ends mappings that don't expect it, like an unmapped
+  modifier.
 
 ## [3.0.0] - 2026-12-25
 

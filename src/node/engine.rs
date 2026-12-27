@@ -591,6 +591,10 @@ impl KeyEngine {
                         self.emitter.note(|| format!("mapping \"{}\": callback", t()));
                         act.kind = ActKind::Callback;
                         let ret = self.call(shared, &cb, key, 1).await;
+                        if is_mod && matches!(ret, CallbackReturn::PassThrough) {
+                            // forwarded: it counts from now on, as if it was unmapped
+                            self.break_out_mismatched(shared, eff_with_key, scope).await;
+                        }
                         self.apply_return(&mut act, ret, 1);
                     }
                 }

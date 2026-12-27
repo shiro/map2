@@ -87,6 +87,13 @@ def test_break_out_when_modifier_added(m_io):  # break4
     assert m_io("+left_meta +q left_shift -q") == "+left_meta -left_meta +t -t +left_shift +left_meta -left_shift"
 
 
+def test_break_out_when_a_callback_forwards_a_modifier(io):
+    m = map2.Mapper()
+    m.map("^a", "b")
+    m.map("*left_shift", lambda: True)
+    assert io(m)("+left_ctrl +a +left_shift") == "+left_ctrl -left_ctrl +b -b +left_shift +left_ctrl"
+
+
 def test_callback_names_ignore_a_remapped_modifier(io):
     x = io(map2.Mapper())
     m = x.nodes[0]
