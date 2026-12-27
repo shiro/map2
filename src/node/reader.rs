@@ -144,6 +144,15 @@ impl ReaderInner {
         lock(&self.devices).values().map(|e| e.shared.clone()).collect()
     }
 
+    /// Calls `f` for every open device, also after one failed; returns the first error.
+    fn for_each_device(&self, f: impl Fn(&DeviceShared) -> PyResult<()>) -> PyResult<()> {
+        let mut result = Ok(());
+        for device in self.device_shared() {
+            result = result.and(f(&device));
+        }
+        result
+    }
+
     /// Stops all devices (synthetic releases, ungrab) and the control thread; with `unlink`, the
     /// control thread then removes the links. Returns a receiver that gets a message once that is done, or
     /// `None` if there is nothing to wait for. Waiting for it is up to the caller.
@@ -634,8 +643,7 @@ impl Reader {
     #[pyo3(signature = (*, immediately=false))]
     pub fn grab(&self, py: Python, immediately: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = if immediately { GrabMode::Immediate } else { GrabMode::WhenIdle };
-        let devices = self.inner.device_shared();
-        devices.iter().try_for_each(|d| d.grab(Some(py), immediately))
+        self.inner.for_each_device(|d| d.grab(Some(py), immediately))
     }
 
     /// Ungrabs every device (with `release=True`, held keys are released first); devices
@@ -644,8 +652,7 @@ impl Reader {
     #[pyo3(signature = (release=true))]
     pub fn ungrab(&self, py: Python, release: bool) -> PyResult<()> {
         *lock(&self.inner.mode) = GrabMode::ReadOnly;
-        let devices = self.inner.device_shared();
-        devices.iter().try_for_each(|d| d.ungrab(Some(py), release))
+        self.inner.for_each_device(|d| d.ungrab(Some(py), release))
     }
 
     /// Whether `close()` was called (or map2 shut down).

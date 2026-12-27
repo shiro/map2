@@ -75,6 +75,8 @@ the click.
   typed y.
 - `map2.testing.settle()` waits for keys sent with `Device.send()`. A test could read the Writer before they
   arrived.
+- `Reader.grab()` and `Reader.ungrab()` handle every device before they raise. After an error on one device,
+  the rest stayed as they were.
 
 ## [3.0.0] - 2026-12-25
 

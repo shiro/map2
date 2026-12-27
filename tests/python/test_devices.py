@@ -628,3 +628,13 @@ def test_settle_waits_for_device_send(kbd):
         r.devices[0].send("a")
         t.settle()
         assert t.drain(w) == "a"
+
+
+def test_reader_grab_tries_every_device(kbd, mouse):
+    r = map2.Reader(filter=re.compile("Fake"), grab=False)
+    blocked, free = r.devices
+    other = map2.Device.open(blocked.path)
+    with pytest.raises(map2.DeviceBusy):
+        r.grab()
+    assert free.grabbed
+    other.close()
