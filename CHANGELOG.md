@@ -136,6 +136,7 @@ the click.
 - `map2.exit()` is no longer lost when `map2.wait(raise_errors=True)` raises a callback's error at the same
   moment. The next `wait()` went on, and every later `exit()` did nothing.
 - `map2.testing`: a timer of a node that was freed no longer fails the session as a dropped event.
+- `VirtualWriter.send()` presses Enter for `"\n"`. It sent the Linefeed key, which most applications ignore.
 
 ## [3.0.0] - 2026-12-25
 

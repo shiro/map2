@@ -188,4 +188,4 @@ def test_virtual_writer_types_text(compositor):
             assert len(data) == size and data.index(b"\0") == size - 1
             states[keymap] = xkb.state(data)
         typed += xkb.char(states[keymap], key)
-    assert typed.replace("\r", "\n") == text + "again"
+    assert typed == text.replace("\n", "\r") + "again"  # Enter

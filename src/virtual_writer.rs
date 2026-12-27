@@ -169,9 +169,11 @@ impl VirtualKeyboard {
     }
 }
 
-/// One keysym per code point: flags, joined emoji and combining accents consist of several.
+/// One keysym per code point: flags, joined emoji and combining accents consist of several. A line break is Return, as
+/// in key sequences: its own keysym, Linefeed, is a key that most applications ignore.
 fn keysyms(input: &str) -> Vec<Keysym> {
-    input.replace("\r\n", "\r").chars().map(|c| xkbcommon::xkb::utf32_to_keysym(c as u32)).collect()
+    let input = input.replace("\r\n", "\n").replace('\n', "\r");
+    input.chars().map(|c| xkbcommon::xkb::utf32_to_keysym(c as u32)).collect()
 }
 
 /// The name of a keysym in a keymap. Unicode keysyms go by number: the compositor's xkbcommon may not know newer names.
@@ -232,7 +234,7 @@ mod tests {
     #[test]
     fn every_code_point_is_typed() {
         let names = |s: &str| keysyms(s).iter().map(keysym_name).collect::<Vec<_>>();
-        assert_eq!(names("aé\r\n"), ["a", "eacute", "Return"]);
+        assert_eq!(names("aé\r\n\n\t"), ["a", "eacute", "Return", "Return", "Tab"]);
         assert_eq!(names("e\u{301}"), ["e", "U301"]);
         assert_eq!(names("🇯🇵"), ["U1F1EF", "U1F1F5"]);
         assert_eq!(names("👩\u{200d}💻"), ["U1F469", "U200D", "U1F4BB"]);
