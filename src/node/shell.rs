@@ -327,6 +327,9 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
             && let Some(key) = Key::from_key_event(&raw.event_code)
         {
             let mut links = lock(&self.link_keys);
+            if raw.value == 1 && !lock(&self.links).prev.contains_key(link) {
+                return Ok(()); // sent while the link was being removed: nothing would release it
+            }
             let keys = links.entry(*link).or_default();
             if raw.value == 0 {
                 keys.remove(&(source, key))
@@ -344,7 +347,9 @@ impl<M: MappingTable> LinkDst for NodeShared<M> {
         let _ = self.tx.send((NodeMsg::SourceGone(source), hop));
     }
     fn handover(&self, key: crate::key_primitives::Key, from: SourceId, to: SourceId, hop: Hop) {
-        for keys in lock(&self.link_keys).values_mut() {
+        // held until the message is queued, as in `send_from`
+        let mut links = lock(&self.link_keys);
+        for keys in links.values_mut() {
             if keys.remove(&(from, key)) {
                 keys.insert((to, key));
             }
@@ -1007,6 +1012,23 @@ mod tests {
     fn events(n: usize) -> Vec<(EvdevInputEvent, SourceId)> {
         let key: Key = KEY_A.into();
         (0..n).map(|i| (key.to_input_ev((i % 2) as i32), SourceId::UPSTREAM)).collect()
+    }
+
+    #[test]
+    fn a_press_that_arrives_after_its_link_was_removed_is_dropped() {
+        let t = Arc::new(XKBTransformer::new("pc105", "us", None, None).unwrap());
+        let (dst, mut rx) = NodeShared::<MapperTable>::new("dst".into(), t, |py, _| Ok(py.None()));
+        let src = node();
+        let mut press = |key: evdev_rs::enums::EV_KEY, value| {
+            let ev = InputEvent::Raw(Key::from(key).to_input_ev(value));
+            dst.send_from(ev, SourceId::UPSTREAM, Origin::Node(src.id), 0).unwrap();
+            rx.try_recv().is_some()
+        };
+        dst.link_from(src.clone()).unwrap();
+        assert!(press(KEY_A, 1) && press(KEY_A, 0));
+        dst.unlink_from(&src.id).unwrap();
+        assert!(!press(KEY_A, 1));
+        assert!(press(KEY_A, 0)); // harmless without a press
     }
 
     #[test]

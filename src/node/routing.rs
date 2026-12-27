@@ -56,8 +56,9 @@ fn wrong_node(target: &PyBound<PyAny>, what: &str) -> PyErr {
 /// around forever (see [`crate::hops`]). Use this for every user-facing link operation (`link_to`, `link_from`,
 /// `map2.link`, `insert_*`).
 pub fn connect(src: &Arc<dyn LinkSrc>, dst: &Arc<dyn LinkDst>) -> PyResult<()> {
-    src.link_to(dst.clone()).map_err(err_to_py)?;
+    // the destination first: it takes presses only from nodes it is linked to
     dst.link_from(src.clone()).map_err(err_to_py)?;
+    src.link_to(dst.clone()).map_err(err_to_py)?;
     Ok(())
 }
 

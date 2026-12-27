@@ -137,13 +137,16 @@ fn run(label: &str, n_mappers: usize, kind: Letters, n: usize) {
     };
     for i in 0..nodes.len() {
         let next: Arc<dyn LinkDst> = if i + 1 < nodes.len() { nodes[i + 1].clone() } else { sink.clone() };
-        nodes[i].link_to(next).unwrap();
+        super::routing::connect(&(nodes[i].clone() as Arc<dyn LinkSrc>), &next).unwrap();
     }
+    // stands for the device
+    let source: Arc<dyn LinkSrc> = mapper(&t, &[], kind);
+    super::routing::connect(&source, &first).unwrap();
 
     let keys: Vec<Key> = LETTERS.chars().map(|c| crate::key_defs::key_from_name(&c.to_string()).unwrap()).collect();
     let syn = EvdevInputEvent::new(&evdev_rs::TimeVal::new(0, 0), &EventCode::EV_SYN(EV_SYN::SYN_REPORT), 0);
     let src = SourceId(SourceId::FIRST_DEVICE + 100);
-    let origin = super::routing::Origin::Device { link: Uuid::new_v4(), source: src };
+    let origin = super::routing::Origin::Device { link: *source.id(), source: src };
     let mut expected = 0u64;
     let mut lat = Vec::with_capacity(n);
     let warmup = 500;

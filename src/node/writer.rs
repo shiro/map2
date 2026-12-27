@@ -765,6 +765,19 @@ impl LinkDst for WriterLink {
         self.send_from(ev, SourceId::UPSTREAM, Origin::Local, 0)
     }
     fn send_from(&self, ev: InputEvent, _source: SourceId, origin: Origin, _hop: crate::hops::Hop) -> Result<()> {
+        let InputEvent::Raw(raw) = &ev;
+        // held until the event is queued, so that an unlink can't queue its releases in between
+        let _linked;
+        if let Some(link) = origin.link()
+            && raw.value == 1
+            && matches!(raw.event_code, EventCode::EV_KEY(_))
+        {
+            let prev = lock(&self.shared.prev);
+            if !prev.contains_key(link) {
+                return Ok(()); // sent while the link was being removed: nothing would release it
+            }
+            _linked = prev;
+        }
         self.shared
             .tx
             .send(WriterMsg::Event(ev, origin))
