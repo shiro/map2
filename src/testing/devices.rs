@@ -14,7 +14,7 @@
 use crate::EvdevInputEvent;
 use crate::device::backend::{DeviceInfo, HotplugEvent, HotplugSink, InputBackend, InputDevice, WatchHandle};
 use crate::testing::Token;
-use evdev_rs::enums::EventCode;
+use evdev_rs::enums::{EV_LED, EventCode};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
@@ -38,6 +38,8 @@ struct DevState {
     grabbed_by: Option<u64>,
     pressed: Vec<u16>,
     abs: BTreeMap<u16, i32>,
+    /// set by the first `LED_CAPSL` event: until then the device has no such light
+    caps_lock_light: Option<bool>,
     unplugged: bool,
 }
 
@@ -74,6 +76,7 @@ impl FakeDev {
                     let (_, code) = evdev_rs::util::event_code_to_int(&ev.event_code);
                     st.abs.insert(code as u16, ev.value);
                 }
+                EventCode::EV_LED(EV_LED::LED_CAPSL) => st.caps_lock_light = Some(ev.value != 0),
                 _ => {}
             }
         }
@@ -163,6 +166,9 @@ impl InputDevice for FakeHandle {
                 None => Err(io::Error::from_raw_os_error(libc::ENODEV)),
             }
         })
+    }
+    fn caps_lock_light(&self) -> Option<bool> {
+        lock(&self.dev.state).caps_lock_light
     }
     fn abs_values(&self) -> Vec<(u16, i32)> {
         lock(&self.dev.state).abs.iter().map(|(k, v)| (*k, *v)).collect()

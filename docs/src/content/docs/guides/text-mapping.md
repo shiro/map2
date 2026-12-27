@@ -40,7 +40,9 @@ a bit longer types nothing extra.
 - **Matching is on the end of the typed text**, even in the middle of a word: typing "subtwo" fires
   "btw". Start hotstrings with a character you don't otherwise type in that position, such as `;`
   or a doubled letter (`;sig`, `@@`).
-- **Case-sensitive**: "btw" doesn't match "BTW". Map both if you want both.
+- **Case-sensitive**: "btw" doesn't match "BTW", whether you type it with shift or with Caps Lock. Map
+  both if you want both. A Caps Lock press on a keyboard that map2 doesn't read goes unnoticed. If your
+  desktop uses an XKB option such as `ctrl:nocaps`, set it in `map2.default(options=...)` too.
 - **The longest match wins** if several hotstrings end the same way (`"btw"` beats `"tw"`).
 - **The text is matched as characters**, so `"@@"` matches shift+2 twice on a US layout. Held shift
   is lifted while map2 sends the backspaces, and restored afterwards.

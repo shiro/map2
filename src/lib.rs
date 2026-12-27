@@ -28,6 +28,7 @@ pub use node::*;
 pub use python::{PyBound, err_to_py};
 
 pub mod capabilities;
+pub mod caps_lock;
 pub mod conversions;
 pub mod debug_stacks;
 pub mod device;

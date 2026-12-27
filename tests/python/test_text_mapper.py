@@ -158,3 +158,82 @@ def test_hotstrings_longer_than_32_characters(io):
     typed = " ".join(text[:-1])
     assert x(f"{typed} +b") == f"{typed} +b -b {bs(41)} x"
     assert x("-b") == ""
+
+
+# --- Caps Lock --------------------------------------------------------------------------------------------
+
+CAPS_LIGHT_ON, CAPS_LIGHT_OFF = t.Event(type=17, code=1, value=1), t.Event(type=17, code=1, value=0)
+
+
+def hotstrings(kbd, *between, **reader_kwargs):
+    """Reader -> between -> TextMapper -> Writer with the hotstrings btw and BTW; returns what fired for a text."""
+    r, text, w = map2.Reader(filter=kbd.path, **reader_kwargs), map2.TextMapper(), map2.Writer()
+    fired = []
+    text.map("btw", lambda *_: fired.append("btw"))
+    text.map("BTW", lambda *_: fired.append("BTW"))
+    map2.link([r, *between, text, w])
+    t.settle()
+
+    def type_(keys):
+        fired.clear()
+        kbd.write(keys)
+        t.settle()
+        t.advance(1000)
+        return "".join(fired)
+
+    return type_
+
+
+@pytest.fixture
+def kbd():
+    return t.add_device("Fake Keyboard")
+
+
+def test_hotstrings_match_what_caps_lock_shows(kbd):
+    type_ = hotstrings(kbd)
+    assert type_("b t w") == "btw"
+    type_("capslock")
+    assert type_("b t w") == "BTW"
+    assert type_("+left_shift b t w -left_shift") == "btw"
+    type_("+capslock")  # still on until the key is released
+    assert type_("b t w") == "BTW"
+    type_("-capslock")
+    assert type_("b t w") == "btw"
+
+
+def test_remapped_caps_lock_does_not_change_hotstrings(kbd):
+    caps = map2.Mapper()
+    caps.map("capslock", "{esc}")
+    type_ = hotstrings(kbd, caps)
+    type_("capslock")
+    assert type_("b t w") == "btw"
+
+
+def test_caps_lock_from_a_mapping_changes_hotstrings(kbd):
+    caps = map2.Mapper()
+    caps.map("f1", "{capslock}")
+    type_ = hotstrings(kbd, caps)
+    type_("f1")
+    assert type_("b t w") == "BTW"
+
+
+def test_caps_lock_is_read_from_the_light_at_the_start(kbd):
+    kbd.write([CAPS_LIGHT_ON])
+    type_ = hotstrings(kbd)
+    assert type_("b t w") == "BTW"
+    type_("capslock")  # the light of a grabbed keyboard no longer changes
+    assert type_("b t w") == "btw"
+
+
+def test_ungrabbed_keyboard_follows_its_light(kbd):
+    kbd.write([CAPS_LIGHT_OFF])
+    type_ = hotstrings(kbd, grab=False)
+    type_([CAPS_LIGHT_ON])  # e.g. toggled on another keyboard
+    assert type_("b t w") == "BTW"
+
+
+def test_caps_lock_key_disabled_in_the_layout_options(kbd):
+    map2.default(options="ctrl:nocaps")
+    type_ = hotstrings(kbd)
+    type_("capslock")
+    assert type_("b t w") == "btw"

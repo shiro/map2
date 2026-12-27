@@ -159,7 +159,12 @@ impl TextCore {
             return;
         }
         let EventCode::EV_KEY(k) = key.event_code else { return };
-        let Some(ch) = shared.transformer.raw_to_char(&k, mods) else {
+        let typed = if crate::caps_lock::is_on() {
+            shared.transformer.raw_to_char_with_caps_lock(&k, mods)
+        } else {
+            shared.transformer.raw_to_char(&k, mods)
+        };
+        let Some(ch) = typed else {
             self.window.clear();
             return;
         };

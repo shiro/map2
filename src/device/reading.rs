@@ -12,7 +12,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 
 use evdev_rs::TimeVal;
-use evdev_rs::enums::{EV_SYN, EventCode};
+use evdev_rs::enums::{EV_KEY, EV_LED, EV_SYN, EventCode};
 
 use crate::EvdevInputEvent;
 use crate::device::backend::{DeviceInfo, InputBackend, InputDevice};
@@ -523,6 +523,21 @@ impl DeviceShared {
         lock(&self.pressed).iter().copied().collect()
     }
 
+    /// Tells [`crate::caps_lock`] what the desktop saw: presses on an ungrabbed keyboard, or better, the light it sets.
+    fn follow_caps_lock(&self, events: &[EvdevInputEvent], grabbed: bool, has_light: bool) {
+        let is_caps_lock =
+            |key: &EV_KEY| self.transformer.as_ref().map_or(*key == EV_KEY::KEY_CAPSLOCK, |t| t.is_caps_lock(key));
+        for ev in events {
+            match ev.event_code {
+                EventCode::EV_LED(EV_LED::LED_CAPSL) => crate::caps_lock::light_changed(ev.value != 0),
+                EventCode::EV_KEY(key) if !grabbed && !has_light && is_caps_lock(&key) => {
+                    crate::caps_lock::key(ev.value)
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn track(&self, events: &[EvdevInputEvent]) {
         let mut pressed = lock(&self.pressed);
         let mut abs = lock(&self.abs);
@@ -602,6 +617,9 @@ pub fn spawn_device_task(
     shared.grabbed.store(grabbed, Ordering::SeqCst);
     *lock(&shared.pressed) = dev.pressed_keys().into_iter().collect();
     *lock(&shared.abs) = dev.abs_values().into_iter().collect();
+    if let Some(on) = dev.caps_lock_light() {
+        crate::caps_lock::light_at_open(on);
+    }
 
     crate::python::get_runtime().spawn(async move {
         let info = shared.info.clone();
@@ -706,6 +724,7 @@ pub fn spawn_device_task(
                     }
                     Step::Read(Ok(events)) => {
                         shared.track(&events);
+                        shared.follow_caps_lock(&events, grabbed, dev.caps_lock_light().is_some());
                         if waiting_idle {
                             if forward_while_waiting {
                                 shared.forward(&mut tracker, events, Some("grab requested, waiting for held keys to be released"), 0);

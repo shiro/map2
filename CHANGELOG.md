@@ -85,6 +85,9 @@ the click.
   into the script. Give the exact `path` or `name` of such a device to read it.
 - `map2.shutdown()` closes Watchers, as documented. They kept calling `on_connect` afterwards and `closed`
   stayed false.
+- `TextMapper` matches what appears on screen when Caps Lock is on: typing btw shows BTW, so the hotstring
+  `"btw"` no longer fires and `"BTW"` does. If your desktop gives Caps Lock another meaning with an XKB
+  option such as `ctrl:nocaps`, set the same `options=` in `map2.default()`.
 
 ## [3.0.0] - 2026-12-25
 

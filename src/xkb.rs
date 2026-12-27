@@ -31,6 +31,10 @@ pub struct XKBTransformer {
     utf_to_raw_map: HashMap<Keysym, (EV_KEY, ModifierSet)>,
     /// (evdev key, held level modifiers) -> character
     raw_to_utf_map: HashMap<(EV_KEY, ModifierSet), char>,
+    /// the same with Caps Lock on, only where the character differs
+    caps_lock_map: HashMap<(EV_KEY, ModifierSet), char>,
+    /// the keys that toggle Caps Lock (none with an option such as `ctrl:nocaps`)
+    caps_lock_keys: Vec<EV_KEY>,
     layout: String,
 }
 
@@ -71,6 +75,14 @@ impl XKBTransformer {
         let combos: Vec<ModifierSet> =
             LEVEL_MODIFIERS.iter().copied().powerset().map(|ms| ms.into_iter().collect::<ModifierSet>()).collect();
 
+        let mut caps_lock_map: HashMap<(EV_KEY, ModifierSet), char> = HashMap::new();
+        let mut caps_lock_codes: Vec<Keycode> = vec![];
+        keymap.key_for_each(|keymap, code| {
+            if keymap.key_get_syms_by_level(code, 0, 0).contains(&Keysym::Caps_Lock) {
+                caps_lock_codes.push(code);
+            }
+        });
+
         keymap.key_for_each(|_, code| {
             let Some(ev_key) = code.raw().checked_sub(8).and_then(int_to_ev_key) else { return };
             if Modifier::from_ev_key(ev_key).is_some() {
@@ -80,11 +92,7 @@ impl XKBTransformer {
             for &mods in combos.iter() {
                 // a fresh state per combination: nothing can leak between iterations
                 let mut state = xkb::State::new(&keymap);
-                for m in mods.iter() {
-                    if let Some(code) = m.xkb_keycode() {
-                        state.update_key(Keycode::new(code), xkb::KeyDirection::Down);
-                    }
-                }
+                hold_modifiers(&mut state, mods);
 
                 let keysym = parse_keycode(&state, code);
                 if keysym.raw() == 0 {
@@ -103,16 +111,28 @@ impl XKBTransformer {
                     }
                 }
 
-                if let Some(ch) = char::from_u32(state.key_get_utf32(code))
-                    && !ch.is_control()
-                    && ch != '\0'
-                {
-                    raw_to_utf_map.entry((ev_key, mods)).or_insert(ch);
+                let Some(ch) = typed_char(&state, code) else { continue };
+                raw_to_utf_map.entry((ev_key, mods)).or_insert(ch);
+
+                if let Some(&caps_lock) = caps_lock_codes.first() {
+                    let mut state = xkb::State::new(&keymap);
+                    state.update_key(caps_lock, xkb::KeyDirection::Down);
+                    state.update_key(caps_lock, xkb::KeyDirection::Up);
+                    hold_modifiers(&mut state, mods);
+                    if let Some(locked) = typed_char(&state, code).filter(|locked| *locked != ch) {
+                        caps_lock_map.insert((ev_key, mods), locked);
+                    }
                 }
             }
         });
 
-        Ok(Self { utf_to_raw_map, raw_to_utf_map, layout: layout.to_string() })
+        let caps_lock_keys = caps_lock_codes.iter().filter_map(|c| int_to_ev_key(c.raw() - 8)).collect();
+        Ok(Self { utf_to_raw_map, raw_to_utf_map, caps_lock_map, caps_lock_keys, layout: layout.to_string() })
+    }
+
+    /// Whether `key` toggles Caps Lock.
+    pub fn is_caps_lock(&self, key: &EV_KEY) -> bool {
+        self.caps_lock_keys.contains(key)
     }
 
     /// The layout name this transformer was built for (for error messages).
@@ -158,14 +178,24 @@ impl XKBTransformer {
     }
 
     pub fn raw_to_char(&self, key: &EV_KEY, mods: ModifierSet) -> Option<char> {
+        self.raw_to_entry(key, mods).map(|(_, c)| c)
+    }
+
+    /// Like [`Self::raw_to_char`], but the character that appears on screen when Caps Lock is on.
+    pub fn raw_to_char_with_caps_lock(&self, key: &EV_KEY, mods: ModifierSet) -> Option<char> {
+        let (mods, c) = self.raw_to_entry(key, mods)?;
+        Some(self.caps_lock_map.get(&(*key, mods)).copied().unwrap_or(c))
+    }
+
+    fn raw_to_entry(&self, key: &EV_KEY, mods: ModifierSet) -> Option<(ModifierSet, char)> {
         let relevant = mods & level_relevant();
         if let Some(c) = self.raw_to_utf_map.get(&(*key, relevant)) {
-            return Some(*c);
+            return Some((relevant, *c));
         }
         // fall back to left shift when an unusual shift side combination isn't in the map
         if relevant.contains_kind(ModifierKind::Shift) {
             let canonical = (relevant - ModifierKind::Shift.both()).with(Modifier::LeftShift);
-            return self.raw_to_utf_map.get(&(*key, canonical)).copied();
+            return self.raw_to_utf_map.get(&(*key, canonical)).map(|c| (canonical, *c));
         }
         None
     }
@@ -176,6 +206,19 @@ impl Default for XKBTransformer {
         let params = TransformerParams::default();
         Self::new(&params.model, &params.layout, params.variant.as_deref(), params.options.clone()).unwrap()
     }
+}
+
+fn hold_modifiers(state: &mut xkb::State, mods: ModifierSet) {
+    for m in mods.iter() {
+        if let Some(code) = m.xkb_keycode() {
+            state.update_key(Keycode::new(code), xkb::KeyDirection::Down);
+        }
+    }
+}
+
+/// The printable character `code` types.
+fn typed_char(state: &xkb::State, code: Keycode) -> Option<char> {
+    char::from_u32(state.key_get_utf32(code)).filter(|c| !c.is_control())
 }
 
 fn parse_keycode(state: &xkb::State, keycode: Keycode) -> Keysym {
@@ -270,6 +313,27 @@ mod tests {
         for (layout, c) in [("de", '<'), ("fr", '<'), ("gb", '\\')] {
             assert_eq!(t(layout).char_to_key(c).unwrap().0, KEY_102ND.into(), "{layout} '{c}'");
         }
+    }
+
+    #[test]
+    fn caps_lock_changes_letters_only() {
+        let us = t("us");
+        let shift = ModifierSet::EMPTY.with(Modifier::RightShift);
+        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_A, ModifierSet::EMPTY), Some('A'));
+        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_A, shift), Some('a'));
+        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_1, ModifierSet::EMPTY), Some('1'));
+        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_1, shift), Some('!'));
+        assert_eq!(us.raw_to_char_with_caps_lock(&KEY_ESC, ModifierSet::EMPTY), None);
+        assert_eq!(t("de").raw_to_char_with_caps_lock(&KEY_APOSTROPHE, ModifierSet::EMPTY), Some('Ä'));
+    }
+
+    #[test]
+    fn caps_lock_key_follows_the_options() {
+        assert!(t("us").is_caps_lock(&KEY_CAPSLOCK));
+        let with = |options: &str| XKBTransformer::new("pc105", "us", None, Some(options.into())).unwrap();
+        assert!(!with("ctrl:nocaps").is_caps_lock(&KEY_CAPSLOCK));
+        assert!(with("caps:swapescape").is_caps_lock(&KEY_ESC));
+        assert!(!with("caps:swapescape").is_caps_lock(&KEY_CAPSLOCK));
     }
 
     #[test]

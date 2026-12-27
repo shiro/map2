@@ -107,6 +107,7 @@ fn syn_report() -> EvdevInputEvent {
 /// [`OutputDevice`], unit-tested below.
 struct FrameWriter {
     out: Box<dyn OutputDevice>,
+    transformer: Arc<XKBTransformer>,
     shared: Arc<Shared>,
     /// Something was written since the last SYN_REPORT.
     dirty: bool,
@@ -127,6 +128,11 @@ impl FrameWriter {
             && !crate::trace::is_noise(ev)
         {
             t.push(ev.clone());
+        }
+        if let EventCode::EV_KEY(key) = ev.event_code
+            && self.transformer.is_caps_lock(&key)
+        {
+            crate::caps_lock::key(ev.value);
         }
         if let Err(err) = self.out.write(ev)
             && !self.write_error_logged
@@ -601,6 +607,7 @@ impl Writer {
         lock(&WRITERS).push(Arc::downgrade(&shared));
         let fw = FrameWriter {
             out,
+            transformer: transformer.clone(),
             shared: shared.clone(),
             dirty: false,
             frame_keys: BTreeSet::new(),
@@ -810,6 +817,7 @@ mod tests {
         });
         let fw = FrameWriter {
             out: Box::new(Rec(rec.clone())),
+            transformer: Arc::new(XKBTransformer::default()),
             shared,
             dirty: false,
             frame_keys: BTreeSet::new(),
