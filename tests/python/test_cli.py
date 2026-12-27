@@ -132,6 +132,16 @@ def test_monitor_names_keys_whose_character_means_another_key(kbd):
     ]  # fmt: skip
 
 
+def test_monitor_names_the_yen_key(kbd):
+    map2.default(layout="jp")
+    lines = []
+    cli.monitor("/dev/input/by-id/my-keyboard", out=lines.append)
+    t.settle()
+    kbd.write("ro yen")
+    t.settle()
+    assert lines[1:] == ["down \\\\", "up   \\\\", "down yen", "up   yen"]
+
+
 def test_main_bad_regex_is_an_error(capsys):
     assert cli.main(["monitor", "["]) == 1
     assert "error" in capsys.readouterr().err

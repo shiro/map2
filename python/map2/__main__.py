@@ -27,7 +27,7 @@ def list_devices(out: Callable[[str], object] = print) -> list[map2.DeviceInfo]:
     devices = sorted(map2.list_devices(), key=lambda d: d.path)
     rows = [(d.path, d.name or "", _kinds(d), f"{d.vendor:04x}:{d.product:04x}") for d in devices]
     if not rows:
-        out("no input devices found (are you in the 'input' group?)")
+        out("no input devices found (is udev running?)")
         return devices
     widths = [max(len(r[i]) for r in rows + [("PATH", "NAME", "KIND", "ID")]) for i in range(4)]
     for row in [("PATH", "NAME", "KIND", "ID"), *rows]:
@@ -62,9 +62,11 @@ _SIGILS = {"ctrl": "^", "alt": "!", "shift": "+", "meta": "#"}
 _MODIFIER_KEYS = {f"{side}_{kind}" for side in ("left", "right") for kind in _SIGILS}
 
 # Keys that callbacks report as the character they type, although that character as a source means another key: "+" is
-# the one in the main block, "<" on a US layout is shift+comma. They are printed by name.
+# the one in the main block, "<" on a US layout is shift+comma, "\\" on a Japanese one is the ro key. They are printed
+# by name.
 _SHADOWED_KEYS = (
     "kpplus", "kpminus", "kpasterisk", "kpslash", "kpdot", "kpcomma", "kpequal", "kpleftparen", "kprightparen", "102nd",
+    "yen",
 )  # fmt: skip
 
 

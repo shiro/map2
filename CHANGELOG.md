@@ -102,6 +102,8 @@ the click.
 - On X11, `map2.Window` notices when the focused window changes its title, as on the other desktops.
 - A default Writer can send the keys `zoom` and `screen`. They were missing from its key list, so the kernel
   dropped them.
+- `python -m map2 monitor` prints the yen key of Japanese keyboards as `yen`. The backslash it showed maps
+  another key.
 
 ## [3.0.0] - 2026-12-25
 
