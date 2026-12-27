@@ -106,6 +106,7 @@ the click.
   another key.
 - `layout=` on a node or in `map2.default()` no longer inherits the `variant` of the default layout, and a
   layout that can't be loaded is reported with its variant.
+- `python -m map2 monitor` prints every line at once when its output goes to a pipe or a file.
 
 ## [3.0.0] - 2026-12-25
 

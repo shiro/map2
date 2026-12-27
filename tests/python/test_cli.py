@@ -1,5 +1,6 @@
 """python -m map2 (python/map2/__main__.py) against map2.testing fake devices."""
 
+import io
 import re
 
 import pytest
@@ -140,6 +141,15 @@ def test_monitor_names_the_yen_key(kbd):
     kbd.write("ro yen")
     t.settle()
     assert lines[1:] == ["down \\\\", "up   \\\\", "down yen", "up   yen"]
+
+
+def test_monitor_output_reaches_a_pipe_line_by_line(kbd, monkeypatch):
+    pipe = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(pipe))  # block-buffered, like a pipe
+    cli.monitor("/dev/input/by-id/my-keyboard")
+    kbd.write("a")
+    t.settle()
+    assert pipe.getvalue().endswith(b"down a\nup   a\n")
 
 
 def test_main_bad_regex_is_an_error(capsys):

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import sys
 from collections.abc import Callable, Sequence
@@ -85,7 +86,11 @@ def as_source(key: str, modifiers: frozenset[str]) -> str:
     return "".join(_SIGILS[k] for k in kinds) + body
 
 
-def monitor(filter: Any, out: Callable[[str], object] = print) -> tuple[map2.Reader, map2.Mapper]:
+# without the flush, a pipe (`monitor | tee log`) would only get the output in blocks
+_print_line = functools.partial(print, flush=True)
+
+
+def monitor(filter: Any, out: Callable[[str], object] = _print_line) -> tuple[map2.Reader, map2.Mapper]:
     """Start printing the events of the devices matching ``filter`` (read-only, no grab).
 
     Returns the nodes; call ``map2.wait()`` to keep them running.
