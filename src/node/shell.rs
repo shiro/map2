@@ -1083,19 +1083,19 @@ mod tests {
             // flushes that start after link_to returned reach `c`
             let start = flushed.load(Ordering::SeqCst);
             while flushed.load(Ordering::SeqCst) < start + 4 {
-                std::hint::spin_loop();
+                std::thread::yield_now();
             }
             assert!(c.1.load(Ordering::SeqCst) >= 2);
             assert!(shared.unlink_to(c.id()).unwrap());
             // after unlink_to returned, at most the flush in progress still reaches `c`
             let start = flushed.load(Ordering::SeqCst);
             while flushed.load(Ordering::SeqCst) < start + 4 {
-                std::hint::spin_loop();
+                std::thread::yield_now();
             }
             let n = c.1.load(Ordering::SeqCst);
             let start = flushed.load(Ordering::SeqCst);
             while flushed.load(Ordering::SeqCst) < start + 4 {
-                std::hint::spin_loop();
+                std::thread::yield_now();
             }
             assert_eq!(c.1.load(Ordering::SeqCst), n);
         }

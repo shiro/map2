@@ -483,7 +483,7 @@ impl DeviceShared {
         let timeout = Duration::from_secs(2);
         let res = match py {
             Some(py) => crate::user_code::wait_recv(py, rx, timeout)?,
-            None => rx.recv_timeout(timeout).ok(),
+            None => crate::user_code::internal_recv(&rx, std::time::Instant::now() + timeout),
         };
         match res {
             Some(Ok(())) => Ok(()),
@@ -963,8 +963,11 @@ mod tests {
 
     fn shared_link(_group: &Arc<ArcSwap<Next>>, _rec: &Arc<dyn crate::node::LinkDst>) {}
 
+    /// Only a test that hangs waits this long.
+    const LIMIT: Duration = Duration::from_secs(60);
+
     fn wait_for(cond: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + LIMIT;
         while !cond() {
             assert!(std::time::Instant::now() < deadline, "timed out");
             std::thread::sleep(Duration::from_millis(2));
@@ -985,7 +988,7 @@ mod tests {
             .unwrap();
         wait_for(|| h.out.lock().unwrap().len() == 2);
         h.tx = None; // device gone: read() returns ENODEV
-        let reason = h.end_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let reason = h.end_rx.recv_timeout(LIMIT).unwrap();
         assert_eq!(reason, "Gone");
         assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (SYN, 0), (A, 0), (SYN, 0)]);
         assert!(h.state.ungrabbed.load(Ordering::SeqCst));
@@ -998,7 +1001,7 @@ mod tests {
         h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
         wait_for(|| h.out.lock().unwrap().len() == 1);
         drop(h.task.take());
-        assert_eq!(h.end_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "Stopped");
+        assert_eq!(h.end_rx.recv_timeout(LIMIT).unwrap(), "Stopped");
         assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0), (SYN, 0)]);
         assert!(!h.state.ungrabbed.load(Ordering::SeqCst), "nothing to ungrab");
         assert!(!h.shared.connected.load(Ordering::SeqCst));

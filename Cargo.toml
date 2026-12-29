@@ -42,3 +42,5 @@ wayland-protocols-wlr = { version = "0.2.0", features = ["client"] }
 xkeysym = "0.2.0"
 xkbcommon = { version = "0.7.0", features = ["wayland"] }
 
+[dev-dependencies]
+tokio = { version = "1.38.0", features = ["test-util"] }

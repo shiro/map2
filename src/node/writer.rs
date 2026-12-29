@@ -14,10 +14,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use evdev_rs::enums::{EV_SYN, EventCode, EventType};
 use pythonize::depythonize;
+use tokio::time::Instant;
 
 use super::state::SourceId;
 use super::*;
@@ -909,47 +910,47 @@ mod tests {
         assert!(lock(&w.shared.pressed).is_empty());
     }
 
-    #[test]
-    fn device_stays_for_the_close_delay_after_the_last_event() {
-        let delay = Duration::from_millis(150);
-        let key = |value| WriterMsg::Event(InputEvent::Raw(ev(A, value)), Origin::Local);
-        let close = |msgs: Vec<WriterMsg>| {
+    const DELAY: Duration = Duration::from_millis(150);
+
+    fn key(value: i32, origin: Origin) -> WriterMsg {
+        WriterMsg::Event(InputEvent::Raw(ev(A, value)), origin)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn device_stays_for_the_close_delay_after_the_last_event() {
+        for (msgs, stays, case) in [
+            (vec![key(1, Origin::Local)], DELAY, "key released on close"),
+            (vec![key(1, Origin::Local), key(0, Origin::Local)], DELAY, "key released before"),
+            (vec![], Duration::ZERO, "nothing written"),
+        ] {
             let (w, _) = fw();
             let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
             for msg in msgs {
                 let _ = tx.send(msg);
             }
-            let (ack_tx, ack_rx) = std_mpsc::channel();
-            let _ = tx.send(WriterMsg::Close(Some(ack_tx)));
+            let _ = tx.send(WriterMsg::Close(None));
             let start = Instant::now();
-            get_runtime().spawn(writer_task(w, rx, delay));
-            ack_rx.recv().unwrap();
-            start.elapsed()
-        };
-        assert!(close(vec![key(1)]) >= delay, "key released on close");
-        assert!(close(vec![key(1), key(0)]) >= delay, "key released before");
-        assert!(close(vec![]) < delay);
+            writer_task(w, rx, DELAY).await;
+            assert_eq!(start.elapsed(), stays, "{case}");
+        }
     }
 
-    #[test]
-    fn close_delay_counts_from_a_release_without_an_event() {
-        let delay = Duration::from_millis(150);
+    #[tokio::test(start_paused = true)]
+    async fn close_delay_counts_from_a_release_without_an_event() {
         let link = Uuid::from_u128(1);
         for release in [WriterMsg::ReleaseAll, WriterMsg::Unlinked(link)] {
             let (w, rec) = fw();
             let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
-            get_runtime().spawn(writer_task(w, rx, delay));
-            let _ = tx.send(WriterMsg::Event(InputEvent::Raw(ev(A, 1)), Origin::Node(link)));
-            std::thread::sleep(delay);
+            let task = tokio::spawn(writer_task(w, rx, DELAY));
+            let _ = tx.send(key(1, Origin::Node(link)));
+            tokio::time::sleep(DELAY).await;
             let released = Instant::now();
             let _ = tx.send(release);
-            while !rec.lock().unwrap().contains(&(A, 0)) {
-                std::thread::yield_now();
-            }
-            let (ack_tx, ack_rx) = std_mpsc::channel();
-            let _ = tx.send(WriterMsg::Close(Some(ack_tx)));
-            ack_rx.recv().unwrap();
-            assert!(released.elapsed() >= delay);
+            tokio::time::sleep(DELAY / 3).await;
+            assert!(rec.lock().unwrap().contains(&(A, 0)));
+            let _ = tx.send(WriterMsg::Close(None));
+            task.await.unwrap();
+            assert_eq!(released.elapsed(), DELAY);
         }
     }
 
