@@ -271,12 +271,17 @@ fn open_and_connect(
             _ => shared.grab(None, now == GrabMode::Immediate),
         };
     }
+    crate::testing::pause(crate::testing::Moment::Connecting); // [T] testing hook
     // events stay held back until on_connect returned; returning False rejects
     let rejected = handler.is_some_and(|handler| {
         Python::with_gil(|py| {
-            // asked with the GIL held: `close()` may have returned while this thread waited for it. Then the device
-            // counts as rejected, so `on_disconnect` isn't called for it either
+            // asked with the GIL held: things may have changed while this thread waited for it
+            if announced.load(Ordering::SeqCst) {
+                // `on_connect()` set another callback, which replaced this one, and called it for the device
+                return false;
+            }
             if inner.closed.load(Ordering::SeqCst) {
+                // counts as rejected, so `on_disconnect` isn't called for it either
                 return true;
             }
             announced.store(true, Ordering::SeqCst);
@@ -435,7 +440,7 @@ fn control_loop(
                     drop(entry);
                 }
                 Ctl::Close { ack, unlink, token } => {
-                    crate::testing::pause_closing(); // [T] testing hook
+                    crate::testing::pause(crate::testing::Moment::Closing); // [T] testing hook
                     unlink_on_close = unlink;
                     watch = None;
                     retries.clear();

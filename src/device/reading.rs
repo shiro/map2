@@ -782,7 +782,7 @@ pub fn spawn_device_task(
             }
         };
 
-        crate::testing::pause_closing(); // [T] testing hook
+        crate::testing::pause(crate::testing::Moment::Closing); // [T] testing hook
         shared.emit_source_closing();
         *lock(&shared.ctl) = None;
         // the kernel's own releases are unreadable after ENODEV: release what we forwarded

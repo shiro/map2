@@ -45,16 +45,25 @@ pub fn session_active() -> bool {
     memory::memory_backend()
 }
 
-static CLOSING_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// See [`pause_closing`]; zero for no pause.
-pub fn set_closing_pause(pause: std::time::Duration) {
-    CLOSING_PAUSE_MS.store(pause.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+/// Moments that a test can stretch, see [`pause`].
+#[derive(Clone, Copy)]
+pub enum Moment {
+    /// a Reader has opened a device and is about to call `on_connect`
+    Connecting,
+    /// a Reader, Device or Writer starts to close
+    Closing,
 }
 
-/// Called where a Reader, Device or Writer starts to close: lets a test check that `settle()` waits for the rest.
-pub fn pause_closing() {
-    let pause = CLOSING_PAUSE_MS.load(std::sync::atomic::Ordering::Relaxed);
+static PAUSES_MS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// See [`pause`]; zero for no pause.
+pub fn set_pause(at: Moment, pause: std::time::Duration) {
+    PAUSES_MS[at as usize].store(pause.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Called at such a moment: lets a test do something in the middle of it, or check that `settle()` waits for the rest.
+pub fn pause(at: Moment) {
+    let pause = PAUSES_MS[at as usize].load(std::sync::atomic::Ordering::Relaxed);
     if pause > 0 {
         std::thread::sleep(std::time::Duration::from_millis(pause));
     }

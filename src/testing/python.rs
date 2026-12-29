@@ -446,7 +446,8 @@ fn _session_enter(py: Python, clock: &str, errors: &str) -> PyResult<()> {
     errors::set_policy(policy);
     crate::node::async_loop::set_timeout(None);
     crate::user_code::set_slow_threshold(None);
-    super::set_closing_pause(Duration::ZERO);
+    super::set_pause(super::Moment::Connecting, Duration::ZERO);
+    super::set_pause(super::Moment::Closing, Duration::ZERO);
     crate::shutdown::set_default_timeout(None);
     *crate::global::DEFAULT_TRANSFORMER_PARAMS.write().unwrap() = Default::default();
     crate::hops::reset();
@@ -466,7 +467,8 @@ fn _session_exit(py: Python) {
     crate::node::async_loop::resume(py);
     crate::node::async_loop::set_timeout(None);
     crate::user_code::set_slow_threshold(None);
-    super::set_closing_pause(Duration::ZERO);
+    super::set_pause(super::Moment::Connecting, Duration::ZERO);
+    super::set_pause(super::Moment::Closing, Duration::ZERO);
     crate::shutdown::set_default_timeout(None);
     crate::shutdown::drop_session_hooks(py);
     memory::set_active(false);
@@ -505,7 +507,13 @@ fn _watched() -> Vec<String> {
 /// returns before that. Reset at the start and end of every session.
 #[pyfunction]
 fn _slow_closing(ms: f64) {
-    super::set_closing_pause(crate::conversions::duration_ms(ms));
+    super::set_pause(super::Moment::Closing, crate::conversions::duration_ms(ms));
+}
+
+/// How long (milliseconds) a Reader pauses between opening a device and calling `on_connect` for it. Reset like that.
+#[pyfunction]
+fn _slow_connecting(ms: f64) {
+    super::set_pause(super::Moment::Connecting, crate::conversions::duration_ms(ms));
 }
 
 /// Whether a testing session is active.
@@ -756,6 +764,7 @@ pub fn register(py: Python, parent: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_blocking_waits, &m)?)?;
     m.add_function(wrap_pyfunction!(_watched, &m)?)?;
     m.add_function(wrap_pyfunction!(_slow_closing, &m)?)?;
+    m.add_function(wrap_pyfunction!(_slow_connecting, &m)?)?;
     m.add_function(wrap_pyfunction!(_set_async_timeout, &m)?)?;
     m.add_function(wrap_pyfunction!(crate::trace::_trace_state, &m)?)?;
 

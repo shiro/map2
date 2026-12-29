@@ -522,6 +522,34 @@ def test_closing_disconnects_every_device_that_connected():
     assert sorted(gone) == ["Pad 1", "Pad 2"]
 
 
+@pytest.mark.parametrize("closes", [True, False], ids=["closes", "stays open"])
+def test_on_connect_is_replaced_while_a_device_connects(closes):
+    """The device is open already, so on_connect() calls the new callback for it; the old one isn't called any more."""
+    r, m, seen = map2.Reader(filter=re.compile("Pad")), map2.Mapper(), []
+    r.on_disconnect(lambda device: seen.append("gone"))
+    r.on_connect(lambda device: seen.append("old"))
+
+    def new(device):
+        seen.append("new")
+        if closes:
+            r.close()
+
+    def replace():
+        eventually(lambda: r.devices)
+        r.on_connect(new)
+
+    m.map("a down", replace)
+    t._slow_connecting(200)
+    pad = t.add_device("Pad")
+    t.push(m, "a")
+    t.settle()
+    if not closes:
+        pad.unplug()
+        t.settle()
+    # if the old one was quicker on a very busy machine, it comes first
+    assert [s for s in seen if s != "old"] == ["new", "gone"] and "old" not in seen[1:]
+
+
 # --- Device -----------------------------------------------------------------------------------------------
 
 def test_shutdown_closes_watchers(kbd):
