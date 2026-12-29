@@ -354,6 +354,7 @@ async fn writer_task(fw: FrameWriter, mut rx: crate::testing::channel::Receiver<
         }
     }
 
+    crate::testing::pause_closing(); // [T] testing hook
     fw.shared.closed.store(true, Ordering::SeqCst);
     fw.end_frame();
     let traced = crate::trace::on(&fw.shared.name);

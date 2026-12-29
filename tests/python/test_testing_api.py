@@ -271,19 +271,16 @@ def test_a_timer_of_a_freed_node_is_not_a_dropped_event():
     t.run_timers()  # the end of the test's session fails if the timer counts
 
 
-def test_settle_waits_for_what_a_callback_closes():
+@pytest.mark.parametrize("what", ["reader", "device", "writer"])
+def test_settle_waits_for_what_a_callback_closes(what):
     """Closing releases the held keys, and doesn't wait for that in a callback: settle() does."""
-    m, dev = map2.Mapper(), t.add_device("Keyboard")
-    m.map("x", lambda key, state: closing.close() if state == "down" else None)
-    for i in range(60):  # without the wait, a few of them come too late
-        r, w = map2.Reader(filter=dev.path), map2.Writer()
-        r.link_to(w)
-        dev.write("+a")
-        t.settle()
-        closing = [r, r.devices[0], w][i % 3]
-        t.push(m, "x")
-        t.settle()
-        assert t.drain(w) == "+a -a", closing
-        r.unlink_all()
-        r.close(timeout=HOUR)
-        dev.write("-a")
+    dev = t.add_device("Keyboard")
+    m, r, w = map2.Mapper(), map2.Reader(filter=dev.path), map2.Writer()
+    r.link_to(w)
+    m.map("x down", {"reader": r, "device": r.devices[0], "writer": w}[what].close)
+    dev.write("+a")
+    t.settle()
+    t._slow_closing(200)  # a settle() that doesn't wait for it returns long before
+    t.push(m, "x")
+    t.settle()
+    assert t.drain(w) == "+a -a"

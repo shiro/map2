@@ -435,6 +435,7 @@ fn control_loop(
                     drop(entry);
                 }
                 Ctl::Close { ack, unlink, token } => {
+                    crate::testing::pause_closing(); // [T] testing hook
                     unlink_on_close = unlink;
                     watch = None;
                     retries.clear();
