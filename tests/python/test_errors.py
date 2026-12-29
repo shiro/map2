@@ -232,8 +232,9 @@ def test_reader_waits_once_for_permissions_of_all_devices():
     with pytest.raises(map2.DevicePermissionError) as ei:
         map2.Reader(filter={"kind": "keyboard"})
     assert time.monotonic() - start < 6  # the retries for one device take 1.55 s
-    text = str(ei.value) + "".join(ei.value.__notes__)
-    assert all(d.path in text for d in devices)
+    notes = getattr(ei.value, "__notes__", None)  # Python 3.10 has none: only the first error is left there
+    text = str(ei.value) + "".join(notes or [])
+    assert [d.path in text for d in devices] == [True] + [notes is not None] * 3
 
 
 @pytest.mark.parametrize("filter, warns", [({"kind": "keyboard"}, False), ("/dev/input/none", True)])
