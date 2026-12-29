@@ -153,6 +153,10 @@ the click.
   ended after 500 ms of real time, so what a test saw depended on how fast it ran.
 - `map2.exit()` is no longer lost when a signal ends `map2.wait()` at the same moment. `wait()` returned the
   signal's name, and every later `exit()` did nothing.
+- `map2.shutdown()` waits for a shutdown that a callback or another thread has started, within its `timeout`, and so
+  does the end of the script, for as long as the other one may take. With `mapper.map("esc", lambda:
+  map2.shutdown())`, a script that ended at that moment cut off its `on_shutdown` hooks and the release of held keys.
+- A panic in an `on_shutdown` hook no longer keeps every later shutdown from closing anything.
 
 ## [3.0.0] - 2026-12-25
 

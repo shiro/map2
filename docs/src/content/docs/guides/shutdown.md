@@ -138,8 +138,10 @@ map2.wait()
 Errors in hooks are reported like other [background errors](/map2/guides/errors/#errors-in-callbacks).
 Each hook runs once, at the first shutdown after you registered it, so a script that calls
 `map2.shutdown()` itself (or leaves a `with map2.session():` block) doesn't run it again at exit.
-Register a hook again if you want it to run again. Hooks registered inside a
-[`map2.testing.session()`](/map2/reference/testing/) are dropped when the session ends.
+Register a hook again if you want it to run again. Don't wait in a hook for a thread that calls
+`map2.shutdown()`: that call [waits for the running shutdown](/map2/reference/map2/#shutdowntimeoutnone).
+Hooks registered inside a [`map2.testing.session()`](/map2/reference/testing/) are dropped when the session
+ends.
 
 ## Shutting down early
 

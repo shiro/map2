@@ -341,3 +341,167 @@ def test_exit_is_not_lost_after_a_signal():
         setup=UNTIL_WAITING,
     )
     assert (res.stdout, res.returncode) == ("", 3), res
+
+
+# --- a shutdown that is already running ---------------------------------------------------------------------------
+
+
+def test_shutdown_waits_for_one_that_a_callback_started():
+    res = run_script(
+        f"""
+        import threading, time, map2
+        hook, second = threading.Event(), threading.Event()
+        map2.on_shutdown(lambda: (hook.set(), second.wait(), time.sleep(0.1)))
+        m = map2.Mapper()
+        m.map("a down", lambda: map2.shutdown())
+        m.send("a")
+        hook.wait()
+        second.set()
+        map2.shutdown(timeout={HOUR})
+        print(m.closed)
+        """
+    )
+    assert res.stdout == "True\n", res
+
+
+def test_the_end_of_the_script_does_not_cut_a_shutdown_off():
+    res = run_script(
+        f"""
+        import threading, time, map2
+        map2.default(shutdown_timeout={HOUR})
+        started = threading.Event()
+        def hook():
+            started.set()
+            threading.main_thread().join()
+            time.sleep(0.1)
+            print("hook done", flush=True)
+        map2.on_shutdown(hook)
+        m = map2.Mapper()
+        m.map("a down", lambda: map2.shutdown())
+        m.send("a")
+        started.wait()
+        """
+    )
+    assert res.stdout == "hook done\n", res
+
+
+# a callback starts a shutdown with a timeout of its own; the script ends once the hook's thread runs
+ENDING = """
+import os, signal, threading, time, map2
+started = threading.Event()
+main_ended = lambda: (started.set(), threading.main_thread().join())
+m = map2.Mapper()
+def shut_down(timeout):
+    m.map("a down", lambda: map2.shutdown(timeout))
+    m.send("a")
+    started.wait()
+"""
+
+
+def test_the_end_of_the_script_gives_a_shutdown_the_time_that_it_has():
+    # the script's own timeout is much shorter
+    res = run_script(
+        f"""
+        map2.default(shutdown_timeout=1)
+        map2.on_shutdown(lambda: (main_ended(), time.sleep(1), print("hook done", flush=True)))
+        shut_down({HOUR})
+        """,
+        ENDING,
+    )
+    assert (res.returncode, res.stdout) == (0, "hook done\n"), res
+
+
+def test_a_slow_hook_does_not_cost_the_later_ones_their_time():
+    # the first joins a thread that waits for the shutdown, which takes that thread's whole timeout
+    res = run_script(
+        """
+        def join():
+            main_ended()
+            th = threading.Thread(target=map2.shutdown, args=(1500,))
+            th.start()
+            th.join()
+        map2.on_shutdown(join)
+        map2.on_shutdown(lambda: (time.sleep(1.5), print("second hook done", flush=True)))
+        shut_down(2000)
+        """,
+        ENDING,
+    )
+    assert (res.returncode, res.stdout) == (0, "second hook done\n"), res
+
+
+def test_a_hook_that_never_returns_does_not_keep_the_script_alive():
+    res = run_script(
+        """
+        map2.default(shutdown_timeout=1)
+        map2.on_shutdown(lambda: (main_ended(), threading.Event().wait()))
+        shut_down(50)
+        """,
+        ENDING,
+    )
+    assert res.returncode == 0 and "still running: on_shutdown hooks may not have finished" in res.stderr, res
+
+
+@pytest.mark.parametrize("call", ["map2.shutdown()", ""], ids=["shutdown", "end of the script"])
+def test_sigterm_while_waiting_for_another_shutdown(call):
+    res = run_script(
+        f"""
+        map2.default(shutdown_timeout={HOUR})
+        def on_term(signum, frame):
+            raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, on_term)
+        def hook():
+            started.set()
+            time.sleep(0.2)
+            os.kill(os.getpid(), signal.SIGTERM)
+            {"" if call else "threading.Event().wait()"}
+        map2.on_shutdown(hook)
+        shut_down({HOUR})
+        {call}
+        """,
+        ENDING,
+    )
+    assert res.returncode == 143, res
+
+
+def test_shutdown_keeps_to_its_timeout_after_waiting():
+    # both wait in vain for a callback, for half of their time; the second one has almost none left by then
+    res = run_script(
+        """
+        busy = threading.Event()
+        n = map2.Mapper()
+        n.map("b down", lambda: (busy.set(), threading.Event().wait()))
+        n.send("b")
+        busy.wait()
+        map2.on_shutdown(started.set)
+        shut_down(5800)
+        start = time.monotonic()
+        map2.shutdown(3000)
+        print(time.monotonic() - start < 4.2, flush=True)
+        os._exit(0)
+        """,
+        ENDING,
+    )
+    assert res.stdout == "True\n", res
+
+
+def test_shutdown_works_again_after_a_panic():
+    """A panic in Rust code that a hook calls arrives as an exception of its own kind, which ends the shutdown."""
+    [panic] = [c for c in BaseException.__subclasses__() if c.__name__ == "PanicException"]
+
+    def hook():
+        raise panic("boom")
+
+    map2.on_shutdown(hook)
+    with pytest.raises(panic, match="boom"):
+        map2.shutdown()
+    m, calls = map2.Mapper(), []
+
+    async def cb():
+        calls.append(1)
+
+    m.map("a down", cb)
+    t.push(m, "a")
+    t.settle()
+    assert calls == [1]
+    map2.shutdown()
+    assert m.closed

@@ -19,8 +19,9 @@
 //! sequence on its own thread and returns, `map2.exit()` takes effect once the callback returned, and
 //! `map2.wait()` raises.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit};
@@ -29,10 +30,19 @@ use pyo3::types::PyTuple;
 use crate::node_util::lock;
 use crate::python::*;
 
-const RUNNING: u8 = 0;
-const SHUTTING_DOWN: u8 = 1;
+/// The shutdown that is running.
+struct Running {
+    thread: ThreadId,
+    /// how long the end of the script waits for it: its timeout, counted again from each hook and from the end of
+    /// the hooks, which take the time they need
+    limit: Instant,
+}
 
-static STATE: AtomicU8 = AtomicU8::new(RUNNING);
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+/// On top of [`Running::limit`]: the waits of the sequence end a little after its timeout.
+const LIMIT_SLACK: Duration = Duration::from_millis(500);
+/// What a shutdown gets at least (if its timeout isn't shorter) after it waited for another one.
+const MIN_TIMEOUT: Duration = Duration::from_millis(100);
 /// Registered `on_shutdown` hooks; the flag marks hooks registered inside a `map2.testing`
 /// session (dropped when it ends). Each hook runs once, at the first shutdown after it was
 /// registered.
@@ -118,12 +128,13 @@ fn run_bounded<T: Send + 'static>(
     crate::user_code::wait_recv(py, rx, deadline.saturating_duration_since(Instant::now()))
 }
 
-fn emergency_exit() -> ! {
+/// Skips the waiting: queues the releases and ends the process.
+fn emergency_exit(status: i32) -> ! {
     crate::node::reader::emergency_close_all();
     crate::node::writer::emergency_release_all();
     // give the writer tasks a moment to write the releases
     std::thread::sleep(Duration::from_millis(50));
-    unsafe { libc::_exit(130) }
+    unsafe { libc::_exit(status) }
 }
 
 /// `map2.default(shutdown_timeout=...)` default.
@@ -154,26 +165,102 @@ pub fn shutdown_impl(py: Python, timeout: Duration) -> PyResult<()> {
         shutdown_in_background(timeout);
         return Ok(());
     }
-    run_shutdown(py, timeout, 0)
+    shutdown_after_others(py, timeout, false)
 }
 
-/// `held`: in-flight tokens held by the caller itself (not waited for in step 3).
-fn run_shutdown(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
-    if STATE.compare_exchange(RUNNING, SHUTTING_DOWN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        return Ok(());
+/// Waits for a shutdown that another thread runs, up to `timeout`, then runs the sequence in what is left of it.
+/// `at_exit`: the script ends, which would cut the other one off, so it gets the time it may take.
+fn shutdown_after_others(py: Python, timeout: Duration, at_exit: bool) -> PyResult<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match wait_for_others(py, deadline, at_exit) {
+            Ok(true) => {}
+            Ok(false) => {
+                if at_exit {
+                    crate::logging::warn(
+                        "the script ends while a map2.shutdown() that a callback or another thread started is still \
+                         running: on_shutdown hooks may not have finished",
+                    );
+                }
+                return Ok(());
+            }
+            Err(err) if err.is_instance_of::<PyKeyboardInterrupt>(py) => emergency_exit(130),
+            // nothing handles an exception at exit, e.g. the SystemExit of a SIGTERM
+            Err(err) if at_exit => emergency_exit(exit_status(py, &err)),
+            Err(err) => return Err(err),
+        }
+        let left = deadline.saturating_duration_since(Instant::now()).max(MIN_TIMEOUT.min(timeout));
+        if run_shutdown(py, left, 0)? {
+            return Ok(());
+        }
     }
-    let result = shutdown_steps(py, timeout, held);
-    // async callbacks were refused since step 3b; the next one starts a new loop
-    crate::node::async_loop::resume(py);
-    STATE.store(RUNNING, Ordering::SeqCst);
-    result
+}
+
+/// Returns whether no other thread runs a shutdown (any more).
+fn wait_for_others(py: Python, deadline: Instant, at_exit: bool) -> PyResult<bool> {
+    let this = std::thread::current().id();
+    let limit = || lock(&RUNNING).as_ref().filter(|r| r.thread != this).map(|r| r.limit);
+    while let Some(limit_now) = limit() {
+        let until = if at_exit { deadline.max(limit_now + LIMIT_SLACK) } else { deadline };
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        // its limit moves on with each hook: look again after this one
+        crate::user_code::wait_until(py, until, || limit().is_none())?;
+    }
+    Ok(true)
+}
+
+/// The exit status of a script that ends with `err`.
+fn exit_status(py: Python, err: &PyErr) -> i32 {
+    if !err.is_instance_of::<PySystemExit>(py) {
+        return 1;
+    }
+    match err.value(py).getattr("code") {
+        Ok(code) if code.is_none() => 0,
+        Ok(code) => code.extract().unwrap_or(1),
+        Err(_) => 1,
+    }
+}
+
+/// Ends [`RUNNING`], also when a hook panics.
+struct Finish;
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        // async callbacks were refused since step 3b; the next one starts a new loop
+        Python::with_gil(crate::node::async_loop::resume);
+        *lock(&RUNNING) = None;
+    }
+}
+
+/// Moves the limit of the running shutdown on, see [`Running::limit`].
+fn extend_limit(timeout: Duration) {
+    if let Some(running) = &mut *lock(&RUNNING) {
+        running.limit = Instant::now() + timeout;
+    }
+}
+
+/// Runs the sequence, unless one is running; returns whether it did (or this thread is running it already).
+/// `held`: in-flight tokens held by the caller itself (not waited for in step 3).
+fn run_shutdown(py: Python, timeout: Duration, held: isize) -> PyResult<bool> {
+    let this = std::thread::current().id();
+    {
+        let mut running = lock(&RUNNING);
+        if let Some(running) = &*running {
+            return Ok(running.thread == this);
+        }
+        *running = Some(Running { thread: this, limit: Instant::now() + timeout });
+    }
+    let _finish = Finish;
+    shutdown_steps(py, timeout, held).map(|()| true)
 }
 
 /// Runs the shutdown sequence on its own thread, for `map2.shutdown()` called from user code: the sequence waits
 /// for the nodes, and the calling thread may be what they wait for. Holds an in-flight token, so
 /// `map2.testing.settle()` returns once the shutdown finished.
 fn shutdown_in_background(timeout: Duration) {
-    if STATE.load(Ordering::SeqCst) != RUNNING {
+    if lock(&RUNNING).is_some() {
         return;
     }
     let token = crate::testing::Token::new();
@@ -197,14 +284,17 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         // 1. user hooks (registration order), as user code: map2 calls in them don't wait
         let hooks: Vec<(Py<PyAny>, bool)> = std::mem::take(&mut *lock(&HOOKS));
         for (hook, _) in hooks {
+            extend_limit(timeout);
             // the hook's return value is dropped inside the scope: its __del__ is user code too
             if let Err(err) = crate::user_code::run(|| "on_shutdown hook".into(), || hook.call0(py).map(drop)) {
                 if err.is_instance_of::<PyKeyboardInterrupt>(py) {
-                    emergency_exit();
+                    emergency_exit(130);
                 }
                 crate::error::report_callback_error(py, err, "on_shutdown hook");
             }
         }
+
+        extend_limit(timeout);
 
         // 2. watchers and windows, whose callbacks could open devices again; readers: synthetic releases, ungrab
         crate::node::watcher::close_all();
@@ -217,26 +307,26 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
         match closed {
             // the readers' Python objects are dropped here, with the GIL held
             Ok(closed) => drop(closed),
-            Err(_) => emergency_exit(),
+            Err(_) => emergency_exit(130),
         }
 
         // 3. let the graph process the releases (bounded)
         let settle_deadline = deadline.min(Instant::now() + timeout / 4);
         if crate::user_code::wait_until(py, settle_deadline, || crate::testing::inflight::count() <= held).is_err() {
-            emergency_exit();
+            emergency_exit(130);
         }
 
         // 3b. async callbacks: cancel what's still running and stop their event loop (they may have sent keys
         // during 3, so the writers are still alive)
         let loop_timeout = deadline.saturating_duration_since(Instant::now()).min(timeout / 4);
         if crate::node::async_loop::stop(py, loop_timeout).is_err() {
-            emergency_exit();
+            emergency_exit(130);
         }
         // the cancelled callbacks resolve on the nodes (which then go on with the events queued behind them, and may
         // write): wait for that too, or the writers below close first and drop those events
         let moved_on = deadline.min(Instant::now() + timeout / 4);
         if crate::user_code::wait_until(py, moved_on, || crate::testing::inflight::count() <= held).is_err() {
-            emergency_exit();
+            emergency_exit(130);
         }
 
         // 4. writers: flush, release_all, destroy
@@ -245,7 +335,7 @@ fn shutdown_steps(py: Python, timeout: Duration, held: isize) -> PyResult<()> {
             crate::node::writer::close_all(writer_deadline)
         });
         if closed.is_err() {
-            emergency_exit();
+            emergency_exit(130);
         }
 
         // 5. nodes that outlive the sequence (mappers, filterless Readers) refuse further use
@@ -292,7 +382,7 @@ pub fn on_shutdown(py: Python, callback: PyObject) -> PyResult<PyObject> {
 
 #[pyfunction]
 fn _atexit(py: Python) -> PyResult<()> {
-    shutdown_impl(py, default_timeout())
+    shutdown_after_others(py, default_timeout(), true)
 }
 
 /// Records the signal while `wait()` runs.

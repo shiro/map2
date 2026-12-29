@@ -453,9 +453,14 @@ def shutdown(timeout: float | None = None) -> None:
     methods that feed or drive them with :class:`NodeClosed`. Nodes created afterwards are open.
     Idempotent. Runs automatically at interpreter exit. In a callback it starts the shutdown and returns at once.
 
+    Waits for a shutdown that a callback or another thread has started, within the same ``timeout``. So a
+    hook that waits for a thread which calls ``shutdown()`` is held up for that call's whole ``timeout``. The
+    end of the script gives a running shutdown that one's own ``timeout``, counted again from each hook, and
+    half a second more.
+
     Args:
-        timeout: Upper bound in milliseconds for the whole sequence; None uses
-            ``map2.default(shutdown_timeout=...)`` (1000).
+        timeout: Upper bound in milliseconds for the whole sequence, except for the hooks, which aren't
+            interrupted; None uses ``map2.default(shutdown_timeout=...)`` (1000).
     """
 
 def on_shutdown(callback: _F) -> _F:

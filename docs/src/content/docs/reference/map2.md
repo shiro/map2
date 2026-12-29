@@ -235,7 +235,16 @@ rarely need it. See [Running and stopping](/map2/guides/shutdown/).
 
 - `timeout`: upper bound in milliseconds for the whole sequence. `None` uses
   [`map2.default(shutdown_timeout=...)`](#defaultoptions), 1000 unless changed; the shutdowns map2 runs
-  on its own (at interpreter exit, after `exit()`) use that too.
+  on its own (at interpreter exit, after `exit()`) use that too. `on_shutdown` hooks aren't interrupted: they
+  take the time they need.
+
+If a callback or another thread has started a shutdown that is still running, `shutdown()` first waits for it,
+within the same `timeout`, and returns without closing anything if that runs out. A hook that waits for a thread
+which calls `shutdown()` is therefore held up for that call's whole `timeout`, with the devices still grabbed.
+
+The end of the script waits longer, since it would cut the other shutdown off: at least until half a second after
+that one's own `timeout`, which counts again from the start of each hook. If that isn't enough either, it logs a
+warning and the script ends.
 
 Release the devices before the script does something else:
 
