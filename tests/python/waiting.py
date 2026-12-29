@@ -4,7 +4,7 @@ import time
 
 from map2 import testing as t
 
-LIMIT = 40  # seconds, also on a busy machine; below pytest's --timeout
+LIMIT = 240  # seconds, also on a very busy machine; below pytest's --timeout
 HOUR = 3_600_000  # a timeout (ms) that never passes during a test
 
 

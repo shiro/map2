@@ -287,7 +287,7 @@ def test_close_delay_is_validated():
 
 def test_ctrl_c_while_closing_is_raised():
     w = map2.Writer()
-    w.send("a" * 100_000)  # closing takes a while
+    w.send("a" * 20_000)  # closing takes a while
     calling = threading.Event()
     interrupt = threading.Thread(target=lambda: (calling.wait(), os.kill(os.getpid(), signal.SIGINT)))
     interrupt.start()

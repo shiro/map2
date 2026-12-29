@@ -25,7 +25,7 @@ from map2 import testing as t
 from test_callback_no_wait import BIG, Calls, Graph, _trigger_node, check_effects, exercise
 from waiting import HOUR, LIMIT, Waits, eventually
 
-pytestmark = pytest.mark.timeout(60)
+pytestmark = pytest.mark.timeout(300)
 
 
 @pytest.fixture

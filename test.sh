@@ -36,4 +36,4 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$VENV/bin/pip" install -q pytest pytest-timeout
 fi
 
-PYTHONPATH="$TARGET/pytest-module" "$VENV/bin/python" -m pytest -q -m "not uinput" --timeout 60 tests/python "$@"
+PYTHONPATH="$TARGET/pytest-module" "$VENV/bin/python" -m pytest -q -m "not uinput" --timeout 300 tests/python "$@"

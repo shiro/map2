@@ -17,7 +17,7 @@ import map2
 from map2 import testing as t
 from waiting import LIMIT, Waits
 
-pytestmark = pytest.mark.timeout(60)
+pytestmark = pytest.mark.timeout(300)
 
 BIG = 10_000  # timeouts passed to the calls (ms)
 

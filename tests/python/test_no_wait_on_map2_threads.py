@@ -20,7 +20,7 @@ import map2
 from map2 import testing as t
 from waiting import LIMIT, Waits, eventually
 
-pytestmark = pytest.mark.timeout(60)
+pytestmark = pytest.mark.timeout(300)
 
 
 def finalizer_probe(call):

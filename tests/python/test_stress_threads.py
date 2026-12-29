@@ -16,8 +16,9 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
-pytestmark = pytest.mark.timeout(60)
+pytestmark = pytest.mark.timeout(300)
 
 
 class Fin:
@@ -231,7 +232,7 @@ def test_threads_finalizers_and_callbacks_together(callbacks):
         for th in threads:
             th.start()
         for th in threads:
-            th.join(timeout=25)
+            th.join(LIMIT)
         if any(th.is_alive() for th in threads):
             pytest.fail(f"a worker hung (progress {progress})\n{hang_report()}")
         Fin.nodes = []

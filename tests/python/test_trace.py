@@ -9,6 +9,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
 
 @pytest.fixture(autouse=True)
@@ -188,7 +189,7 @@ def _run_isolated(code, env):
         env={**os.environ, **env},
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=LIMIT,
     )
     assert proc.returncode == 0, proc.stderr
     return proc.stderr

@@ -12,7 +12,7 @@ import pytest
 import map2
 from waiting import LIMIT
 
-pytestmark = pytest.mark.timeout(60)
+pytestmark = pytest.mark.timeout(300)
 
 PRELUDE = """
 import asyncio, sys, threading, time

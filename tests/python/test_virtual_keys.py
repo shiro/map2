@@ -14,6 +14,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
 
 @pytest.fixture(autouse=True)
@@ -765,6 +766,6 @@ def test_name_limit():
         print("ok")
         """
     )
-    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, env=dict(os.environ))
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=LIMIT, env=dict(os.environ))
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "ok"
