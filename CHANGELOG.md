@@ -174,6 +174,7 @@ the key as their first optional argument, e.g. as the exit code, and failed.
   does nothing; it removed one of its own.
 - `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new
   `VirtualWriter` is created.
+- `map2.testing`: a new session no longer sees callback errors of an earlier one in `map2.wait(raise_errors=True)`.
 
 ## [3.0.0] - 2026-12-25
 

@@ -422,7 +422,7 @@ fn _exit_requests() -> Vec<i32> {
 
 #[pyfunction]
 #[pyo3(signature = (*, clock="virtual", errors="collect"))]
-fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
+fn _session_enter(py: Python, clock: &str, errors: &str) -> PyResult<()> {
     let virt = match clock {
         "virtual" => true,
         "real" => false,
@@ -439,6 +439,7 @@ fn _session_enter(clock: &str, errors: &str) -> PyResult<()> {
     memory::clear();
     memory::take_exit_requests();
     errors::take();
+    drop(crate::error::take_background_error(py));
     stats::reset_totals();
     clock::set_virtual(virt);
     inflight::new_epoch();

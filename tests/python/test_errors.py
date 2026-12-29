@@ -345,6 +345,13 @@ def test_unhandled_background_error_is_logged(default_errors, caplog):
 def test_wait_raise_errors_reraises_first_background_error(default_errors):
     r, m, w = map2.Reader(), map2.Mapper(), map2.Writer()
     map2.link([r, m, w])
+    m.map("b", lambda key, state: [][1])
+    t.push(r, "b")
+    t.settle()
+    t._session_exit()
+    t._session_enter(errors="default")  # a new session doesn't see the errors of the one before
+    r, m, w = map2.Reader(), map2.Mapper(), map2.Writer()
+    map2.link([r, m, w])
     m.map("a", lambda key, state: 1 / 0)
     t.push(r, "+a")
     t.settle()
