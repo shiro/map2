@@ -172,6 +172,40 @@ def test_reset_releases_everything_and_is_idempotent(seed):
 
 
 @pytest.mark.parametrize("seed", SEEDS)
+def test_nodes_are_like_new_once_everything_is_released(seed):
+    """Whatever was typed, reset or timed out before, nodes then do the same as new ones with the same mappings."""
+    map2.default(options="ctrl:nocaps")  # Caps Lock isn't a state of the nodes
+
+    def build():
+        rng = random.Random(f"like-new-{seed}")
+        chain = [map2.Reader(), *(FACTORIES[rng.choice(list(FACTORIES))](rng) for _ in range(2)), map2.Writer()]
+        map2.link(chain)
+        return chain, rng
+
+    def type_(chain, keys):
+        t.push(chain[0], keys)
+        t.settle()
+        t.advance(20)
+
+    used, rng = build()
+    inp = random_input(rng).split()
+    for i in range(0, len(inp), 5):
+        type_(used, " ".join(inp[i : i + 5]))
+        if rng.random() < 0.2:
+            rng.choice([used[1].reset, used[2].reset, used[1].release_all, used[2].release_all])()
+    t.run_timers()
+    check(t.drain(used[-1]), f"like new seed={seed} input={inp!r}")
+
+    keys = "esc " + random_input(rng)  # esc: no hotstring starts before it
+    results = []
+    for chain in used, build()[0]:
+        type_(chain, keys)
+        t.run_timers()
+        results.append(t.drain(chain[-1]))
+    assert results[0] == results[1], f"seed={seed} input={inp!r} then {keys!r}"
+
+
+@pytest.mark.parametrize("seed", SEEDS)
 def test_nodes_replaced_while_typing(seed):
     """The replaced nodes are freed at once, some of them before they handled the releases for the removed link."""
     rng = random.Random(f"replace-{seed}")
