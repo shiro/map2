@@ -57,8 +57,14 @@ pub fn close_all() {
     }
 }
 
-fn call_handler(handler: &Arc<PyObject>, info: &DeviceInfo, context: &str) {
+/// Calls a hotplug callback (`what`), unless the Watcher is closed.
+fn call_handler(inner: &WatcherInner, handler: &Arc<PyObject>, info: &DeviceInfo, what: &str) {
+    let context = &format!("Watcher '{}' {what}", inner.name);
     Python::with_gil(|py| {
+        // asked with the GIL held: `close()` may have returned while this thread waited for it
+        if inner.closed.load(Ordering::SeqCst) {
+            return;
+        }
         let _scope = crate::user_code::enter(|| context.to_string());
         let res = DeviceInfoPy::new_py(py, info.clone()).and_then(|arg| handler.call1(py, (arg,))).map(drop);
         if let Err(err) = res {
@@ -75,6 +81,8 @@ fn control_loop(
 ) {
     while let Ok(msg) = rx.recv() {
         match msg {
+            // closed: no more callbacks, also not for what is queued before the message to stop
+            Ctl::Hotplug(..) if inner.closed.load(Ordering::SeqCst) => {}
             Ctl::Hotplug(HotplugEvent::Add(info), _token) => {
                 if lock(&inner.devices).contains_key(&info.sys_path) {
                     continue;
@@ -89,7 +97,7 @@ fn control_loop(
                     lock(&inner.on_connect).clone()
                 };
                 if let Some(handler) = handler {
-                    call_handler(&handler, &info, &format!("Watcher '{}' on_connect", inner.name));
+                    call_handler(&inner, &handler, &info, "on_connect");
                 }
             }
             Ctl::Hotplug(HotplugEvent::Remove { sys_path }, _token) => {
@@ -97,7 +105,7 @@ fn control_loop(
                 if let Some(info) = removed {
                     let handler = lock(&inner.on_disconnect).clone();
                     if let Some(handler) = handler {
-                        call_handler(&handler, &info, &format!("Watcher '{}' on_disconnect", inner.name));
+                        call_handler(&inner, &handler, &info, "on_disconnect");
                     }
                 }
             }
@@ -172,6 +180,12 @@ impl Watcher {
                 control_loop(thread_inner, ctl_rx, filter, watch)
             })
             .map_err(|err| PyRuntimeError::new_err(format!("failed to start watcher thread: {err}")))?;
+            // a shutdown on another thread may have closed the Watcher before there was something to stop
+            if inner.closed.load(Ordering::SeqCst)
+                && let Some(ctl) = lock(&inner.ctl).take()
+            {
+                let _ = ctl.send(Ctl::Close);
+            }
             // devices present now are known when the constructor returns; not in a callback, which
             // never waits for map2 threads (see `crate::user_code`)
             if crate::user_code::may_wait() {
@@ -202,7 +216,7 @@ impl Watcher {
         };
         drop(old);
         for info in present {
-            call_handler(&handler, &info, &format!("Watcher '{}' on_connect", self.inner.name));
+            call_handler(&self.inner, &handler, &info, "on_connect");
         }
         Ok(())
     }

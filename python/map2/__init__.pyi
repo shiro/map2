@@ -1690,7 +1690,7 @@ class Window:
             NodeClosed: The window watcher was closed.
         """
     def off(self, subscription: _WindowSubscription) -> None:
-        """Removes a subscription returned by ``on()``.
+        """Removes a subscription returned by ``on()``. Does nothing with a subscription of another Window.
 
         Raises:
             NodeClosed: The window watcher was closed.

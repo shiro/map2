@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import weakref
 
 import pytest
@@ -442,6 +443,68 @@ def test_watcher_sees_devices_without_grabbing(kbd):
     t.settle()
     assert "Fake Keyboard" in seen
     assert not kbd.grabbed
+
+
+@pytest.mark.parametrize("make", [map2.Watcher, lambda: map2.Reader(filter=re.compile("Pad"))], ids=["Watcher", "Reader"])
+def test_devices_still_queued_do_not_call_back_after_close(make):
+    node = make()
+    seen = []
+    running, go = threading.Event(), threading.Event()
+
+    def slow(device):
+        seen.append(device.name)
+        running.set()
+        go.wait(LIMIT)
+
+    node.on_connect(slow)
+    t.add_device("Pad 1")
+    assert running.wait(LIMIT)
+    second = t.add_device("Pad 2")
+    threading.Thread(target=node.close).start()
+    eventually(lambda: node.closed)
+    go.set()
+    t.settle()
+    assert seen == ["Pad 1"] and second.open_handles == 0
+
+
+@pytest.mark.parametrize("make", [map2.Watcher, lambda: map2.Reader(filter=re.compile("Pad"))], ids=["Watcher", "Reader"])
+def test_no_callback_starts_once_close_returned(make):
+    """The device's thread had checked that the node is open and waited for the GIL when close() was called."""
+    m, node = map2.Mapper(), make()
+    seen = []
+    node.on_connect(lambda device: seen.append(device.name))
+
+    def close(key, state):  # in a callback, Reader.close() doesn't wait for the thread
+        t.add_device("Pad")
+        until = time.monotonic() + 0.02  # keeps the GIL until the thread waits for it
+        while time.monotonic() < until:
+            pass
+        node.close()
+
+    m.map("a down", close)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(60)
+    try:
+        t.push(m, "a")
+        t.settle()
+    finally:
+        sys.setswitchinterval(interval)
+    assert seen == []
+
+
+@pytest.mark.parametrize("make", [map2.Watcher, lambda: map2.Reader(filter=re.compile("Pad"))], ids=["Watcher", "Reader"])
+def test_closing_in_on_connect_ends_the_calls_for_present_devices(make):
+    t.add_device("Pad 1")
+    t.add_device("Pad 2")
+    node, seen = make(), []
+
+    def close(device):
+        seen.append(device.name)
+        node.close()
+
+    node.on_connect(close)
+    t.settle()
+    assert len(seen) == 1
 
 
 # --- Device -----------------------------------------------------------------------------------------------

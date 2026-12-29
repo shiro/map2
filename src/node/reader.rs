@@ -267,7 +267,11 @@ fn open_and_connect(
     }
     // events stay held back until on_connect returned; returning False rejects
     let rejected = handler.is_some_and(|handler| {
-        Python::with_gil(|py| call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name)))
+        Python::with_gil(|py| {
+            // asked with the GIL held: `close()` may have returned while this thread waited for it
+            !inner.closed.load(Ordering::SeqCst)
+                && call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name))
+        })
     });
     if rejected {
         let entry = lock(&inner.devices).remove(&info.sys_path);
@@ -309,6 +313,10 @@ fn control_loop(
             Ok(msg) => msg,
             Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                if inner.closed.load(Ordering::SeqCst) {
+                    retries.clear();
+                    continue;
+                }
                 let (due, later) = retries.into_iter().partition(|r| r.at <= Instant::now());
                 retries = later;
                 for retry in due {
@@ -328,7 +336,8 @@ fn control_loop(
         'msg: {
             match msg {
                 Ctl::Hotplug(HotplugEvent::Add(info), _token) => {
-                    if close_ack.is_some() || lock(&inner.devices).contains_key(&info.sys_path) {
+                    // closed: also for what is queued before the message to stop
+                    if inner.closed.load(Ordering::SeqCst) || lock(&inner.devices).contains_key(&info.sys_path) {
                         break 'msg;
                     }
                     if !filter.is_match_for_reading(&info) {
@@ -642,6 +651,10 @@ impl Reader {
         };
         drop(old);
         for device in present {
+            // the callback for an earlier one may have closed the Reader
+            if self.inner.closed.load(Ordering::SeqCst) {
+                break;
+            }
             let rejected = call_handler(py, &handler, &device, &format!("Reader '{}' on_connect", self.inner.name));
             if rejected {
                 // same as for a device that connects later: stop reading, release held keys, ungrab, close

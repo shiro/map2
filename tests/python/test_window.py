@@ -1,9 +1,12 @@
 """map2.Window through map2.testing's fake window backend (t.focus / t.blur)."""
 
+import threading
+
 import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
 
 def test_focus_and_blur_get_window_dict():
@@ -39,6 +42,45 @@ def test_off_unsubscribes():
     t.focus("b")
     t.settle()
     assert seen == ["a"]
+
+
+@pytest.mark.parametrize("stop", ["off", "close"])
+def test_events_still_queued_do_not_call_back_after(stop):
+    w = map2.Window()
+    seen = []
+    running, go = threading.Event(), threading.Event()
+
+    def slow(win):
+        seen.append(win["class"])
+        running.set()
+        go.wait(LIMIT)
+
+    sub = w.on("focus", slow)
+    t.focus("a")
+    assert running.wait(LIMIT)
+    t.focus("b")
+    if stop == "off":
+        w.off(sub)
+    else:
+        w.close()
+    go.set()
+    t.settle()
+    assert seen == ["a"]
+
+
+def test_off_with_a_subscription_of_another_window():
+    first, second = map2.Window(), map2.Window()
+    seen = []
+    sub = first.on("focus", lambda win: seen.append(("first", win["class"])))
+    second.on("focus", lambda win: seen.append(("second", win["class"])))
+    second.off(sub)  # does nothing, neither to first nor to second
+    t.focus("a")
+    t.settle()
+    assert sorted(seen) == [("first", "a"), ("second", "a")]
+    first.off(sub)
+    t.focus("b")
+    t.settle()
+    assert seen[2:] == [("second", "b")]
 
 
 def test_window_callback_error_is_reported():

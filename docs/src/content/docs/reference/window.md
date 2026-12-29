@@ -88,7 +88,7 @@ subscription = window.on("blur", on_blur)
 
 ### `off(subscription)`
 
-Removes a subscription returned by `on()`.
+Removes a subscription returned by `on()`. Does nothing with a subscription of another Window.
 
 Raises:
 

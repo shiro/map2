@@ -6,6 +6,7 @@
 //! method.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
@@ -67,7 +68,7 @@ impl Stop {
         Ok(Arc::new(Stop { stopped: Default::default(), wake }))
     }
     pub fn stopped(&self) -> bool {
-        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+        self.stopped.load(Ordering::SeqCst)
     }
 }
 
@@ -76,7 +77,7 @@ pub struct StopOnDrop(pub Arc<Stop>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        self.0.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.stopped.store(true, Ordering::SeqCst);
         self.0.wake.signal();
     }
 }
@@ -168,6 +169,8 @@ enum DispatchMsg {
 struct Subscription {
     callback: Py<PyAny>,
     kind: WindowEventType,
+    /// false once `off()` was called, which can overtake events that are queued
+    active: Arc<AtomicBool>,
 }
 
 fn call(py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str) {
@@ -178,7 +181,12 @@ fn call(py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str) {
     }
 }
 
-fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
+fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>, closed: &AtomicBool) {
+    let call = |py: Python, sub: &Subscription, info: &ActiveWindowInfo, what: &str| {
+        if sub.active.load(Ordering::SeqCst) && !closed.load(Ordering::SeqCst) {
+            call(py, sub, info, what);
+        }
+    };
     let mut subscriptions: BTreeMap<u32, Subscription> = BTreeMap::new();
     let mut current: Option<ActiveWindowInfo> = None;
 
@@ -212,7 +220,11 @@ fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
                     subscriptions
                         .values()
                         .filter(|s| s.kind == kind)
-                        .map(|s| Subscription { callback: s.callback.clone_ref(py), kind: s.kind })
+                        .map(|s| Subscription {
+                            callback: s.callback.clone_ref(py),
+                            kind: s.kind,
+                            active: s.active.clone(),
+                        })
                         .collect()
                 });
                 if callbacks.is_empty() {
@@ -232,12 +244,12 @@ fn dispatcher(rx: std_mpsc::Receiver<DispatchMsg>) {
 struct WindowInner {
     tx: Mutex<std_mpsc::Sender<DispatchMsg>>,
     backend: Mutex<Option<WindowBackendHandle>>,
-    closed: std::sync::atomic::AtomicBool,
+    closed: Arc<AtomicBool>,
 }
 
 impl WindowInner {
     fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.closed.store(true, Ordering::SeqCst);
         drop(lock(&self.backend).take());
         let _ = lock(&self.tx).send(DispatchMsg::Exit);
     }
@@ -276,7 +288,9 @@ impl Window {
 
         let backend = detect_backend()?;
         let (tx, rx) = std_mpsc::channel::<DispatchMsg>();
-        crate::user_code::spawn_map2_thread("map2-window", move || dispatcher(rx))
+        let closed = Arc::new(AtomicBool::new(false));
+        let thread_closed = closed.clone();
+        crate::user_code::spawn_map2_thread("map2-window", move || dispatcher(rx, &thread_closed))
             .map_err(|err| PyRuntimeError::new_err(format!("failed to start window thread: {err}")))?;
 
         let sink_tx = Mutex::new(tx.clone());
@@ -291,11 +305,7 @@ impl Window {
             }
         };
 
-        let inner = Arc::new(WindowInner {
-            tx: Mutex::new(tx),
-            backend: Mutex::new(Some(handle)),
-            closed: std::sync::atomic::AtomicBool::new(false),
-        });
+        let inner = Arc::new(WindowInner { tx: Mutex::new(tx), backend: Mutex::new(Some(handle)), closed });
         {
             let mut all = lock(&ALL_WINDOWS);
             all.retain(|w| w.strong_count() > 0);
@@ -311,9 +321,13 @@ impl Window {
         self.subscribe(py, event, callback)
     }
 
-    /// Removes a subscription returned by `on()`.
+    /// Removes a subscription returned by `on()`. Does nothing with a subscription of another Window.
     fn off(&self, subscription: &WindowSubscription) -> PyResult<()> {
         self.check_open()?;
+        if !Arc::ptr_eq(&subscription.window, &self.inner.closed) {
+            return Ok(());
+        }
+        subscription.active.store(false, Ordering::SeqCst);
         lock(&self.inner.tx)
             .send(DispatchMsg::Unsubscribe(subscription.id))
             .map_err(|_| crate::error::node_closed("Window"))
@@ -329,7 +343,7 @@ impl Window {
     /// `on()`/`off()` after `close()` raise `NodeClosed` (the dispatcher thread may still be draining, so the
     /// channel alone can't tell).
     fn check_open(&self) -> PyResult<()> {
-        if self.inner.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.inner.closed.load(Ordering::SeqCst) {
             return Err(crate::error::node_closed("Window"));
         }
         Ok(())
@@ -358,10 +372,12 @@ impl Window {
             *next += 1;
             *next
         };
+        let active = Arc::new(AtomicBool::new(true));
+        let subscription = Subscription { callback, kind, active: active.clone() };
         lock(&self.inner.tx)
-            .send(DispatchMsg::Subscribe(id, Subscription { callback, kind }, crate::testing::Token::new()))
+            .send(DispatchMsg::Subscribe(id, subscription, crate::testing::Token::new()))
             .map_err(|_| crate::error::node_closed("Window"))?;
-        Ok(WindowSubscription { id })
+        Ok(WindowSubscription { id, active, window: self.inner.closed.clone() })
     }
 }
 
@@ -374,4 +390,7 @@ impl Drop for Window {
 #[pyclass(module = "map2")]
 pub struct WindowSubscription {
     id: u32,
+    active: Arc<AtomicBool>,
+    /// `closed` of the Window it belongs to, to tell Windows apart
+    window: Arc<AtomicBool>,
 }

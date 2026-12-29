@@ -169,6 +169,9 @@ the key as their first optional argument, e.g. as the exit code, and failed.
   right after that could fail with `DeviceBusy`.
 - At the end of a script, a Writer that was already closed or freed still gets its `close_delay`. The last characters
   that a function typed with a Writer of its own could get lost.
+- `Window.close()`, `Window.off()`, `Watcher.close()` and `Reader.close()` also end the callbacks for events that
+  are still queued, e.g. while an earlier callback was running. `Window.off()` with a subscription of another Window
+  does nothing; it removed one of its own.
 
 ## [3.0.0] - 2026-12-25
 
