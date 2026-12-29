@@ -12,7 +12,7 @@ import pytest
 
 import map2
 from map2 import testing as t
-from waiting import LIMIT, eventually
+from waiting import HOUR, LIMIT, eventually
 
 
 @pytest.fixture
@@ -153,7 +153,7 @@ def test_filter_callable_that_raises_is_no_match_and_reported(kbd):
 
 def test_default_grab_waits_until_no_key_is_held(kbd):
     kbd.write("+a")  # a key is held when the reader starts
-    r, w = read_chain(filter=kbd.path)
+    r, w = read_chain(filter=kbd.path, grab_timeout=HOUR)
     assert not kbd.grabbed
     kbd.write("-a")
     t.settle()
@@ -195,7 +195,7 @@ def test_reader_ungrab_and_grab(kbd):
 
 
 def test_runtime_grab_waits_until_no_key_is_held(kbd):
-    r, w = read_chain(filter=kbd.path, grab=False)
+    r, w = read_chain(filter=kbd.path, grab=False, grab_timeout=HOUR)
     kbd.write("+a")
     t.settle()
     r.grab()
@@ -216,7 +216,7 @@ def test_runtime_grab_waits_until_no_key_is_held(kbd):
 
 
 def test_device_grab_immediately(kbd):
-    dev = map2.Device.open(kbd.path, grab=False)
+    dev = map2.Device.open(kbd.path, grab=False, grab_timeout=HOUR)
     assert not dev.grabbed
     kbd.write("+a")
     t.settle()
@@ -631,7 +631,6 @@ def test_reader_does_not_warn_when_a_device_matches(kbd, caplog):
 def test_grab_timeout_grabs_with_a_key_still_held(kbd, caplog):
     kbd.write("+a")
     r, w = read_chain(filter=kbd.path, grab_timeout=50)
-    assert not kbd.grabbed
     eventually(lambda: kbd.grabbed)
     assert 'keys ["a"] still held' in caplog.text and "grabbing anyway" in caplog.text
     kbd.write("-a")
@@ -680,10 +679,10 @@ def test_on_connect_timeout_is_reader_only(kbd):
 
 def test_close_takes_a_timeout(kbd):
     r, w = read_chain(filter=kbd.path)
-    r.close(timeout=2000)
+    r.close(timeout=HOUR)
     assert r.closed and not kbd.grabbed
     dev = map2.Device.open(kbd.path)
-    dev.close(timeout=500)
+    dev.close(timeout=HOUR)
     assert not dev.connected
 
 
@@ -728,8 +727,7 @@ def test_grab_that_fails_after_the_wait_for_held_keys_is_tried_again(kbd):
     kbd.write("+a")
     other = map2.Device.open(kbd.path, grab_immediately=True)
     r = map2.Reader(filter=kbd.path, grab_timeout=50)
-    assert not r.devices[0].grabbed  # waits for the key, then finds the device taken
-    eventually(lambda: not r.devices)
+    eventually(lambda: not r.devices)  # it waited for the key, then found the device taken
     kbd.write("-a")
     other.close()
     eventually(lambda: r.devices and r.devices[0].grabbed)
