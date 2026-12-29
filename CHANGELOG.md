@@ -149,6 +149,8 @@ the click.
   they have opened it, so the text could get lost.
 - `VirtualWriter.send()` can be called from several threads at once, e.g. by callbacks of two mappers. One text
   is typed after the other; the second call failed with `RuntimeError: Already borrowed` and its text was lost.
+- `map2.testing`: a burst of a loop (see `map2.LoopError`) ends on the virtual clock, after `advance(500)`. It
+  ended after 500 ms of real time, so what a test saw depended on how fast it ran.
 
 ## [3.0.0] - 2026-12-25
 

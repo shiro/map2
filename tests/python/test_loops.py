@@ -158,7 +158,10 @@ def test_a_new_burst_is_reported_again():
     tapper(m, "b", "a")
     t.push(m, "+a -a +a -a")
     assert len(loop_errors()) == 1, "one burst, one report"
-    time.sleep(0.6)
+    t.advance(499)
+    t.push(m, "+a -a")
+    assert loop_errors() == [], "the same burst"
+    t.advance(500)
     t.push(m, "+a -a")
     assert len(loop_errors()) == 1
 
@@ -483,7 +486,7 @@ def test_the_budget_applies_per_burst():
     a, b, c, w = fan_out_cycle()
     t.push(a, "+a -a")
     assert reported_nodes(loop_errors())
-    time.sleep(0.7)
+    t.advance(500)
     t.drain(w)
     t.push(a, "+a -a")
     assert reported_nodes(loop_errors()), "the second burst is reported again"

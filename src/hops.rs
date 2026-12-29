@@ -39,7 +39,8 @@ pub const DEFAULT_MAX_HOPS: Hop = 64;
 /// The last hops before the limit: recorded for the LoopError's node list and shown in trace lines.
 pub const TRAIL: Hop = 8;
 
-/// A burst of drops of one key at one node is reported once; it ends after this much quiet.
+/// A burst of drops of one key at one node is reported once; it ends after this much quiet (on the map2 clock, so in
+/// a testing session it lasts until `advance()`).
 const BURST_GAP: Duration = Duration::from_millis(500);
 
 static MAX_HOPS: AtomicU32 = AtomicU32::new(DEFAULT_MAX_HOPS);
@@ -86,11 +87,17 @@ pub enum Verdict {
     },
 }
 
+/// Whether a burst that was last active at `last` has ended. The virtual clock of a new testing session starts over,
+/// so `last` can be later than `now`.
+fn burst_over(last: Instant, now: Instant) -> bool {
+    now.checked_duration_since(last).is_none_or(|quiet| quiet >= BURST_GAP)
+}
+
 impl LoopGuard {
     /// Accounts for a message at a hop above [`LOOP_HOP`]; a burst ends after [`BURST_GAP`] without such messages.
     pub fn admit(&mut self, budget: u32) -> Verdict {
-        let now = Instant::now();
-        if self.last.is_none_or(|t| now.duration_since(t) >= BURST_GAP) {
+        let now = crate::testing::now();
+        if self.last.is_none_or(|t| burst_over(t, now)) {
             self.count = 0;
             self.tripped = false;
         }
@@ -198,9 +205,10 @@ pub fn reset() {
 
 /// Whether a drop of `what` at `node` starts a new burst (and should be reported).
 fn new_burst(node: uuid::Uuid, what: &str) -> bool {
-    let now = Instant::now();
     let mut bursts = lock(&BURSTS);
-    bursts.retain(|(_, _, t)| now.duration_since(*t) < BURST_GAP);
+    // with the lock held: another node must not store a later time in between, which would look like an ended burst
+    let now = crate::testing::now();
+    bursts.retain(|(_, _, t)| !burst_over(*t, now));
     match bursts.iter_mut().find(|(n, w, _)| *n == node && w == what) {
         Some(entry) => {
             entry.2 = now;
@@ -285,5 +293,19 @@ mod tests {
         assert!(!new_burst(node, "'a' (press)"));
         assert!(new_burst(node, "'b' (press)"));
         assert!(new_burst(uuid::Uuid::new_v4(), "'a' (press)"));
+    }
+
+    #[test]
+    fn a_burst_is_reported_once_while_other_nodes_drop_too() {
+        let count = || {
+            let node = uuid::Uuid::new_v4();
+            (0..20_000).filter(|_| new_burst(node, "'a' (press)")).count()
+        };
+        // more than 4 only if a thread doesn't run at all for 500 ms in between; thousands without the lock
+        let reports: usize = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..4).map(|_| s.spawn(count)).collect();
+            threads.into_iter().map(|t| t.join().unwrap()).sum()
+        });
+        assert!(reports <= 40, "{reports} reports for 4 nodes");
     }
 }
