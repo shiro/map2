@@ -141,14 +141,13 @@ def test_node_filter_matches_device_name():
     m, w = map2.Mapper(name="nav"), map2.Writer(name="out")
     map2.link([r, m, w])
     with t.capture_trace(nodes=["My Keyboard", "out"]) as lines:
-        dev.write("+a -a")
+        # settle between events: a Reader and a Writer trace what they get at once as one line
+        dev.write("+a")
         t.settle()
-    # order across nodes is best effort (one trace line per node event, from different threads)
-    assert sorted(line.split("]")[0] + "]" for line in lines) == sorted([
-        f"[Reader 'kbd' <- My Keyboard ({dev.path})]",
-        f"[Reader 'kbd' <- My Keyboard ({dev.path})]",
-        "[Writer 'out']",
-    ])
+        dev.write("-a")
+        t.settle()
+    header = f"[Reader 'kbd' <- My Keyboard ({dev.path})]"
+    assert lines == [f"{header} +a", "[Writer 'out'] +a", f"{header} -a", "[Writer 'out'] -a"]
 
 
 def test_chord_mapper_notes():
