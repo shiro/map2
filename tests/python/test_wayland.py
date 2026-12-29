@@ -112,7 +112,7 @@ def compositor(socket_dir):
 
     def stop():
         server.close()
-        path.unlink()
+        path.unlink(missing_ok=True)
         if connection:
             connection.sock.shutdown(socket.SHUT_RDWR)
 
@@ -209,3 +209,33 @@ with ThreadPoolExecutor(3) as pool:
     assert proc.wait(LIMIT) == 0
     parts = {typed_text(c.keys[i : i + 400]) for i in (0, 400, 800)}
     assert parts == {"a" * 200, "b" * 200, "c" * 200}
+
+
+def test_virtual_writer_connects_again(compositor):
+    path, start, accept, stop = compositor
+    script = """
+import map2
+w = map2.VirtualWriter()
+w.send("one")
+print("typed", flush=True)
+input()
+try:
+    w.send("lost")
+except map2.BackendUnavailable:
+    print("gone", flush=True)
+input()
+w.send("two")
+"""
+    env = {**os.environ, "WAYLAND_DISPLAY": path}
+    proc = subprocess.Popen([sys.executable, "-c", script], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    first = accept()
+    assert proc.stdout.readline() == "typed\n"
+    assert typed_text(first.keys) == "one"
+    stop()
+    print(file=proc.stdin, flush=True)
+    assert proc.stdout.readline() == "gone\n"
+    start()
+    print(file=proc.stdin, flush=True)
+    second = accept()
+    assert proc.wait(LIMIT) == 0
+    assert typed_text(second.keys) == "two"

@@ -1643,10 +1643,13 @@ class VirtualWriter:
     def send(self, val: str) -> None:
         """Types ``val`` through the compositor's virtual-keyboard protocol.
 
-        ``val`` is literal text (each character is typed), not a key sequence.
+        ``val`` is literal text (each character is typed), not a key sequence. Connects again if the
+        compositor was restarted.
 
         Raises:
-            Error: Typing failed.
+            BackendUnavailable: The compositor is gone.
+            Error: Typing failed, also because the connection broke meanwhile. The first part of ``val``
+                may have been typed.
         """
 
 # ---------------------------------------------------------------------------------------------------------------------

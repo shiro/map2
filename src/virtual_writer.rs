@@ -44,10 +44,17 @@ impl VirtualWriter {
         Ok(Self { keyboard: keyboard.into() })
     }
 
-    /// Types `val` through the compositor's virtual-keyboard protocol.
+    /// Types `val` through the compositor's virtual-keyboard protocol. Connects again if the compositor was restarted.
     pub fn send(&self, py: Python, val: String) -> PyResult<()> {
-        py.allow_threads(|| crate::node_util::lock(&self.keyboard).send(&val)).map_err(|err| {
-            crate::error::map2_err(crate::error::Map2Exc::Error, format!("VirtualWriter.send failed: {err:#}"))
+        py.allow_threads(|| {
+            // threads wait for this lock without the GIL, so taking the GIL for an error is fine
+            let mut keyboard = crate::node_util::lock(&self.keyboard);
+            if keyboard.event_queue.roundtrip(&mut AppData).is_err() {
+                *keyboard = VirtualKeyboard::new()?;
+            }
+            keyboard.send(&val).map_err(|err| {
+                crate::error::map2_err(crate::error::Map2Exc::Error, format!("VirtualWriter.send failed: {err:#}"))
+            })
         })
     }
 }

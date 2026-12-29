@@ -41,11 +41,14 @@ None.
 ### `send(val)`
 
 Types `val` through the compositor's virtual-keyboard protocol. `val` is literal text (each character is
-typed), not a key sequence: `"{enter}"` types the braces and the word.
+typed), not a key sequence: `"{enter}"` types the braces and the word. It connects again if the compositor
+was restarted.
 
 Raises:
 
-- `Error`: typing failed.
+- `BackendUnavailable`: the compositor is gone.
+- `Error`: typing failed, also because the connection broke meanwhile. The first part of `val` may have been
+  typed.
 
 ```py
 import map2

@@ -172,6 +172,8 @@ the key as their first optional argument, e.g. as the exit code, and failed.
 - `Window.close()`, `Window.off()`, `Watcher.close()` and `Reader.close()` also end the callbacks for events that
   are still queued, e.g. while an earlier callback was running. `Window.off()` with a subscription of another Window
   does nothing; it removed one of its own.
+- `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new
+  `VirtualWriter` is created.
 
 ## [3.0.0] - 2026-12-25
 
