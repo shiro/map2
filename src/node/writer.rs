@@ -284,8 +284,9 @@ impl FrameWriter {
     }
 }
 
-async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>, close_delay: Duration) {
+async fn writer_task(fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>, close_delay: Duration) {
     let finish = Finish(fw.shared.clone());
+    let mut fw = fw; // declared after `finish`, so that a panic drops the device first
     let mut closing = false;
     let mut last_events: Option<Instant> = None;
     // the tokens of the batch that closes the writer, until the held keys are released
@@ -1012,6 +1013,30 @@ mod tests {
         }
         get_runtime().spawn(writer_task(fw, rx, Duration::ZERO));
         assert_eq!(closers.into_iter().map(|c| c.join().unwrap()).collect::<Vec<_>>(), [true, true]);
+    }
+
+    #[tokio::test]
+    async fn a_panic_finishes_the_writer_after_its_device() {
+        struct Dev(Arc<Mutex<Option<bool>>>, std::sync::Weak<Shared>);
+        impl OutputDevice for Dev {
+            fn write(&mut self, _: &EvdevInputEvent) -> std::io::Result<()> {
+                panic!("write")
+            }
+        }
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                *lock(&self.0) = self.1.upgrade().map(|w| w.finished.load(Ordering::SeqCst));
+            }
+        }
+        let finished_before = Arc::new(Mutex::new(None));
+        let (tx, rx) = queue();
+        let _ = tx.send(key(1, Origin::Local));
+        let mut w = fw_for(tx, Box::new(Rec(Default::default())));
+        let shared = w.shared.clone();
+        w.out = Box::new(Dev(finished_before.clone(), Arc::downgrade(&shared)));
+        assert!(tokio::spawn(writer_task(w, rx, DELAY)).await.unwrap_err().is_panic());
+        assert_eq!(*lock(&finished_before), Some(false));
+        assert!(shared.finished.load(Ordering::SeqCst));
     }
 
     #[test]
