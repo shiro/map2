@@ -192,10 +192,10 @@ fn configure_logger(py: Python) -> PyResult<()> {
     let logging = py.import("logging")?;
     let logger = logging.call_method1("getLogger", (LOGGER,))?;
     let debug = logging.getattr("DEBUG")?;
-    if logger.call_method0("getEffectiveLevel")?.gt(&debug)? {
+    if logger.call_method1("getEffectiveLevel", ())?.gt(&debug)? {
         logger.call_method1("setLevel", (&debug,))?;
     }
-    if !logger.call_method0("hasHandlers")?.is_truthy()? {
+    if !logger.call_method1("hasHandlers", ())?.is_truthy()? {
         let stderr = py.import("sys")?.getattr("stderr")?;
         let handler = logging.call_method1("StreamHandler", (stderr,))?;
         handler.call_method1("setFormatter", (logging.call_method1("Formatter", ("%(message)s",))?,))?;

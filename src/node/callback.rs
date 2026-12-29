@@ -75,7 +75,7 @@ impl Callback {
 
         let (mut nargs, mut wants_ctx) = (2u8, false);
         if let Ok(sig) = inspect.call_method1("signature", (obj,)) {
-            let params = sig.getattr("parameters")?.call_method0("values")?;
+            let params = sig.getattr("parameters")?.call_method1("values", ())?;
             let parameter = inspect.getattr("Parameter")?;
             let positional_only = parameter.getattr("POSITIONAL_ONLY")?;
             let positional_or_kw = parameter.getattr("POSITIONAL_OR_KEYWORD")?;

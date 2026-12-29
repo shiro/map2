@@ -177,6 +177,9 @@ the key as their first optional argument, e.g. as the exit code, and failed.
   subscription of another Window does nothing; it removed one of its own.
 - `Reader.on_connect()` called while a device connects no longer lets the callback that it replaced run after the
   new one for that device.
+- A script no longer crashes at its end ("FATAL: exception not rethrown" or a segmentation fault) with Python 3.10 to
+  3.12 if a callback is still running then, or if a daemon thread is in a map2 call that waits, such as
+  `mapper.sync()`.
 - A device's events are held back while a callback that `Reader.on_connect()` sets runs for it, as documented, also if
   the device is open already or connects at that moment. They were delivered while the callback was still running.
 - `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new

@@ -54,6 +54,8 @@ pub mod user_code;
 
 pub mod node;
 pub mod python;
+#[cfg(not(test))] // needs the linker arguments of build.rs, which are for the extension module only
+mod python_calls;
 pub mod python_util;
 pub mod virtual_writer;
 pub mod window;

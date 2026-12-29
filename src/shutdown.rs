@@ -103,8 +103,8 @@ fn take_undelivered_exit() -> Option<i32> {
 fn is_main_thread(py: Python) -> bool {
     fn check(py: Python) -> PyResult<bool> {
         let threading = py.import("threading")?;
-        let current = threading.call_method0("current_thread")?;
-        let main = threading.call_method0("main_thread")?;
+        let current = threading.call_method1("current_thread", ())?;
+        let main = threading.call_method1("main_thread", ())?;
         Ok(current.is(&main))
     }
     check(py).unwrap_or(false)
@@ -573,7 +573,7 @@ pub fn after_user_code() {
 /// Raises `SystemExit(EXIT_CODE)` in the main thread asynchronously (at its next Python instruction).
 fn raise_exit_in_main_thread(py: Python) -> PyResult<()> {
     let main_ident: std::os::raw::c_ulong =
-        py.import("threading")?.call_method0("main_thread")?.getattr("ident")?.extract()?;
+        py.import("threading")?.call_method1("main_thread", ())?.getattr("ident")?.extract()?;
     let exc_type = exit_exception_type(py)?;
     unsafe {
         pyo3::ffi::PyThreadState_SetAsyncExc(main_ident as _, exc_type.as_ptr());

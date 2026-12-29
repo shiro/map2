@@ -462,7 +462,7 @@ pub fn schedule(
         },
     )?;
     if let Err(err) = module(py).and_then(|m| m.call_method1("schedule", (coro, job.clone_ref(py)))) {
-        let _ = coro.call_method0("close");
+        let _ = coro.call_method1("close", ());
         job.borrow(py).lost(py, &format!("failed to schedule the coroutine: {err}"));
     }
     Ok(Pending { rx, job })
@@ -527,7 +527,7 @@ pub fn stop(py: Python, timeout: Duration) -> PyResult<()> {
 /// Lets the next coroutine start a new loop.
 pub fn resume(py: Python) {
     if let Some(m) = loaded_module(py) {
-        let _ = m.call_method0("resume");
+        let _ = m.call_method1("resume", ());
     }
 }
 
