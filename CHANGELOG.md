@@ -175,6 +175,8 @@ the key as their first optional argument, e.g. as the exit code, and failed.
 - `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new
   `VirtualWriter` is created.
 - `map2.testing`: a new session no longer sees callback errors of an earlier one in `map2.wait(raise_errors=True)`.
+- `map2.testing.settle()` waits until a Reader, Writer or Device that a callback closes has released its keys. A test
+  could read the Writer before that.
 
 ## [3.0.0] - 2026-12-25
 

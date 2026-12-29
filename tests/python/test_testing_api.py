@@ -269,3 +269,21 @@ def test_a_timer_of_a_freed_node_is_not_a_dropped_event():
     del m
     gc.collect()
     t.run_timers()  # the end of the test's session fails if the timer counts
+
+
+def test_settle_waits_for_what_a_callback_closes():
+    """Closing releases the held keys, and doesn't wait for that in a callback: settle() does."""
+    m, dev = map2.Mapper(), t.add_device("Keyboard")
+    m.map("x", lambda key, state: closing.close() if state == "down" else None)
+    for i in range(60):  # without the wait, a few of them come too late
+        r, w = map2.Reader(filter=dev.path), map2.Writer()
+        r.link_to(w)
+        dev.write("+a")
+        t.settle()
+        closing = [r, r.devices[0], w][i % 3]
+        t.push(m, "x")
+        t.settle()
+        assert t.drain(w) == "+a -a", closing
+        r.unlink_all()
+        r.close()
+        dev.write("-a")

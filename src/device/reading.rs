@@ -319,7 +319,7 @@ pub struct DeviceShared {
     pub group_next: Option<(uuid::Uuid, Arc<ArcSwap<Next>>)>,
     pub on_disconnect: Mutex<Option<Arc<PyObject>>>,
     ctl: Mutex<Option<tokio::sync::mpsc::UnboundedSender<DevCtl>>>,
-    stopper: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+    stopper: Mutex<Option<StopSender>>,
 }
 
 impl DeviceShared {
@@ -513,7 +513,7 @@ impl DeviceShared {
     /// Stops the device's task (synthetic releases, ungrab, close). Returns immediately.
     pub fn stop(&self) {
         if let Some(stop) = lock(&self.stopper).as_ref() {
-            let _ = stop.send(true);
+            send_stop(stop);
         }
     }
 
@@ -569,9 +569,29 @@ impl DeviceShared {
     }
 }
 
+/// Tells a device task to stop. The token is held until the device is closed, so `map2.testing.settle()` waits for
+/// the releases of a device that is closed in a callback.
+type StopSender = tokio::sync::watch::Sender<Option<crate::testing::Token>>;
+type StopReceiver = tokio::sync::watch::Receiver<Option<crate::testing::Token>>;
+
+fn send_stop(stop: &StopSender) {
+    // fails if the task has ended
+    let _ = stop.send(Some(crate::testing::Token::new()));
+    // it checks that before it stores the token: if the task ended in between, nothing would give the token back
+    if stop.receiver_count() == 0 {
+        stop.send_replace(None);
+    }
+}
+
+/// The task has ended: gives back the token.
+fn end_stop(stop: &StopSender, stopped: StopReceiver) {
+    drop(stopped);
+    stop.send_replace(None);
+}
+
 /// Handle to a running device task. Dropping it stops the device (with synthetic releases).
 pub struct DeviceTask {
-    stop: tokio::sync::watch::Sender<bool>,
+    stop: StopSender,
     gate: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -585,7 +605,7 @@ impl DeviceTask {
 
     /// Stops reading: held keys are released downstream, the device is ungrabbed and closed.
     pub fn stop(&self) {
-        let _ = self.stop.send(true);
+        send_stop(&self.stop);
     }
 }
 
@@ -614,7 +634,7 @@ pub fn spawn_device_task(
     timeouts: DeviceTimeouts,
     on_end: Box<dyn FnOnce(EndReason) + Send>,
 ) -> DeviceTask {
-    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(None);
     let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
     let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::unbounded_channel::<DevCtl>();
     *lock(&shared.ctl) = Some(ctl_tx);
@@ -651,7 +671,7 @@ pub fn spawn_device_task(
             loop {
                 let step = tokio::select! {
                     biased;
-                    _ = stop_rx.wait_for(|s| *s) => Step::Stop,
+                    _ = stop_rx.wait_for(|s| s.is_some()) => Step::Stop,
                     _ = &mut gate_rx, if gated => Step::GateOpen(false),
                     _ = &mut gate_timeout, if gated => Step::GateOpen(true),
                     msg = ctl_rx.recv() => Step::Ctl(msg),
@@ -774,6 +794,9 @@ pub fn spawn_device_task(
         lock(&shared.pressed).clear();
         crate::device::sources::release(shared.source);
         on_end(reason);
+        if let Some(stop) = lock(&shared.stopper).as_ref() {
+            end_stop(stop, stop_rx);
+        }
     });
 
     DeviceTask { stop: stop_tx, gate: Some(gate_tx) }
@@ -786,6 +809,37 @@ mod tests {
 
     fn key(k: EV_KEY, value: i32) -> EvdevInputEvent {
         EvdevInputEvent::new(&TimeVal::new(0, 0), &EventCode::EV_KEY(k), value)
+    }
+
+    /// A device can be unplugged at the moment its Reader closes it.
+    #[test]
+    fn a_stop_while_the_task_ends_leaves_no_token() {
+        let (tx, rx) = std::sync::mpsc::channel::<(Arc<StopSender>, StopReceiver, Arc<AtomicBool>)>();
+        let task = std::thread::spawn(move || {
+            for (stop, stopped, go) in rx {
+                while !go.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                end_stop(&stop, stopped);
+            }
+        });
+        // the two threads meet at another point each time; without the check in send_stop(), a few of them
+        // leave their token
+        let stops: Vec<_> = (0..200_000)
+            .map(|i| {
+                let (stop, stopped) = tokio::sync::watch::channel(None);
+                let (stop, go) = (Arc::new(stop), Arc::new(AtomicBool::new(false)));
+                tx.send((stop.clone(), stopped, go.clone())).unwrap();
+                std::thread::yield_now();
+                go.store(true, Ordering::SeqCst);
+                (0..i % 40).for_each(|_| std::hint::spin_loop());
+                send_stop(&stop);
+                stop
+            })
+            .collect();
+        drop(tx);
+        task.join().unwrap();
+        assert_eq!(stops.iter().filter(|stop| stop.borrow().is_some()).count(), 0);
     }
 
     #[test]

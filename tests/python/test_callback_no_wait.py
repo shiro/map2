@@ -455,9 +455,9 @@ def test_close_calls_in_a_callback(g):
     calls.check()
     assert g.w2.closed
     assert t.drain(g.w2) == "+y -y", "close releases what the writer holds, after what was queued"
-    eventually(lambda: not g.dev.connected and not other_dev.connected)
+    assert not g.dev.connected and not other_dev.connected
     assert other.closed
-    eventually(lambda: other.next == [])
+    assert other.next == []
     assert not plugged.grabbed
 
 

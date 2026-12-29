@@ -288,6 +288,8 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
     let finish = Finish(fw.shared.clone());
     let mut closing = false;
     let mut last_events: Option<Instant> = None;
+    // the tokens of the batch that closes the writer, until the held keys are released
+    let mut closing_tokens = vec![];
     while !closing {
         // all senders gone (unreachable writer): close
         let Some(first) = rx.recv().await else { break };
@@ -346,7 +348,9 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
             let header = format!("Writer '{}'", fw.shared.name);
             crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
         }
-        drop(tokens);
+        if closing {
+            closing_tokens = tokens;
+        }
     }
 
     fw.shared.closed.store(true, Ordering::SeqCst);
@@ -363,6 +367,7 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
         let notes = ["closed: releasing held keys".to_string()];
         crate::trace::emit(crate::trace::line_with_header(&header, &crate::trace::render(&written), None, &notes));
     }
+    drop(closing_tokens);
     if released {
         last_events = Some(Instant::now());
     }

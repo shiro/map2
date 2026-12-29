@@ -63,6 +63,7 @@ enum Ctl {
     Close {
         ack: std_mpsc::Sender<()>,
         unlink: bool,
+        token: crate::testing::Token,
     },
 }
 
@@ -197,7 +198,7 @@ impl ReaderInner {
         }
         let ctl = lock(&self.ctl).take()?;
         let (ack_tx, ack_rx) = std_mpsc::channel();
-        ctl.send(Ctl::Close { ack: ack_tx, unlink }).ok()?;
+        ctl.send(Ctl::Close { ack: ack_tx, unlink, token: crate::testing::Token::new() }).ok()?;
         Some(ack_rx)
     }
 }
@@ -297,7 +298,7 @@ fn control_loop(
     watch: backend::WatchHandle,
 ) {
     let mut watch = Some(watch);
-    let mut close_ack: Option<std_mpsc::Sender<()>> = None;
+    let mut close_ack: Option<(std_mpsc::Sender<()>, crate::testing::Token)> = None;
     let mut unlink_on_close = false;
     // devices present at construction: errors are raised from the constructor
     let mut scan: Option<ScanResult> = Some(ScanResult::default());
@@ -420,14 +421,14 @@ fn control_loop(
                     });
                     drop(entry);
                 }
-                Ctl::Close { ack, unlink } => {
+                Ctl::Close { ack, unlink, token } => {
                     unlink_on_close = unlink;
                     watch = None;
                     retries.clear();
                     for entry in lock(&inner.devices).values() {
                         entry.task.stop();
                     }
-                    close_ack = Some(ack);
+                    close_ack = Some((ack, token));
                 }
             }
         }
@@ -436,7 +437,7 @@ fn control_loop(
         }
     }
     drop(watch);
-    if let Some(ack) = close_ack {
+    if let Some((ack, _token)) = close_ack {
         if unlink_on_close {
             // the synthetic releases went out; links are no longer needed
             (Arc::new(ReaderLink { id: inner.id, inner: inner.clone() }) as Arc<dyn LinkSrc>).py_unlink_to_all();
@@ -591,7 +592,11 @@ impl Reader {
             if inner.closed.load(Ordering::SeqCst)
                 && let Some(ctl) = lock(&inner.ctl).take()
             {
-                let _ = ctl.send(Ctl::Close { ack: std_mpsc::channel().0, unlink: false });
+                let _ = ctl.send(Ctl::Close {
+                    ack: std_mpsc::channel().0,
+                    unlink: false,
+                    token: crate::testing::Token::new(),
+                });
             }
 
             let scan = match scan_rx {
