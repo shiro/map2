@@ -244,7 +244,8 @@ which calls `shutdown()` is therefore held up for that call's whole `timeout`, w
 
 The end of the script waits longer, since it would cut the other shutdown off: at least until half a second after
 that one's own `timeout`, which counts again from the start of each hook. If that isn't enough either, it logs a
-warning and the script ends.
+warning and the script ends. The same happens if other shutdowns keep starting past the script's own
+`shutdown_timeout`.
 
 Release the devices before the script does something else:
 

@@ -32,6 +32,8 @@ use crate::python::*;
 
 /// The shutdown that is running.
 struct Running {
+    /// a new number for each shutdown
+    id: u64,
     thread: ThreadId,
     /// how long the end of the script waits for it: its timeout, counted again from each hook and from the end of
     /// the hooks, which take the time they need
@@ -39,6 +41,7 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 /// On top of [`Running::limit`]: the waits of the sequence end a little after its timeout.
 const LIMIT_SLACK: Duration = Duration::from_millis(500);
 /// What a shutdown gets at least (if its timeout isn't shorter) after it waited for another one.
@@ -172,8 +175,9 @@ pub fn shutdown_impl(py: Python, timeout: Duration) -> PyResult<()> {
 /// `at_exit`: the script ends, which would cut the other one off, so it gets the time it may take.
 fn shutdown_after_others(py: Python, timeout: Duration, at_exit: bool) -> PyResult<()> {
     let deadline = Instant::now() + timeout;
+    let mut waited_for = None;
     loop {
-        match wait_for_others(py, deadline, at_exit) {
+        match wait_for_others(py, deadline, at_exit, &mut waited_for) {
             Ok(true) => {}
             Ok(false) => {
                 if at_exit {
@@ -196,17 +200,21 @@ fn shutdown_after_others(py: Python, timeout: Duration, at_exit: bool) -> PyResu
     }
 }
 
-/// Returns whether no other thread runs a shutdown (any more).
-fn wait_for_others(py: Python, deadline: Instant, at_exit: bool) -> PyResult<bool> {
+/// Returns whether no other thread runs a shutdown (any more). At exit, only one of them gets time after `deadline`:
+/// the one in `waited_for`, that was running then. Otherwise a thread that starts one after the other would keep the
+/// script alive.
+fn wait_for_others(py: Python, deadline: Instant, at_exit: bool, waited_for: &mut Option<u64>) -> PyResult<bool> {
     let this = std::thread::current().id();
-    let limit = || lock(&RUNNING).as_ref().filter(|r| r.thread != this).map(|r| r.limit);
-    while let Some(limit_now) = limit() {
-        let until = if at_exit { deadline.max(limit_now + LIMIT_SLACK) } else { deadline };
-        if Instant::now() >= until {
+    let other = || lock(&RUNNING).as_ref().filter(|r| r.thread != this).map(|r| (r.id, r.limit));
+    while let Some((id, limit)) = other() {
+        let another = waited_for.replace(id).is_some_and(|last| last != id);
+        let until = if at_exit { deadline.max(limit + LIMIT_SLACK) } else { deadline };
+        let now = Instant::now();
+        if now >= until || another && now >= deadline {
             return Ok(false);
         }
         // its limit moves on with each hook: look again after this one
-        crate::user_code::wait_until(py, until, || limit().is_none())?;
+        crate::user_code::wait_until(py, until, || other().is_none_or(|(now, _)| now != id))?;
     }
     Ok(true)
 }
@@ -250,7 +258,8 @@ fn run_shutdown(py: Python, timeout: Duration, held: isize) -> PyResult<bool> {
         if let Some(running) = &*running {
             return Ok(running.thread == this);
         }
-        *running = Some(Running { thread: this, limit: Instant::now() + timeout });
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        *running = Some(Running { id, thread: this, limit: Instant::now() + timeout });
     }
     let _finish = Finish;
     shutdown_steps(py, timeout, held).map(|()| true)

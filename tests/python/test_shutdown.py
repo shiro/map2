@@ -441,6 +441,39 @@ def test_a_hook_that_never_returns_does_not_keep_the_script_alive():
     assert res.returncode == 0 and "still running: on_shutdown hooks may not have finished" in res.stderr, res
 
 
+def test_a_thread_that_keeps_shutting_down_does_not_keep_the_script_alive():
+    res = run_script(
+        """
+        def forever():
+            while True:
+                map2.shutdown(200)
+                started.set()
+        threading.Thread(target=forever, daemon=True).start()
+        started.wait()
+        """,
+        ENDING,
+    )
+    assert res.returncode == 0, res
+
+
+def test_the_end_of_the_script_gives_the_last_shutdown_the_time_that_it_has():
+    # the second one is running when the script's own timeout is over
+    res = run_script(
+        f"""
+        map2.default(shutdown_timeout=2000)
+        def twice():
+            map2.on_shutdown(main_ended)
+            map2.shutdown({HOUR})
+            map2.on_shutdown(lambda: (time.sleep(2.5), print("hook done", flush=True)))
+            map2.shutdown({HOUR})
+        threading.Thread(target=twice, daemon=True).start()
+        started.wait()
+        """,
+        ENDING,
+    )
+    assert (res.returncode, res.stdout) == (0, "hook done\n"), res
+
+
 @pytest.mark.parametrize("call", ["map2.shutdown()", ""], ids=["shutdown", "end of the script"])
 def test_sigterm_while_waiting_for_another_shutdown(call):
     res = run_script(
