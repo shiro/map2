@@ -464,9 +464,12 @@ def test_wildcard_in_modifier_mapper_and_map_key(io):
 def test_trigger_string_and_state(layer):
     layer.nav.map("*{&nav}k", "{up}")
     assert layer("+capslock +h +k") == "+left -left +up"
+    t.advance(100)
     active = {a["key"]: a for a in layer.nav.state().active}
     assert active["k"]["trigger"] == "*{&nav}k"
-    assert active["&nav"]["kind"] == "passthrough"
+    assert active["k"]["held_for"] == 100
+    assert active["k"]["kind"] == "hold" and active["k"]["outputs"] == {"up"}
+    assert active["&nav"]["kind"] == "passthrough" and active["&nav"]["trigger"] is None
     assert layer("-k -h -capslock") == "-up"
 
 

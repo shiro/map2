@@ -139,6 +139,8 @@ def test_writer_rejects_unknown_capability_key():
 
 
 def test_writer_capability_errors():
+    with pytest.raises(TypeError, match="'mim' .did you mean 'min'"):
+        map2.Writer(capabilities={"abs": {"ABS_X": {"mim": 0, "max": 9}}})
     with pytest.raises(ValueError, match="NOPE"):
         map2.Writer(capabilities={"abs": {"NOPE": True}})
     with pytest.raises(ValueError, match="ABS_X.*min must not be greater than max"):

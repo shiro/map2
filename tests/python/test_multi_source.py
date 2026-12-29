@@ -110,6 +110,28 @@ def test_downstream_modifier_scope_still_sees_the_device():
     assert m2.pressed_keys == frozenset()
 
 
+@pytest.mark.parametrize("scope", ["node", "shared"])
+def test_modifier_scope_decides_what_ends_a_mapping(scope):
+    (k1, k2), r = keyboards()
+    m, w = map2.Mapper(modifier_scope=scope), map2.Writer()
+    m.map_key("^a", "x")
+    map2.link([r, m, w])
+    t.settle()
+    write(k1, "+leftctrl +a")
+    assert t.drain(w) == "+leftctrl -leftctrl +x"
+    write(k2, "+leftshift -leftshift")
+    if scope == "node":  # ctrl is still the only modifier of the first keyboard
+        assert t.drain(w) == "+leftshift -leftshift"
+        write(k1, "-leftctrl")
+        assert t.drain(w) == "-x"
+    else:
+        assert t.drain(w) == "-x +leftshift +leftctrl -leftshift"
+        write(k1, "-leftctrl")
+        assert t.drain(w) == "-leftctrl"
+    write(k1, "-a")
+    assert t.drain(w) == ""
+
+
 def test_unplug_while_another_device_holds_the_key():
     (k1, k2), r = keyboards()
     m1, m2, w = map2.Mapper(), map2.Mapper(), map2.Writer()

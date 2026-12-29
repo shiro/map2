@@ -80,6 +80,13 @@ def test_overlapping_three_key_resolution(c_io):
     assert out == "c e"
 
 
+def test_next_chord_shares_a_key_of_two_still_held(c_io):
+    # b is let go of, a and d are the next chord; nothing is waited for
+    assert c_io("+a +b") == "c"
+    assert c_io("+d") == "e"
+    assert c_io("-a -b -d x") == "x"
+
+
 def test_chord_callback_called_once(c_io):
     assert c_io("+c +d -c -d", run_timers=True) == ""
     assert len(c_io.calls) == 1
@@ -123,12 +130,9 @@ def test_modifier_change_ends_the_wait_for_a_chord(io):
     assert x("+left_ctrl +a +b -a -b", run_timers=True) == "+left_ctrl -left_ctrl x +left_ctrl"
 
 
-def test_three_key_chord_validated_or_works(io):
+def test_three_key_chord(io):
     x = io(map2.ChordMapper())
-    try:
-        x.nodes[0].map(["a", "b", "c"], "x")
-    except (ValueError, TypeError):
-        return  # rejected up front: fine
+    x.nodes[0].map(["a", "b", "c"], "x")
     assert x("+a +b +c -a -b -c", run_timers=True) == "x"
 
 
@@ -137,7 +141,7 @@ def test_chord_callback_receives_args(io):
     calls = []
     x.nodes[0].map(["a", "b"], lambda *args: calls.append(args))
     x("+a +b -a -b", run_timers=True)
-    assert calls and len(calls[0]) > 0
+    assert calls == [("a+b", "down")]
 
 
 def test_quick_tap_keeps_held_modifier(io):
