@@ -292,3 +292,15 @@ def test_map_does_not_warn_for_braced_virtual_names(dst, recwarn):
 def test_map_warns_for_bare_virtual_names(dst, braced):
     with pytest.warns(UserWarning, match=braced):
         map2.Mapper().map("a", dst)
+
+
+def test_optional_arguments_of_built_in_functions_are_left_out(io):
+    m = map2.Mapper()
+    x = io(m)
+    got = []
+    m.map("a down", map2.exit)  # exit(code=None): "a" isn't an exit code
+    m.map("b down", map2.reset_all)  # reset_all(timeout=None)
+    m.map("c down", got.append)  # one required argument
+    m.press("x")
+    assert x("a b c") == "+x -x"
+    assert got == ["c"]

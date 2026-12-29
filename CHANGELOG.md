@@ -25,6 +25,8 @@ These changes can break 3.0 scripts:
   `map2.default(shutdown_timeout=...)` (1000 ms unless changed).
 - `TextMapper.map()` accepts hotstrings of any length (the limit was 32 characters); the typed-text
   buffer grows to fit the longest one.
+- A built-in function that is mapped only gets arguments for its required parameters. `mapper.map("a", d.setdefault)`
+  with a dict `d` stored `d["a"] = "down"` and now stores `None`; use `lambda key, state: d.setdefault(key, state)`.
 
 ### Added
 
@@ -47,6 +49,9 @@ Timings that were fixed are now arguments with the old values as defaults (all i
 release doesn't run the click action and, with `hold`, the trigger starts acting as its hold key.
 It lets input that doesn't pass through the node, such as a mouse click on another device, cancel
 the click.
+
+Functions of map2 can be mapped as they are, e.g. `mapper.map("f12 down", map2.exit)` or `map2.reset_all`. They got
+the key as their first optional argument, e.g. as the exit code, and failed.
 
 ### Fixed
 

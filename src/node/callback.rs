@@ -86,6 +86,8 @@ impl Callback {
             let mut count = 0u32;
             let mut required = 0u32;
             let mut varargs = false;
+            // `map2.exit` or `map2.reset_all`: their optional arguments aren't meant for a key and a state
+            let builtin = obj.is_instance_of::<pyo3::types::PyCFunction>();
             let mut required_kw: Vec<String> = Vec::new();
             for p in params.try_iter()? {
                 let p = p?;
@@ -122,7 +124,7 @@ impl Callback {
                     required_kw.join(", ")
                 )));
             }
-            nargs = if varargs { 2 } else { count.min(2) as u8 };
+            nargs = if varargs { 2 } else { if builtin { required } else { count }.min(2) as u8 };
         }
         let is_async = |f: &Bound<PyAny>| inspect.call_method1("iscoroutinefunction", (f,))?.is_truthy();
         // the second one for objects with `async def __call__`

@@ -61,6 +61,7 @@ mapper = map2.Mapper()
 mapper.map("f3", lambda: print("f3"))                # no arguments
 mapper.map("f4", lambda key: print(key))             # just the key
 mapper.map("f5", lambda key, state: print(key, state))
+mapper.map("f6 down", map2.exit)                     # map2's own functions: only required arguments
 ```
 
 ## The `ctx` parameter
