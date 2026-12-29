@@ -476,6 +476,7 @@ def test_the_end_of_the_script_gives_the_last_shutdown_the_time_that_it_has():
 
 @pytest.mark.parametrize("call", ["map2.shutdown()", ""], ids=["shutdown", "end of the script"])
 def test_sigterm_while_waiting_for_another_shutdown(call):
+    # at the end of the script, one that comes before the main thread waits there has no effect: send more of them
     res = run_script(
         f"""
         map2.default(shutdown_timeout={HOUR})
@@ -484,9 +485,11 @@ def test_sigterm_while_waiting_for_another_shutdown(call):
         signal.signal(signal.SIGTERM, on_term)
         def hook():
             started.set()
-            time.sleep(0.2)
-            os.kill(os.getpid(), signal.SIGTERM)
-            {"" if call else "threading.Event().wait()"}
+            {"" if call else "threading.main_thread().join()"}
+            while True:
+                time.sleep(0.2)
+                os.kill(os.getpid(), signal.SIGTERM)
+                {"break" if call else ""}
         map2.on_shutdown(hook)
         shut_down({HOUR})
         {call}
