@@ -575,17 +575,19 @@ type StopSender = tokio::sync::watch::Sender<Option<crate::testing::Token>>;
 type StopReceiver = tokio::sync::watch::Receiver<Option<crate::testing::Token>>;
 
 fn send_stop(stop: &StopSender) {
-    // fails if the task has ended
-    let _ = stop.send(Some(crate::testing::Token::new()));
-    // it checks that before it stores the token: if the task ended in between, nothing would give the token back
+    // Stored in any case: `send()` asks first whether there is a receiver, and the task could end in between. This way
+    // it either ended before the question below, or gives the token back when it ends.
+    stop.send_replace(Some(crate::testing::Token::new()));
     if stop.receiver_count() == 0 {
         stop.send_replace(None);
     }
 }
 
-/// The task has ended: gives back the token.
-fn end_stop(stop: &StopSender, stopped: StopReceiver) {
+/// The task has ended: gives back the token. The receiver goes first, see [`send_stop`]. The tests stop the device
+/// `between` the steps.
+fn end_stop(stop: &StopSender, stopped: StopReceiver, between: impl FnOnce()) {
     drop(stopped);
+    between();
     stop.send_replace(None);
 }
 
@@ -795,7 +797,7 @@ pub fn spawn_device_task(
         crate::device::sources::release(shared.source);
         on_end(reason);
         if let Some(stop) = lock(&shared.stopper).as_ref() {
-            end_stop(stop, stop_rx);
+            end_stop(stop, stop_rx, || ());
         }
     });
 
@@ -814,32 +816,19 @@ mod tests {
     /// A device can be unplugged at the moment its Reader closes it.
     #[test]
     fn a_stop_while_the_task_ends_leaves_no_token() {
-        let (tx, rx) = std::sync::mpsc::channel::<(Arc<StopSender>, StopReceiver, Arc<AtomicBool>)>();
-        let task = std::thread::spawn(move || {
-            for (stop, stopped, go) in rx {
-                while !go.load(Ordering::SeqCst) {
-                    std::hint::spin_loop();
-                }
-                end_stop(&stop, stopped);
-            }
-        });
-        // the two threads meet at another point each time; without the check in send_stop(), a few of them
-        // leave their token
-        let stops: Vec<_> = (0..200_000)
-            .map(|i| {
-                let (stop, stopped) = tokio::sync::watch::channel(None);
-                let (stop, go) = (Arc::new(stop), Arc::new(AtomicBool::new(false)));
-                tx.send((stop.clone(), stopped, go.clone())).unwrap();
-                std::thread::yield_now();
-                go.store(true, Ordering::SeqCst);
-                (0..i % 40).for_each(|_| std::hint::spin_loop());
-                send_stop(&stop);
-                stop
-            })
-            .collect();
-        drop(tx);
-        task.join().unwrap();
-        assert_eq!(stops.iter().filter(|stop| stop.borrow().is_some()).count(), 0);
+        let channel = || -> (StopSender, StopReceiver) { tokio::sync::watch::channel(None) };
+        let (stop, stopped) = channel();
+        send_stop(&stop);
+        assert!(stop.borrow().is_some(), "settle() waits until the task has ended");
+        end_stop(&stop, stopped, || ());
+        assert!(stop.borrow().is_none(), "stopped before the end");
+
+        let (stop, stopped) = channel();
+        end_stop(&stop, stopped, || send_stop(&stop));
+        assert!(stop.borrow().is_none(), "stopped in the middle of it");
+
+        send_stop(&stop);
+        assert!(stop.borrow().is_none(), "stopped after the end");
     }
 
     #[test]
