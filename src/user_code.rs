@@ -245,9 +245,11 @@ pub fn wait_recv<T: Send>(py: Python, mut rx: Receiver<T>, timeout: Duration) ->
     }
 }
 
-/// Waits until `done()` or `deadline`, like [`wait_recv`]. Returns `done()`.
+/// Waits until `done()` or `deadline`, like [`wait_recv`]. Returns `done()`. Asks often at first: what is waited for,
+/// e.g. a Writer that closes, usually takes well under a millisecond.
 pub fn wait_until(py: Python, deadline: Instant, done: impl Fn() -> bool + Sync) -> PyResult<bool> {
     count_wait();
+    let mut pause = Duration::from_micros(50);
     loop {
         if done() {
             return Ok(true);
@@ -255,7 +257,8 @@ pub fn wait_until(py: Python, deadline: Instant, done: impl Fn() -> bool + Sync)
         if Instant::now() >= deadline {
             return Ok(false);
         }
-        let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(5));
+        let slice = deadline.saturating_duration_since(Instant::now()).min(pause);
+        pause = (pause * 2).min(Duration::from_millis(5));
         py.allow_threads(|| std::thread::sleep(slice));
         py.check_signals()?;
     }
@@ -380,6 +383,22 @@ mod tests {
         let r = std::panic::catch_unwind(|| run(|| "test".into(), || panic!("boom")));
         assert!(r.is_err());
         assert!(may_wait(), "a panic leaves the scope");
+    }
+
+    #[test]
+    fn wait_until_notices_soon() {
+        pyo3::prepare_freethreaded_python();
+        let wait = || {
+            let asked = std::sync::atomic::AtomicBool::new(false);
+            let start = Instant::now();
+            // true when asked for the second time
+            let done = || asked.swap(true, Ordering::Relaxed);
+            assert!(Python::with_gil(|py| wait_until(py, start + Duration::from_secs(60), done)).unwrap());
+            start.elapsed()
+        };
+        // the quickest of many, as any of them can be held up
+        let quickest = (0..50).map(|_| wait()).min().unwrap();
+        assert!(quickest < Duration::from_millis(4), "{quickest:?}");
     }
 
     #[test]
