@@ -304,6 +304,21 @@ def test_map_warns_for_bare_virtual_names(dst, braced):
         map2.Mapper().map("a", dst)
 
 
+def test_callable_without_a_readable_call_attribute(io):
+    class Odd:
+        def __getattribute__(self, name):
+            if name == "__call__":
+                raise RuntimeError(name)
+            return super().__getattribute__(name)
+
+        def __call__(self):
+            return "b"
+
+    x = io(map2.Mapper())
+    x.nodes[0].map("a down", Odd())  # Python finds __call__ on the type
+    assert x("a") == "b"
+
+
 def test_optional_arguments_of_built_in_functions_are_left_out(io):
     m = map2.Mapper()
     x = io(m)
