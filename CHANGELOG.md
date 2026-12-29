@@ -27,7 +27,8 @@ These changes can break 3.0 scripts:
   buffer grows to fit the longest one.
 - A built-in function that is mapped only gets arguments for its required parameters. `mapper.map("a", d.setdefault)`
   with a dict `d` stored `d["a"] = "down"` and now stores `None`; use `lambda key, state: d.setdefault(key, state)`.
-  One that takes any number of arguments, such as `print`, still gets the key and the state.
+  One that takes any number of arguments, such as `print`, still gets the key and the state, and so does one whose
+  signature Python can't read, such as `d.pop`.
 
 ### Added
 
