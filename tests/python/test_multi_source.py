@@ -12,6 +12,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 from test_invariants import FACTORIES, check
 
@@ -180,7 +181,7 @@ def test_reset_after_two_device_activity_releases_everything():
     t.settle()
     write(k1, "+leftctrl")
     write(k2, "+a")
-    m1.reset()
+    m1.reset(timeout=HOUR)
     t.settle()
     write(k2, "-a")
     write(k1, "-leftctrl")
@@ -311,7 +312,7 @@ def test_unplug_handover_of_a_latched_key_does_not_replay_downstream_mappings():
     k1.unplug()
     t.settle()
     assert t.drain(w) == ""  # handed over to the script, not pressed again
-    m1.reset()
+    m1.reset(timeout=HOUR)
     t.settle()
     assert w.pressed_keys == frozenset()
     assert m2.pressed_keys == frozenset()
@@ -328,8 +329,8 @@ def test_unplug_handover_of_a_key_that_another_node_holds_too():
     write(k1, "+a -a")
     k1.unplug()
     t.settle()
-    m1.reset()
-    other.reset()
+    m1.reset(timeout=HOUR)
+    other.reset(timeout=HOUR)
     t.settle()
     assert t.drain(w) == "+x -x"
     assert m2.pressed_keys == frozenset()

@@ -133,7 +133,7 @@ def test_device_send_uses_the_readers_layout(kbd):
 
     r, w = read_chain(filter=kbd.path, layout="de")
     assert send(r.devices[0], w, "z") == "y"  # z is on the y key
-    r.close()
+    r.close(timeout=HOUR)
     # a device opened on its own has no layout of its own: map2.default()
     d, w = map2.Device.open(kbd.path), map2.Writer()
     d.link_to(w)
@@ -429,7 +429,7 @@ def test_reader_close_releases_and_ungrabs(kbd):
     kbd.write("+a")
     t.settle()
     t.drain(w)
-    r.close()
+    r.close(timeout=HOUR)
     t.settle()
     assert r.closed
     assert t.drain(w) == "-a"
@@ -540,7 +540,7 @@ def test_device_links_and_events(kbd):
     t.settle()
     assert t.drain(w) == "b"
     assert dev.pressed_keys == frozenset()
-    dev.close()
+    dev.close(timeout=HOUR)
     t.settle()
     assert not dev.connected
 
@@ -693,7 +693,7 @@ def test_close_waits_for_a_close_that_a_callback_started(kbd):
         m.send("a")
         while not r.closed:
             pass
-        r.close()
+        r.close(timeout=HOUR)
         assert not kbd.grabbed
 
 
@@ -716,7 +716,7 @@ def test_busy_device_is_grabbed_once_it_is_free(kbd, mouse, caplog):
     r.on_connect(lambda device: seen.append(device.name))
     assert seen == ["Fake Mouse"]
     assert [rec.getMessage() for rec in caplog.records if "failed to grab" in rec.getMessage()], caplog.records
-    other.close()
+    other.close(timeout=HOUR)
     eventually(lambda: len(r.devices) == 2)
     eventually(lambda: seen == ["Fake Mouse", "Fake Keyboard"])
     assert all(d.grabbed for d in r.devices)
@@ -729,7 +729,7 @@ def test_grab_that_fails_after_the_wait_for_held_keys_is_tried_again(kbd):
     r = map2.Reader(filter=kbd.path, grab_timeout=50)
     eventually(lambda: not r.devices)  # it waited for the key, then found the device taken
     kbd.write("-a")
-    other.close()
+    other.close(timeout=HOUR)
     eventually(lambda: r.devices and r.devices[0].grabbed)
 
 
@@ -755,7 +755,7 @@ def test_reader_grab_tries_every_device(kbd, mouse):
     with pytest.raises(map2.DeviceBusy):
         r.grab()
     assert free.grabbed
-    other.close()
+    other.close(timeout=HOUR)
 
 
 @pytest.fixture

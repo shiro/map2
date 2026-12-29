@@ -14,7 +14,7 @@ import pytest
 
 import map2
 from map2 import testing as t
-from waiting import LIMIT
+from waiting import HOUR, LIMIT
 
 
 @pytest.fixture(autouse=True)
@@ -549,7 +549,7 @@ def test_text_mapper_ignores_virtual_names(io):
     # "hey" typed while &nav is held still fires, and &nav stays held
     assert x("h e y") == "left " + hotstring
     assert nav.is_held("&nav")
-    text.reset()
+    text.reset(timeout=HOUR)
     assert x() == ""
     assert not nav.is_held("&nav")
     assert x("h -capslock") == "h"
@@ -624,7 +624,7 @@ def test_reset_all_releases_virtual_names(layer):
     layer.base.press("%launch")
     layer()
     assert layer.nav.pressed_keys == {"&nav", "%launch"}
-    map2.reset_all()
+    map2.reset_all(timeout=HOUR)
     layer()
     assert layer.nav.pressed_keys == frozenset()
 

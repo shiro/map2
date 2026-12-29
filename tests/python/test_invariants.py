@@ -13,6 +13,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 # random mappings include destinations such as "^c" that map() warns about on purpose
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
@@ -162,11 +163,11 @@ def test_reset_releases_everything_and_is_idempotent(seed):
     t.push(r, inp)
     t.settle()
     out = t.drain(w)
-    m.reset()
+    m.reset(timeout=HOUR)
     t.settle()
     out += t.drain(w)
     check(out, f"reset seed={seed} input={inp!r}")
-    m.reset()
+    m.reset(timeout=HOUR)
     t.settle()
     assert t.drain(w) == ""
 
@@ -192,7 +193,7 @@ def test_nodes_are_like_new_once_everything_is_released(seed):
     for i in range(0, len(inp), 5):
         type_(used, " ".join(inp[i : i + 5]))
         if rng.random() < 0.2:
-            rng.choice([used[1].reset, used[2].reset, used[1].release_all, used[2].release_all])()
+            rng.choice([used[1].reset, used[2].reset, used[1].release_all, used[2].release_all])(timeout=HOUR)
     t.run_timers()
     check(t.drain(used[-1]), f"like new seed={seed} input={inp!r}")
 

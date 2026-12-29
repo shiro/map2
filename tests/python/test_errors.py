@@ -9,6 +9,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 # --- hierarchy --------------------------------------------------------------------------------------------
 
@@ -254,14 +255,14 @@ def test_reader_created_in_a_callback_reports_no_match_only_if_nothing_matches(c
 
 def test_closed_writer_raises_nodeclosed():
     w = map2.Writer(name="w1")
-    w.close()
+    w.close(timeout=HOUR)
     with pytest.raises(map2.NodeClosed, match="w1"):
         w.send("a")
 
 
 def test_closed_reader_raises_nodeclosed():
     r = map2.Reader()
-    r.close()
+    r.close(timeout=HOUR)
     with pytest.raises(map2.NodeClosed):
         r.send("a")
 

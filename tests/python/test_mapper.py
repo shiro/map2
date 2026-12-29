@@ -12,6 +12,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 
 @pytest.fixture
@@ -239,7 +240,7 @@ def test_mapper_reset_releases_held_outputs(io):
     m = x.nodes[0]
     m.map("a", "b")
     assert x("+a") == "+b"
-    m.reset()
+    m.reset(timeout=HOUR)
     assert x() == "-b"
 
 

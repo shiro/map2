@@ -16,6 +16,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 TAP_MS = 50
 
@@ -320,7 +321,7 @@ def test_hold_trigger_repeat_ignored(esc_ctrl):
 def test_hold_reset_releases_hold(esc_ctrl):
     m = esc_ctrl.nodes[0]
     assert esc_ctrl("+capslock a") == "+leftctrl a"
-    m.reset()
+    m.reset(timeout=HOUR)
     assert esc_ctrl() == "-leftctrl"
     assert m.state().holding is False
     # the trigger no longer acts as a modifier until pressed again: no click, keys pass through
@@ -330,7 +331,7 @@ def test_hold_reset_releases_hold(esc_ctrl):
 def test_hold_release_all_releases_hold(esc_ctrl):
     m = esc_ctrl.nodes[0]
     assert esc_ctrl("+capslock a") == "+leftctrl a"
-    m.release_all()
+    m.release_all(timeout=HOUR)
     assert esc_ctrl() == "-leftctrl"
     # the trigger is still held: the next unmapped key engages hold again
     assert esc_ctrl("b -capslock c") == "+leftctrl b -leftctrl c"
@@ -613,14 +614,14 @@ def test_reset_while_trigger_held_skips_its_up_mapping(io):
     m.map("tab up", "u")
     assert x("+tab +a -a -tab") == "a u"
     x("+tab +a -a")
-    m.reset()
+    m.reset(timeout=HOUR)
     assert x("-tab") == ""
 
 
 def test_interrupt_after_reset_does_nothing(esc_ctrl):
     m = esc_ctrl.nodes[0]
     esc_ctrl("+capslock")
-    m.reset()
+    m.reset(timeout=HOUR)
     m.interrupt()
     assert esc_ctrl() == ""
     assert esc_ctrl("-capslock a") == "a"

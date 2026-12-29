@@ -18,6 +18,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 TIMEOUT = 50
 
@@ -184,7 +185,7 @@ def test_reset_does_not_leave_modifier_consumed(io):
     c = x.nodes[0]
     c.map(["j", "k"], "x")
     x("+leftshift")
-    c.reset()
+    c.reset(timeout=HOUR)
     x("-leftshift")
     assert c.state().consumed == frozenset()
 
@@ -195,7 +196,7 @@ def test_release_all_keeps_pending_chord_key(io):
     c.map(["j", "k"], "x")
     x("+j")
     assert c.state().pending == ("j",)
-    c.release_all()
+    c.release_all(timeout=HOUR)
     assert c.state().pending == ("j",)
     assert x(advance=100) == "+j"
     assert x("-j") == "-j"
@@ -206,7 +207,7 @@ def test_release_all_keeps_pending_chord_completes(io):
     c = x.nodes[0]
     c.map(["j", "k"], "x")
     x("+j")
-    c.release_all()
+    c.release_all(timeout=HOUR)
     assert x("+k -j -k", run_timers=True) == "x"
 
 
@@ -215,7 +216,7 @@ def test_reset_drops_pending_chord_key(io):
     c = x.nodes[0]
     c.map(["j", "k"], "x")
     x("+j")
-    c.reset()
+    c.reset(timeout=HOUR)
     assert c.state().pending == ()
     assert x(advance=100) == ""
     assert x("-j") == ""

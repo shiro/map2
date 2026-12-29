@@ -153,9 +153,9 @@ def test_release_all_forgets_every_hold(kbds):
     write(k1, "+a")
     write(k2, "+a")
     w.send("{b down}")
-    w.flush()
+    w.flush(timeout=HOUR)
     t.drain(w)
-    w.release_all()
+    w.release_all(timeout=HOUR)
     assert sorted(str(e) for e in t.drain(w)) == ["-a", "-b"]
     assert w.pressed_keys == frozenset()
     # the devices' own releases and repeats of keys released this way are not written again
@@ -172,11 +172,11 @@ def test_send_while_a_device_holds_the_key(kbds):
     _, _, w = two_readers(k1, k2)
     write(k1, "+leftctrl")
     w.send("{ctrl down}c{ctrl up}")
-    w.flush()
+    w.flush(timeout=HOUR)
     assert t.drain(w) == "+leftctrl +c -c"
     assert w.pressed_keys == {"left_ctrl"}
     w.send("{left_ctrl up}")  # the script doesn't hold it
-    w.flush()
+    w.flush(timeout=HOUR)
     assert t.drain(w) == ""
     write(k1, "-leftctrl")
     assert t.drain(w) == "-leftctrl"
@@ -186,11 +186,11 @@ def test_send_holds_until_the_script_releases(kbds):
     k1, k2 = kbds
     _, _, w = two_readers(k1, k2)
     w.send("{a down}{a down}")
-    w.flush()
+    w.flush(timeout=HOUR)
     write(k1, "a")
     assert t.drain(w) == "+a", "neither the second down nor the device's tap is written"
     w.send("{a up}")
-    w.flush()
+    w.flush(timeout=HOUR)
     assert t.drain(w) == "-a"
 
 

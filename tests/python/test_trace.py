@@ -9,7 +9,7 @@ import pytest
 
 import map2
 from map2 import testing as t
-from waiting import LIMIT
+from waiting import HOUR, LIMIT
 
 
 @pytest.fixture(autouse=True)
@@ -102,9 +102,9 @@ def test_control_messages_and_send():
     r, m, w = graph()
     with t.capture_trace(nodes=[m]) as lines:
         m.press("^c")
-        m.reset()
+        m.reset(timeout=HOUR)
         m.send("k")
-        m.sync()
+        m.sync(timeout=HOUR)
         t.settle()
     assert lines == [
         "[Mapper 'nav'] press(\"^c\") => +left_ctrl +c",

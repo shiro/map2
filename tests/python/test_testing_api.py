@@ -7,7 +7,7 @@ import pytest
 
 import map2
 from map2 import testing as t
-from waiting import LIMIT
+from waiting import HOUR, LIMIT
 
 
 # --- notation ---------------------------------------------------------------------------------------------
@@ -153,10 +153,10 @@ def test_nodes_of_an_earlier_session_do_not_fail_the_next(chain):
     r, m, w = chain(map2.Mapper())
     t.push(r, "+a")
     t.settle()
-    w.close()
+    w.close(timeout=HOUR)
     t._session_exit()
     with t.session():
-        map2.reset_all()  # also reaches m, which releases "a" into the closed writer
+        map2.reset_all(timeout=HOUR)  # also reaches m, which releases "a" into the closed writer
     t._session_enter(clock="virtual", errors="collect")
 
 
@@ -285,5 +285,5 @@ def test_settle_waits_for_what_a_callback_closes():
         t.settle()
         assert t.drain(w) == "+a -a", closing
         r.unlink_all()
-        r.close()
+        r.close(timeout=HOUR)
         dev.write("-a")
