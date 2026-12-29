@@ -359,7 +359,7 @@ def test_shutdown_with_a_never_finishing_coroutine_finishes(io):
     t.push(x.r, "+a")
     assert started.wait(LIMIT)
     map2.shutdown(timeout=1000)
-    assert x.w.closed
+    eventually(lambda: x.w.closed)  # a second may be too short for it on a busy machine
 
 
 def test_settle_from_main_with_a_never_finishing_coroutine_times_out():

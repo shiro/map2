@@ -379,7 +379,7 @@ def test_on_shutdown_hook(g):
             run()
 
     try:
-        map2.shutdown(timeout=5000)
+        map2.shutdown()
     finally:
         active[0] = False
     t.settle()

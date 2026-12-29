@@ -65,8 +65,9 @@ def session(request):
     marker = request.node.get_closest_marker("map2_session")
     s = t.session(**{"clock": "virtual", "errors": "collect", **(marker.kwargs if marker else {})})
     s.__enter__()
-    # nothing is too slow on a busy machine, unless a test sets a limit
-    map2.default(slow_callback=HOUR, async_timeout=HOUR)
+    # nothing is too slow on a busy machine, unless a test sets a limit. A shutdown must end before pytest-timeout
+    # does its part: the exception that this raises ends the process like a second Ctrl+C, without a report
+    map2.default(slow_callback=HOUR, async_timeout=HOUR, shutdown_timeout=LIMIT * 1000)
     try:
         yield s
     finally:
