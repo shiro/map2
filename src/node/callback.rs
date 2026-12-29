@@ -126,10 +126,16 @@ impl Callback {
             }
             nargs = if varargs { 2 } else { if builtin { required } else { count }.min(2) as u8 };
         }
+        // the function or object that a functools.partial calls
+        let partial = py.import("functools")?.getattr("partial")?;
+        let mut target = obj.clone();
+        while target.is_instance(&partial)? {
+            target = target.getattr("func")?;
+        }
         let is_async = |f: &Bound<PyAny>| inspect.call_method1("iscoroutinefunction", (f,))?.is_truthy();
         // an object with `async def __call__`; looked up on the type, like for a call
         let has_async_call = |f: &Bound<PyAny>| f.get_type().getattr("__call__").and_then(|call| is_async(&call));
-        if is_async(obj)? || has_async_call(obj).unwrap_or(false) {
+        if is_async(&target)? || has_async_call(&target).unwrap_or(false) {
             // now rather than at the first key: importing asyncio takes a while, and fails once the main thread ended
             super::async_loop::load(py)?;
         }

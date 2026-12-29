@@ -52,11 +52,12 @@ def test_script_exits_cleanly(script, end):
     assert proc.stderr == "", proc.stderr
 
 
-@pytest.mark.parametrize("callback", ["cb", "Callable()"])
+@pytest.mark.parametrize("callback", ["cb", "Callable()", "partial(Callable())"])
 def test_first_async_callback_after_the_main_thread_ended(callback):
     """Other threads can keep a script running. Importing asyncio fails by then, so map() does it."""
     code = """
 import threading, map2
+from functools import partial
 m = map2.Mapper()
 called = threading.Event()
 async def cb():
