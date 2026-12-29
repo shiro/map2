@@ -79,6 +79,11 @@ map2.default(shutdown_timeout=3000)
 :::tip[Second Ctrl+C]
 Pressing Ctrl+C again while cleanup runs skips the waiting: map2 queues the releases without
 waiting for them and exits right away with status 130.
+
+A Ctrl+C or SIGTERM does the same while the end of the script
+[waits for a shutdown](/map2/reference/map2/#shutdowntimeoutnone) that a callback or another thread
+has started (status 143 for SIGTERM). Exiting right away skips the rest of Python's own cleanup too, so output
+that wasn't flushed can be lost.
 :::
 
 If the process is killed with SIGKILL (`kill -9`), no cleanup code can run. The kernel still
