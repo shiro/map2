@@ -424,21 +424,27 @@ def test_trace_shows_hops_near_the_limit(caplog):
 
 # --- the breadth guard (map2.default(max_loop_events=...)) -------------------------------------------------------
 
-def fan_out_cycle():
-    """a -> b -> a and a -> c -> a (b, c forward): every tap a emits comes back twice, so the taps double per round."""
+def fan_out_cycle(max_hops=100_000):
+    """a -> b -> a and a -> c -> a: every "b" that a types comes back as "c" and as "d", so the taps double per round.
+
+    Two different keys: the same key from both would count as one tap when b's and c's overlap. The hop limit is out
+    of the way: a few quick events could reach it before a node has got enough of them to go over the budget."""
+    map2.default(max_hops=max_hops)
     a, b, c, w = map2.Mapper(name="fa"), map2.Mapper(name="fb"), map2.Mapper(name="fc"), map2.Writer(name="fw")
     a.link_to(b)
     a.link_to(c)
     b.link_to(a)
     c.link_to(a)
     a.link_to(w)
-    tapper(a, "a", "b")
-    tapper(a, "b", "a")
+    for key in "acd":
+        tapper(a, key, "b")
+    tapper(b, "b", "c")
+    tapper(c, "b", "d")
     return a, b, c, w
 
 
 def test_fan_out_cycle_is_cut_by_the_budget():
-    """Without the guard this is 2^32 taps (the hop limit bounds depth only)."""
+    """The hop limit bounds the depth only: at the default of 64 this would still be 2^32 taps."""
     a, b, c, w = fan_out_cycle()
     t.push(a, "+a -a")
     errs = loop_errors()
@@ -446,9 +452,7 @@ def test_fan_out_cycle_is_cut_by_the_budget():
     over_budget = [str(e) for e in errs if "max_loop_events" in str(e)]
     nodes = [re.search(r"Mapper '(\w+)'", msg).group(1) for msg in over_budget]
     assert 1 <= len(nodes) == len(set(nodes)), over_budget
-    assert all("1000" in msg for msg in over_budget)
-    # on a busy machine a few events are quick enough to reach the hop limit first
-    assert all("max_hops" in str(e) for e in errs if str(e) not in over_budget)
+    assert len(over_budget) == len(errs) and all("1000" in msg for msg in over_budget), [str(e) for e in errs]
     assert held_after(t.drain(w)) == set()
     for n in (a, b, c):
         assert n.output_keys == frozenset() and n.pressed_keys == frozenset()
@@ -530,8 +534,8 @@ def test_budget_change_and_off():
     assert len(errs) == 1 and "max_hops" in str(errs[0])
 
     # the fan-out loop is stopped by the budget only: bounded by the hop limit at 6 nodes (2^3 rounds)
-    map2.default(max_hops=6, max_loop_events=None)
-    a, b, c, w = fan_out_cycle()
+    map2.default(max_loop_events=None)
+    a, b, c, w = fan_out_cycle(max_hops=6)
     t.push(a, "+a -a")
     assert len(loop_errors()) >= 1
     assert held_after(t.drain(w)) == set()
