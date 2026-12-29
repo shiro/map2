@@ -459,27 +459,31 @@ def test_a_thread_that_keeps_shutting_down_does_not_keep_the_script_alive():
 def test_the_end_of_the_script_gives_a_shutdown_that_it_notices_late_the_time_that_it_has():
     # The first hook gives the main thread time to wait. The other one keeps the GIL until the script's own timeout is
     # over, so the main thread sees the second shutdown only then. It can't get the GIL between the two either.
-    res = run_script(
-        f"""
+    code = f"""
         map2.default(shutdown_timeout=2000)
-        sys.setswitchinterval(60)
+        sys.setswitchinterval(3600)
         def slow():
-            until = time.monotonic() + 2.2
-            while time.monotonic() < until:
+            now = time.monotonic()
+            while time.monotonic() < now + 2.2:
                 pass
+            if now < ends:
+                print("in time", flush=True)
             time.sleep(0.3)
             print("hook done", flush=True)
         def twice():
+            global ends
+            ends = time.monotonic() + 2  # the script's own timeout isn't over before that
             map2.on_shutdown(lambda: (main_ended(), time.sleep(0.1)))
             map2.shutdown({HOUR})
             map2.on_shutdown(slow)
             map2.shutdown({HOUR})
         threading.Thread(target=twice, daemon=True).start()
         started.wait()
-        """,
-        "import sys\n" + ENDING,
-    )
-    assert (res.returncode, res.stdout) == (0, "hook done\n"), res
+        """
+    # if the machine stalls, the second shutdown can start after the script's own timeout, which cuts it off: try again
+    while (res := run_script(code, "import sys\n" + ENDING)).returncode == 0 and "in time" not in res.stdout:
+        pass
+    assert (res.returncode, res.stdout) == (0, "in time\nhook done\n"), res
 
 
 @pytest.mark.parametrize("call", ["map2.shutdown()", ""], ids=["shutdown", "end of the script"])
