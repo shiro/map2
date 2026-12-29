@@ -16,8 +16,8 @@ from waiting import LIMIT
 WATCH = """
 import map2
 w = map2.Window()
-w.on("focus", lambda i: print("focus", i["class"], i["title"], flush=True))
 w.on("blur", lambda i: print("blur", flush=True))
+w.on("focus", lambda i: print("focus", i["class"], i["title"], flush=True))  # last: the tests go on once it prints
 map2.wait()
 """
 
