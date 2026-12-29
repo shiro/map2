@@ -456,20 +456,28 @@ def test_a_thread_that_keeps_shutting_down_does_not_keep_the_script_alive():
     assert res.returncode == 0, res
 
 
-def test_the_end_of_the_script_gives_the_last_shutdown_the_time_that_it_has():
-    # the second one is running when the script's own timeout is over
+def test_the_end_of_the_script_gives_a_shutdown_that_it_notices_late_the_time_that_it_has():
+    # The first hook gives the main thread time to wait. The other one keeps the GIL until the script's own timeout is
+    # over, so the main thread sees the second shutdown only then. It can't get the GIL between the two either.
     res = run_script(
         f"""
         map2.default(shutdown_timeout=2000)
+        sys.setswitchinterval(60)
+        def slow():
+            until = time.monotonic() + 2.2
+            while time.monotonic() < until:
+                pass
+            time.sleep(0.3)
+            print("hook done", flush=True)
         def twice():
-            map2.on_shutdown(main_ended)
+            map2.on_shutdown(lambda: (main_ended(), time.sleep(0.1)))
             map2.shutdown({HOUR})
-            map2.on_shutdown(lambda: (time.sleep(2.5), print("hook done", flush=True)))
+            map2.on_shutdown(slow)
             map2.shutdown({HOUR})
         threading.Thread(target=twice, daemon=True).start()
         started.wait()
         """,
-        ENDING,
+        "import sys\n" + ENDING,
     )
     assert (res.returncode, res.stdout) == (0, "hook done\n"), res
 
