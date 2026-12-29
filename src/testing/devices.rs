@@ -266,7 +266,7 @@ impl InputBackend for FakeHub {
         let dev = self
             .devices()
             .into_iter()
-            .find(|d| d.info.sys_path == info.sys_path)
+            .find(|d| d.info.path == info.path) // like the kernel: also a device that took over the path
             .ok_or_else(|| io::Error::from_raw_os_error(libc::ENODEV))?;
         if let Some(errno) = dev.open_errno {
             return Err(io::Error::from_raw_os_error(errno));

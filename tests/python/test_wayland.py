@@ -12,6 +12,7 @@ import threading
 
 import pytest
 from test_window_backends import Watching
+from waiting import LIMIT
 
 GLOBALS = {"wl_seat": 7, "zwlr_foreign_toplevel_manager_v1": 3, "zwp_virtual_keyboard_manager_v1": 1}
 
@@ -125,7 +126,7 @@ def test_window_follows_focus_and_reconnects(compositor):
     watching = Watching(WAYLAND_DISPLAY=path)
     try:
         c = accept()
-        assert c.manager_bound.wait(10)
+        assert c.manager_bound.wait(LIMIT)
         term = c.toplevel("foot", "shell", True)
         watching.expect("focus foot shell")
         c.event(term, 0, string("vim"))
@@ -145,7 +146,7 @@ def test_window_follows_focus_and_reconnects(compositor):
         watching.expect("blur")
         start()
         c = accept()
-        assert c.manager_bound.wait(10)
+        assert c.manager_bound.wait(LIMIT)
         c.toplevel("foot", "again", True)
         watching.expect("focus foot again")
     finally:
@@ -190,7 +191,7 @@ def test_virtual_writer_types_text(compositor):
     env = {**os.environ, "WAYLAND_DISPLAY": path}
     proc = subprocess.Popen([sys.executable, "-c", script], env=env)
     c = accept()
-    assert proc.wait(20) == 0
+    assert proc.wait(LIMIT) == 0
     assert typed_text(c.keys) == text.replace("\n", "\r") + "again"  # Enter
 
 
@@ -205,6 +206,6 @@ with ThreadPoolExecutor(3) as pool:
 """
     proc = subprocess.Popen([sys.executable, "-c", script], env={**os.environ, "WAYLAND_DISPLAY": path})
     c = accept()
-    assert proc.wait(20) == 0
+    assert proc.wait(LIMIT) == 0
     parts = {typed_text(c.keys[i : i + 400]) for i in (0, 400, 800)}
     assert parts == {"a" * 200, "b" * 200, "c" * 200}

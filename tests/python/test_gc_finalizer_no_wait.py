@@ -5,37 +5,36 @@ The GC runs `__del__` wherever the thread happens to be, possibly while that cod
 finalizer that waited for a node would only end by its timeout, and a run of such finalizers would hold the lock for
 as long (the stress test saw a thread stuck in `Thread._delete()` this way while map2 threads queued for the lock).
 So in a GC finalizer map2 calls behave as in a callback: doing-calls are queued and return at once, wait-only calls
-raise RuntimeError. Every test measures wall time and has a hard timeout.
+raise RuntimeError. The callback the calls would wait for returns only after them.
 """
 
 import gc
 import threading
-import time
 
 import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT, Waits
 
-pytestmark = pytest.mark.timeout(30)
+pytestmark = pytest.mark.timeout(60)
 
-BIG = 10_000  # timeouts passed to the calls (ms): a call that waits for it fails the test by far
-PROMPT = 0.5
+BIG = 10_000  # timeouts passed to the calls (ms)
 
 
 class Cyclic:
-    """Collected by the cyclic GC only; runs `call()` from `__del__` and records how it went."""
+    """Collected by the cyclic GC only; runs `call()` from `__del__` and records (waits, result, exception)."""
 
     def __init__(self, call, out):
         self.call, self.out, self.cycle = call, out, self
 
     def __del__(self):
-        start = time.monotonic()
-        try:
-            res, err = self.call(), None
-        except Exception as e:  # noqa: BLE001 - checked by the test
-            res, err = None, e
-        self.out.append((time.monotonic() - start, res, err))
+        with Waits() as waits:
+            try:
+                res, err = self.call(), None
+            except Exception as e:  # noqa: BLE001 - checked by the test
+                res, err = None, e
+        self.out.append((waits.count, res, err))
 
 
 def blocked_node(lock):
@@ -67,7 +66,7 @@ def test_gc_finalizer_while_holding_a_lock_the_node_needs(call, only_waits):
     with lock:
         m, entered = blocked_node(lock)
         m.send("a")
-        assert entered.wait(5), "the callback never ran"
+        assert entered.wait(LIMIT), "the callback never ran"
         fns = {
             "reset": lambda: m.reset(timeout=BIG),
             "release_all": lambda: m.release_all(timeout=BIG),
@@ -76,12 +75,10 @@ def test_gc_finalizer_while_holding_a_lock_the_node_needs(call, only_waits):
         }
         out = []
         Cyclic(fns[call], out)
-        start = time.monotonic()
         gc.collect()
-        took = time.monotonic() - start
     assert len(out) == 1, "the finalizer didn't run"
-    spent, res, err = out[0]
-    assert took < PROMPT and spent < PROMPT, f"{call}() waited in a GC finalizer ({spent:.2f} s)"
+    waits, res, err = out[0]
+    assert waits == 0, f"{call}() waited in a GC finalizer"
     if only_waits:
         assert isinstance(err, RuntimeError), err
     else:
@@ -96,21 +93,18 @@ def test_gc_finalizer_on_another_user_thread():
     with lock:
         m, entered = blocked_node(lock)
         m.send("a")
-        assert entered.wait(5)
+        assert entered.wait(LIMIT)
         out = []
 
         def worker():
             Cyclic(lambda: m.reset(timeout=BIG), out)
             gc.collect()
 
-        start = time.monotonic()
         th = threading.Thread(target=worker)
         th.start()
-        th.join(BIG)
-        took = time.monotonic() - start
+        th.join(LIMIT)
     assert not th.is_alive()
-    assert out and out[0][2] is None, out
-    assert took < PROMPT, f"the finalizer waited ({took:.2f} s)"
+    assert out == [(0, None, None)], "the finalizer waited or raised"
     t.settle()
 
 
@@ -119,5 +113,7 @@ def test_waits_outside_gc_still_wait():
     gc.collect()
     m = map2.Mapper(name="m")
     m.send("a")
-    m.sync(timeout=BIG)
-    m.reset(timeout=BIG)
+    with Waits() as waits:
+        m.sync(timeout=BIG)
+        m.reset(timeout=BIG)
+    assert waits.count == 2

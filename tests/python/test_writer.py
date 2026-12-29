@@ -13,6 +13,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR
 
 
 @pytest.fixture
@@ -286,10 +287,13 @@ def test_close_delay_is_validated():
 
 def test_ctrl_c_while_closing_is_raised():
     w = map2.Writer()
-    w.send("a" * 200_000)  # closing takes a while
-    interrupt = threading.Timer(0.02, os.kill, (os.getpid(), signal.SIGINT))
+    w.send("a" * 100_000)  # closing takes a while
+    calling = threading.Event()
+    interrupt = threading.Thread(target=lambda: (calling.wait(), os.kill(os.getpid(), signal.SIGINT)))
     interrupt.start()
     with pytest.raises(KeyboardInterrupt):
-        w.close(timeout=20_000)
-        time.sleep(5)
+        calling.set()
+        w.close(timeout=HOUR)
+        interrupt.join()
+        time.sleep(1)  # in case the writer was faster
     assert w.closed

@@ -6,15 +6,7 @@ import time
 
 import map2
 from map2 import testing as t
-
-
-def wait_for(cond, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if cond():
-            return True
-        time.sleep(0.002)
-    return cond()
+from waiting import LIMIT, eventually
 
 
 def test_blocked_callbacks_dont_stall_other_nodes():
@@ -28,7 +20,7 @@ def test_blocked_callbacks_dont_stall_other_nodes():
         def cb(key, state, i=i):
             if state == "down":
                 started.append(i)
-                release.wait(10)
+                release.wait(LIMIT)
 
         m.map("x", cb)
         blocked.append(m)
@@ -38,9 +30,9 @@ def test_blocked_callbacks_dont_stall_other_nodes():
     m.map("a", "b")
     map2.link([m, w])
     try:
-        assert wait_for(lambda: len(started) == len(blocked)), started
+        eventually(lambda: len(started) == len(blocked))
         t.push(m, "+a -a")
-        assert wait_for(lambda: t.peek(w) == "+b -b"), t.peek(w)
+        eventually(lambda: t.peek(w) == "+b -b")
     finally:
         release.set()
     t.settle()

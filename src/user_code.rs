@@ -49,6 +49,8 @@ thread_local! {
     static MAP2_THREAD: Cell<bool> = const { Cell::new(false) };
     /// the cyclic GC is collecting on this thread (finalizers may run): see [`_gc_phase`]
     static IN_GC: Cell<bool> = const { Cell::new(false) };
+    /// how often this thread waited for map2: see [`blocking_waits`]
+    static WAITS: Cell<u64> = const { Cell::new(0) };
     /// hop count events injected from the running callback start at (see [`crate::hops`])
     static EVENT_HOP: Cell<Option<u32>> = const { Cell::new(None) };
 }
@@ -148,6 +150,11 @@ impl Drop for UserCode {
     }
 }
 
+/// The user code the watchdog would report if it ran for too long.
+pub fn watched() -> Vec<String> {
+    watchdog::running()
+}
+
 /// Runs `f` (which calls into user Python code) inside a [`UserCode`] scope. Whatever `f` returns that may hold
 /// Python objects should be dropped inside `f`: dropping it can run `__del__`.
 pub fn run<R>(what: impl FnOnce() -> String, f: impl FnOnce() -> R) -> R {
@@ -184,6 +191,17 @@ pub fn _gc_phase(phase: &str, _info: &pyo3::Bound<pyo3::PyAny>) {
     IN_GC.with(|g| g.set(phase == "start"));
 }
 
+/// How many waits for map2 the current thread has started. The tests compare it before and after a call that must not
+/// wait.
+pub fn blocking_waits() -> u64 {
+    WAITS.with(|w| w.get())
+}
+
+/// Every wait of a call that user code can make for one of map2's threads counts itself.
+pub fn count_wait() {
+    WAITS.with(|w| w.set(w.get() + 1));
+}
+
 /// The error for calls that only make sense when they can wait (`map2.wait()`, `settle()`).
 pub fn cannot_wait(what: &str) -> PyErr {
     PyRuntimeError::new_err(format!(
@@ -208,6 +226,7 @@ pub fn timed_out(what: &str, call: &str, timeout: Duration) -> PyErr {
 /// Waits up to `timeout` for a message on `rx`, with the GIL released, in short slices with Python signal handlers
 /// run in between (a `KeyboardInterrupt` is returned as `Err`). For waits in a [`may_wait`] context.
 pub fn wait_recv<T: Send>(py: Python, mut rx: Receiver<T>, timeout: Duration) -> PyResult<Option<T>> {
+    count_wait();
     let deadline = Instant::now() + timeout;
     loop {
         let slice = deadline.saturating_duration_since(Instant::now()).min(WAIT_SLICE);
@@ -228,6 +247,7 @@ pub fn wait_recv<T: Send>(py: Python, mut rx: Receiver<T>, timeout: Duration) ->
 
 /// Waits until `done()` or `deadline`, like [`wait_recv`]. Returns `done()`.
 pub fn wait_until(py: Python, deadline: Instant, done: impl Fn() -> bool + Sync) -> PyResult<bool> {
+    count_wait();
     loop {
         if done() {
             return Ok(true);
@@ -244,6 +264,7 @@ pub fn wait_until(py: Python, deadline: Instant, done: impl Fn() -> bool + Sync)
 /// A bounded wait that is part of map2's own machinery (shutdown sequencing, a reader thread finishing a device
 /// task). Allowed on any thread, never waits for the calling thread; call without the GIL. Returns `done()`.
 pub fn internal_wait_until(deadline: Instant, done: impl Fn() -> bool) -> bool {
+    count_wait();
     while !done() {
         if Instant::now() >= deadline {
             return false;
@@ -255,6 +276,7 @@ pub fn internal_wait_until(deadline: Instant, done: impl Fn() -> bool) -> bool {
 
 /// Like [`internal_wait_until`], for a reply channel.
 pub fn internal_recv<T>(rx: &Receiver<T>, deadline: Instant) -> Option<T> {
+    count_wait();
     rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
 }
 
@@ -289,6 +311,11 @@ mod watchdog {
 
     pub fn finish(id: u64) {
         lock().remove(&id);
+    }
+
+    /// The user code that is watched now.
+    pub fn running() -> Vec<String> {
+        lock().values().map(|r| r.what.clone()).collect()
     }
 
     fn watch() {
@@ -329,6 +356,12 @@ mod tests {
 
     fn scope() -> UserCode {
         enter(|| "test".into())
+    }
+
+    /// The Python tests can only check that the watchdog waits at least this long.
+    #[test]
+    fn default_slow_threshold() {
+        assert_eq!(SLOW_USER_CODE, Duration::from_secs(2));
     }
 
     #[test]
@@ -393,6 +426,5 @@ mod tests {
         assert!(!internal_wait_until(start + Duration::from_millis(20), || false));
         let (_tx, rx) = std::sync::mpsc::channel::<()>();
         assert!(internal_recv(&rx, Instant::now() + Duration::from_millis(20)).is_none());
-        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }

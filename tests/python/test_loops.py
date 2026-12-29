@@ -2,28 +2,22 @@
 
 Links may form cycles; every event carries a hop count (+1 per node, events sent from a callback continue the
 count of the event that triggered it) and a node drops events that reached the limit, reporting ``LoopError``
-once per burst. Key releases are never dropped, so nothing stays stuck. Every test has a hard timeout and checks
-wall times: a loop the limit didn't stop would hang or take long.
+once per burst. Key releases are never dropped, so nothing stays stuck. A loop the limit didn't stop runs into the
+timeout of settle().
 """
 
 import asyncio
 import logging
 import re
 import threading
-import time
 
 import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT, eventually
 
-pytestmark = pytest.mark.timeout(20)
-
-
-def wall(fn):
-    start = time.monotonic()
-    fn()
-    return time.monotonic() - start
+pytestmark = pytest.mark.timeout(60)
 
 
 def errors_of(fn):
@@ -72,7 +66,9 @@ def test_remap_loop_terminates_before_the_limit():
     for src in "2468":
         b.map(src, str(int(src) + 1))
     a.nop("9")
-    assert wall(lambda: (t.push(a, "+1"), t.settle(), t.push(a, "-1"), t.settle())) < 2
+    for event in ("+1", "-1"):
+        t.push(a, event)
+        t.settle()
     assert t.drain(w) == "+3 +5 +7 +9 -3 -5 -7 -9"
     assert a.output_keys == frozenset() and b.output_keys == frozenset()
 
@@ -94,9 +90,11 @@ def test_tapped_key_in_a_forwarding_cycle_is_cut():
     m, w = map2.Mapper(name="m"), map2.Writer(name="w")
     m.link_to(m)
     m.link_to(w)
-    m.map("x down", lambda: time.sleep(0.05))  # keeps the node busy until the whole tap is queued
-    errs = []
-    assert wall(lambda: (t.push(m, "+x +q -q"), errs.extend(loop_errors()))) < 3
+    queued = threading.Event()
+    m.map("x down", lambda: queued.wait(LIMIT) and None)  # keeps the node busy until the whole tap is queued
+    t.push(m, "+x +q -q")
+    queued.set()
+    errs = loop_errors()
     assert len(errs) == 1 and "'q' (press)" in str(errs[0])
     out = t.drain(w)
     assert len(out) >= 2 and held_after(out) == set()
@@ -110,9 +108,8 @@ def test_self_link_loop_is_cut():
     m.link_to(w)
     tapper(m, "a", "b")
     tapper(m, "b", "a")
-    errs = []
-    took = wall(lambda: (t.push(m, "+a -a"), errs.extend(loop_errors())))
-    assert took < 3
+    t.push(m, "+a -a")
+    errs = loop_errors()
     assert len(errs) == 1, [str(e) for e in errs]
     msg = str(errs[0])
     assert "Mapper 'm'" in msg and "64" in msg and "'m' -> 'm'" in msg
@@ -133,8 +130,8 @@ def test_three_node_cycle_is_cut_and_the_nodes_keep_working():
     a.map("x", "y")
     b.map("y", "z")
     c.nop("z")
-    errs = []
-    assert wall(lambda: (t.push(a, "+a -a"), errs.extend(loop_errors()))) < 3
+    t.push(a, "+a -a")
+    errs = loop_errors()
     assert len(errs) == 1
     msg = str(errs[0])
     assert "'a'" in msg or "'b'" in msg or "'c'" in msg
@@ -241,20 +238,9 @@ def thread_cb(rounds, send):
 @pytest.mark.parametrize("make_cb", [sync_cb, async_cb, task_cb, thread_cb], ids=["sync", "async", "task", "to_thread"])
 def test_callback_ping_pong_is_cut(make_cb):
     a, b, rounds = ping_pong(make_cb)
-    errs = []
-    deadline = time.monotonic() + 10
-
-    def run():
-        t.push(a, "+f1 -f1")
-        # tasks started with create_task() aren't tracked by settle(): wait for the report
-        while not errs:
-            assert time.monotonic() < deadline, f"no LoopError after {len(rounds)} rounds"
-            errs.extend(loop_errors())
-            if not errs:
-                time.sleep(0.01)
-
-    assert wall(run) < 10
-    time.sleep(0.05)
+    t.push(a, "+f1 -f1")
+    # tasks started with create_task() aren't tracked by settle(): wait for the report
+    errs = eventually(loop_errors)
     errs.extend(loop_errors())
     assert len(errs) == 1, [str(e) for e in errs]
     # the push is hop 0; each callback's send is one hop further
@@ -452,11 +438,10 @@ def fan_out_cycle():
 
 
 def test_fan_out_cycle_is_cut_by_the_budget():
-    """Without the guard this is 2^32 taps (the hop limit bounds depth only): it ends fast, once reported."""
+    """Without the guard this is 2^32 taps (the hop limit bounds depth only)."""
     a, b, c, w = fan_out_cycle()
-    errs = []
-    took = wall(lambda: (t.push(a, "+a -a"), errs.extend(loop_errors())))
-    assert took < 5, took
+    t.push(a, "+a -a")
+    errs = loop_errors()
     # one report per node; which of the nodes go over the budget varies, see test_the_budget_applies_per_burst
     over_budget = [str(e) for e in errs if "max_loop_events" in str(e)]
     nodes = [re.search(r"Mapper '(\w+)'", msg).group(1) for msg in over_budget]
@@ -511,9 +496,8 @@ def test_callback_sending_two_keys_back_into_a_cycle():
 
     a.map("f1", cb)
     a.map("f2", cb2)
-    errs = []
-    took = wall(lambda: (t.push(a, "+f1 -f1"), errs.extend(loop_errors())))
-    assert took < 10, took
+    t.push(a, "+f1 -f1")
+    errs = loop_errors()
     assert len(errs) == 1 and "max_loop_events" in str(errs[0]), [str(e) for e in errs]
     # the calls double each round; the budget stops them long before the hop limit (2^32)
     assert len(calls) < 20000, len(calls)

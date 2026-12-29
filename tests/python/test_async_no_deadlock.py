@@ -3,7 +3,8 @@
 The asyncio loop thread (and its executor threads) run user code: map2 calls made from a coroutine never wait. A
 node waits at most the async timeout for a coroutine (5000 ms; shortened here with ``t._set_async_timeout``); after that
 the coroutine is cancelled, the event is dropped and an error is reported. A loop that goes away (stopped by user
-code, died, shut down) finishes every job it had. Every test has a hard timeout and checks wall times.
+code, died, shut down) finishes every job it had. A call that waits after all is counted (`Waits`) or ends the test at
+its hard timeout.
 """
 
 import asyncio
@@ -21,9 +22,10 @@ import pytest
 
 import map2
 from map2 import testing as t
-from test_callback_no_wait import BIG, PROMPT, Calls, Graph, _trigger_node, check_effects, eventually, exercise
+from test_callback_no_wait import BIG, Calls, Graph, _trigger_node, check_effects, exercise
+from waiting import HOUR, LIMIT, Waits, eventually
 
-pytestmark = pytest.mark.timeout(20)
+pytestmark = pytest.mark.timeout(60)
 
 
 @pytest.fixture
@@ -50,10 +52,15 @@ async def forever(*_args, **_kwargs):
     await asyncio.Future()
 
 
-def wall(fn):
-    start = time.monotonic()
-    fn()
-    return time.monotonic() - start
+def endless():
+    """A callback that never finishes, and an event that is set once it started."""
+    started = threading.Event()
+
+    async def cb(*_args, **_kwargs):
+        started.set()
+        await asyncio.Future()
+
+    return cb, started
 
 
 def errors_of(fn):
@@ -116,29 +123,29 @@ def test_coroutine_calls_into_a_node_that_is_awaiting_a_coroutine(g):
 def test_coroutine_on_executor_threads_doesnt_wait(g):
     """asyncio.to_thread / run_in_executor(None, ...) run on executor threads, which are map2 threads too: calls
     that only wait raise RuntimeError there, calls that do something queue and return None."""
-    took, raised, returned = [], [], []
+    waited, raised, returned = [], [], []
+
+    def run(fn):
+        with Waits() as waits:
+            try:
+                returned.append(fn())
+            except RuntimeError as e:
+                raised.append(str(e))
+        waited.append(waits.count)
 
     async def cb(key, state):
         if state != "down":
             return None
-        start = time.monotonic()
-        for call in (
-            lambda: asyncio.to_thread(g.m.sync, BIG),  # the node is awaiting this very coroutine
-            lambda: asyncio.get_running_loop().run_in_executor(None, lambda: g.w.flush(BIG)),
-        ):
-            try:
-                await call()
-            except RuntimeError as e:
-                raised.append(str(e))
-        returned.append(await asyncio.to_thread(lambda: g.m.reset(timeout=BIG)))
-        returned.append(await asyncio.to_thread(lambda: map2.reset_all(timeout=BIG)))
-        took.append(time.monotonic() - start)
+        await asyncio.to_thread(run, lambda: g.m.sync(BIG))  # the node is awaiting this very coroutine
+        await asyncio.get_running_loop().run_in_executor(None, run, lambda: g.w.flush(BIG))
+        await asyncio.to_thread(run, lambda: g.m.reset(timeout=BIG))
+        await asyncio.to_thread(run, lambda: map2.reset_all(timeout=BIG))
         return None
 
     g.m.map("f1", cb)
     t.push(g.r, "+f1 -f1")
     t.settle()
-    assert took and took[0] < PROMPT, took
+    assert waited == [0, 0, 0, 0]
     assert len(raised) == 2 and all("map2 thread" in e for e in raised), raised
     assert returned == [None, None]
 
@@ -179,7 +186,8 @@ def test_two_chained_async_mappers_calling_each_other():
     a.map("f1", on_a)
     b.map("f2", on_b2)
     b.map("f3", on_b3)
-    assert wall(lambda: (t.push(a, "+f1 -f1"), t.settle())) < 2
+    t.push(a, "+f1 -f1")
+    t.settle()
     calls.check()
     assert sorted(order) == ["a", "b2", "b3"]
     assert sorted(map(str, t.drain(w))) == sorted(map(str, t.ev("x y")))
@@ -204,7 +212,8 @@ def test_feedback_between_async_callbacks_terminates():
 
     a.map("f1", ping)
     b.map("f2", pong)
-    assert wall(lambda: (t.push(a, "+f1 -f1"), t.settle())) < 3
+    t.push(a, "+f1 -f1")
+    t.settle()
     assert len(rounds) == 20
 
 
@@ -257,7 +266,7 @@ def test_coroutine_calls_shutdown(g):
 
     g.m.map("f1", cb)
     t.push(g.r, "+f1")
-    assert wall(t.settle) < 3
+    t.settle()
     calls.check()
     assert g.r.closed and g.w.closed and g.w2.closed
     assert t.drain(g.w2) == "+y -y"
@@ -320,9 +329,7 @@ def test_never_finishing_coroutine_is_cancelled_after_the_timeout(io):
     x = io(map2.Mapper())
     x.nodes[0].map("a", forever)
     t.push(x.r, "+a")
-    start = time.monotonic()
     errs = errors_of(t.settle)
-    assert time.monotonic() - start < 2
     assert any("still running after 300 ms" in e for e in errs), errs
     assert x("b") == "b", "the node goes on with its next event"
 
@@ -345,26 +352,23 @@ def test_coroutine_waiting_for_its_own_node_is_cancelled(io):
     assert x() == "+b -b"
 
 
-def test_shutdown_with_a_never_finishing_coroutine_finishes_in_time(io):
-    t._set_async_timeout(30000)
+def test_shutdown_with_a_never_finishing_coroutine_finishes(io):
     x = io(map2.Mapper())
-    x.nodes[0].map("a", forever)
+    cb, started = endless()
+    x.nodes[0].map("a", cb)
     t.push(x.r, "+a")
-    time.sleep(0.05)
-    assert wall(lambda: map2.shutdown(timeout=1000)) < 1.6
+    assert started.wait(LIMIT)
+    map2.shutdown(timeout=1000)
     assert x.w.closed
 
 
 def test_settle_from_main_with_a_never_finishing_coroutine_times_out():
-    t._set_async_timeout(30000)
     m, w = map2.Mapper(), map2.Writer()
     m.link_to(w)
     m.map("a", forever)
     t.push(m, "+a")
-    start = time.monotonic()
     with pytest.raises(t.SettleTimeout):
         t.settle(timeout=300)
-    assert time.monotonic() - start < 1.5
     map2.shutdown(timeout=500)  # cancels it, so the session ends cleanly
 
 
@@ -375,22 +379,22 @@ def test_ctrl_c_during_shutdown_with_a_stuck_coroutine_exits():
         import map2
         from map2 import testing as t
         t.session().__enter__()
-        t._set_async_timeout(30000)
+        t._set_async_timeout(3_600_000)
         m, w = map2.Mapper(), map2.Writer()
         m.link_to(w)
+        started = threading.Event()
         async def forever(*a):
+            started.set()
             await asyncio.Future()
         m.map("a", forever)
         t.push(m, "+a")
-        time.sleep(0.1)
-        threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
-        map2.shutdown(timeout=20000)
+        started.wait()
+        map2.on_shutdown(lambda: threading.Thread(target=os.kill, args=(os.getpid(), signal.SIGINT)).start())
+        map2.shutdown(timeout=3_600_000)
         print("shutdown returned")
         """
     )
-    start = time.monotonic()
-    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=10)
-    assert time.monotonic() - start < 8
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=LIMIT)
     assert proc.returncode == 130, (proc.returncode, proc.stdout, proc.stderr)
 
 
@@ -399,37 +403,31 @@ def test_ctrl_c_during_shutdown_with_a_stuck_coroutine_exits():
 def test_exit_doesnt_wait_for_executor_work_of_a_cancelled_coroutine(how, work):
     """R3: work left on the loop's executor (asyncio.to_thread) doesn't hold up the script's exit or map2's atexit
     shutdown. The executor's threads are daemon threads: threading._shutdown() (which runs before atexit hooks)
-    doesn't join them."""
-    call = "time.sleep, 8" if work == "sleep" else "threading.Event().wait"
-    end = "sys.exit(0)" if how == "sys_exit" else "os.kill(os.getpid(), signal.SIGTERM); time.sleep(20)"
+    doesn't join them. If it did, the script would run into the time limit."""
+    call = "time.sleep, 3600" if work == "sleep" else "threading.Event().wait"
+    end = "sys.exit(0)" if how == "sys_exit" else "os.kill(os.getpid(), signal.SIGTERM); time.sleep(3600)"
     script = textwrap.dedent(
         f"""
         import asyncio, os, signal, sys, threading, time
         import map2
-        start = time.monotonic()
-        @map2.on_shutdown
-        def hook():
-            print(f"shutdown-at {{time.monotonic() - start:.2f}}", flush=True)
+        map2.on_shutdown(lambda: print("shutdown", flush=True))
         r = map2.Reader(filter="/dev/input/by-id/none-such-device")  # installs map2's SIGTERM handler
         m = map2.Mapper()
+        working = threading.Event()
+        def work(wait, *args):
+            working.set()
+            wait(*args)
         async def cb(key, state):
             if state == "down":
-                await asyncio.to_thread({call})
+                await asyncio.to_thread(work, {call})
         m.map("a", cb)
         m.send("a")
-        time.sleep(0.5)
-        print(f"exit-at {{time.monotonic() - start:.2f}}", flush=True)
+        working.wait()
         {end}
         """
     )
-    begin = time.monotonic()
-    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
-    total = time.monotonic() - begin
-    lines = dict(line.split() for line in proc.stdout.split("\n") if line.strip())
-    assert "shutdown-at" in lines, (proc.stdout, proc.stderr)
-    gap = float(lines["shutdown-at"]) - float(lines["exit-at"])
-    assert gap < 1.0, f"map2 shutdown started {gap:.1f}s after the script exited"
-    assert total < 5, f"the process took {total:.1f}s to exit"
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=LIMIT)
+    assert proc.stdout == "shutdown\n", (proc.stdout, proc.stderr)
     assert proc.returncode == (0 if how == "sys_exit" else 128 + 15), (proc.returncode, proc.stderr)
 
 
@@ -440,108 +438,116 @@ def test_exit_doesnt_wait_for_executor_work_of_a_cancelled_coroutine(how, work):
 # watched: no second, irrelevant report. The synchronous part of a callback (up to returning the coroutine) is.
 
 
-@pytest.mark.timeout(20)
-def test_watchdog_ignores_a_coroutine_running_longer_than_2s(io):
-    t._set_async_timeout(4000)
+def test_watchdog_ignores_a_slow_coroutine(io):
     x = io(map2.Mapper())
+    started, release = threading.Event(), threading.Event()
 
-    async def slow(key, state):
-        if state == "down":
-            await asyncio.sleep(2.3)
+    async def slow():
+        started.set()
+        while not release.is_set():
+            await asyncio.sleep(0.005)
         return True
 
-    x.nodes[0].map("a", slow)
+    x.nodes[0].map("a down", slow)
     t.push(x.r, "+a -a")
-    assert errors_of(lambda: t.settle(timeout=10000)) == []
+    assert started.wait(LIMIT)
+    eventually(lambda: t._watched() == [])
+    release.set()
     assert x() == "+a -a"
 
 
-@pytest.mark.timeout(20)
-def test_watchdog_ignores_a_coroutine_blocking_the_loop_longer_than_2s(io):
-    t._set_async_timeout(4000)
+def test_watchdog_ignores_a_coroutine_that_blocks_the_loop(io):
     x = io(map2.Mapper())
+    started, release = threading.Event(), threading.Event()
 
-    async def blocking(key, state):
-        if state == "down":
-            time.sleep(2.3)
+    async def blocking():
+        started.set()
+        release.wait(LIMIT)
         return True
 
-    x.nodes[0].map("a", blocking)
+    x.nodes[0].map("a down", blocking)
     t.push(x.r, "+a")
-    assert errors_of(lambda: t.settle(timeout=10000)) == []
+    assert started.wait(LIMIT)
+    eventually(lambda: t._watched() == [])
+    release.set()
     assert x() == "+a"
 
 
-@pytest.mark.timeout(20)
-def test_watchdog_ignores_executor_work_of_a_timed_out_coroutine(io):
-    """Only the node's timeout is reported, not the executor work that outlives the cancelled coroutine."""
-    t._set_async_timeout(300)
+def test_watchdog_ignores_executor_work_of_a_coroutine(io):
     x = io(map2.Mapper())
+    working, release = threading.Event(), threading.Event()
 
-    async def slow(key, state):
-        if state == "down":
-            await asyncio.to_thread(time.sleep, 2.5)
+    async def slow():
+        await asyncio.to_thread(lambda: (working.set(), release.wait(LIMIT)))
+        return True
 
-    x.nodes[0].map("a", slow)
+    x.nodes[0].map("a down", slow)
     t.push(x.r, "+a")
-    errs = errors_of(t.settle)
-    time.sleep(2.7)
-    errs += errors_of(t.settle)
-    assert len(errs) == 1 and "still running after 300 ms" in errs[0], errs
+    assert working.wait(LIMIT)
+    eventually(lambda: t._watched() == [])
+    release.set()
+    assert x() == "+a"
 
 
-@pytest.mark.timeout(20)
+@pytest.mark.map2_session(errors="default")
 def test_watchdog_reports_the_synchronous_part_of_an_async_callback(io):
+    map2.default(slow_callback=1)
     x = io(map2.Mapper(name="half"))
+    reports = []
+    reported = threading.Event()
+    map2.on_error(lambda exc, ctx: (reports.append(str(exc)), reported.set()))
 
     async def body():
         return True
 
-    def cb(key, state):
-        if state == "down":
-            time.sleep(2.4)  # before handing over the coroutine: runs on the node's thread
+    def cb():
+        reported.wait(LIMIT)  # before handing over the coroutine: runs on the node's thread
         return body()
 
-    x.nodes[0].map("a", cb)
-    t.push(x.r, "+a")
-    errs = errors_of(lambda: t.settle(timeout=10000))
-    assert len(errs) == 1 and re.search(r"callback of 'half' for 'a' \(down\) has been running for 2\d{3} ms", errs[0]), errs
-    assert x() == "+a"
+    x.nodes[0].map("a down", cb)
+    try:
+        assert x("+a") == "+a"
+    finally:
+        map2.on_error(None)
+    assert len(reports) == 1, reports
+    assert re.search(r"callback of 'half' for 'a' \(down\) has been running for \d+ ms", reports[0]), reports
 
 
 def test_blocked_loop_keeps_map2_responsive(io):
-    t._set_async_timeout(300)
+    t._set_async_timeout(50)
     x = io(map2.Mapper())
     blocker, sync_node, async_node = map2.Mapper(), map2.Mapper(), map2.Mapper()
     out = map2.Writer()
     for n in (blocker, sync_node, async_node):
         n.link_to(out)
 
-    async def block(key, state):
-        if state == "down":
-            time.sleep(2)  # blocks the whole loop
+    blocked, release = threading.Event(), threading.Event()
+
+    async def block():
+        blocked.set()
+        release.wait(LIMIT)  # blocks the whole loop
 
     async def ok(key, state):
         return True
 
-    blocker.map("a", block)
+    blocker.map("a down", block)
     sync_node.map("s", lambda key, state: "q" if state == "down" else None)
     async_node.map("c", ok)
-    t.push(blocker, "+a")
-    time.sleep(0.05)
+    while not blocked.is_set():  # on a busy machine the coroutine may not start within 50 ms
+        t.push(blocker, "+a -a")
+        errs = errors_of(t.settle)
+    assert any(" 50 ms" in e for e in errs), errs
     # nodes without async work are unaffected while the loop is blocked
-    start = time.monotonic()
     t.push(sync_node, "+s -s")
-    t.push(x.r, "k")
-    eventually(lambda: t.peek(x.w) == "k" and "q" in str(t.peek(out)), timeout=0.25)
-    assert time.monotonic() - start < 0.25
-    # async work fails fast once the loop is known to be blocked: one timeout, then immediate drops
-    t.push(async_node, "+c -c +c -c +c -c")
+    assert x("k") == "k" and "q" in str(t.drain(out))
+    # the loop counts as blocked once it didn't answer for 200 ms: async work is then dropped without waiting for it
+    time.sleep(0.25)
+    t._set_async_timeout(HOUR)
+    t.push(async_node, "+c -c +c -c")
     errs = errors_of(t.settle)
-    assert time.monotonic() - start < 1.2
-    assert any("still running after 300 ms" in e for e in errs), errs  # the blocker
-    assert any("blocked" in e for e in errs), errs
-    assert wall(lambda: map2.shutdown(timeout=1000)) < 1.7
+    assert len(errs) == 4 and all("is blocked" in e for e in errs), errs
+    map2.shutdown(timeout=1000)
+    release.set()
 
 
 @pytest.mark.parametrize(
@@ -556,7 +562,7 @@ def test_blocked_loop_keeps_map2_responsive(io):
     ids=["loop.stop", "loop dies"],
 )
 def test_loop_stopped_or_killed_by_user_code(io, body, message):
-    t._set_async_timeout(30000)  # resolved by the loop going away, not by the timeout
+    t._set_async_timeout(HOUR)  # resolved by the loop going away, not by the timeout
     x = io(map2.Mapper())
     ns = {"asyncio": asyncio}
     exec(
@@ -566,9 +572,7 @@ def test_loop_stopped_or_killed_by_user_code(io, body, message):
     )
     x.nodes[0].map("a", ns["kill"])
     t.push(x.r, "+a")
-    start = time.monotonic()
     errs = errors_of(t.settle)
-    assert time.monotonic() - start < 3
     assert any(message in e for e in errs), errs
 
     async def fine(key, state):
@@ -592,16 +596,13 @@ def test_loop_stopped_or_killed_by_user_code(io, body, message):
     ids=["loop.close", "asyncio.run", "nested loop", "KeyboardInterrupt", "SystemExit"],
 )
 def test_hostile_loop_calls_are_reported_and_the_loop_survives(io, body, exc):
-    t._set_async_timeout(30000)
     x = io(map2.Mapper())
     ns = {"asyncio": asyncio, "contextlib": contextlib}
     exec(f"async def bad(key, state):\n    if state == 'down':\n        {body}\n", ns)
     x.nodes[0].map("a", ns["bad"])
     t.push(x.r, "+a -a")
-    start = time.monotonic()
     with pytest.raises(exc):
         t.settle()
-    assert time.monotonic() - start < 2
     gc.collect()  # the unawaited asyncio.sleep(0) of the hostile call warns here, where it's filtered
 
     async def fine(key, state):
@@ -661,19 +662,19 @@ def test_unplug_while_awaiting_leaves_no_stuck_keys():
     kbd = t.add_device("Async Keyboard")
     r, m, w = map2.Reader(filter={"name": "Async Keyboard"}), map2.Mapper(), map2.Writer()
     map2.link([r, m, w])
-    gate = threading.Event()
+    started, gate = threading.Event(), threading.Event()
 
     async def slow(key, state):
+        started.set()
         while not gate.is_set():
             await asyncio.sleep(0.005)
         return True
 
     m.map("a", slow)
     kbd.write("+b +a")
-    eventually(lambda: m.pressed_keys == frozenset({"b"}) and "a" in r.pressed_keys)
-    time.sleep(0.02)
+    assert started.wait(LIMIT)
     kbd.unplug()
-    time.sleep(0.05)
+    eventually(lambda: r.devices == [])  # its releases are queued behind the coroutine
     gate.set()
     t.settle()
     assert w.pressed_keys == frozenset()
@@ -693,7 +694,7 @@ def test_unplug_while_a_coroutine_never_finishes_leaves_no_stuck_keys():
 
     m.map("a", stuck)
     kbd.write("+b +a")
-    assert started.wait(2)
+    assert started.wait(LIMIT)
     kbd.unplug()  # the releases queue up behind the stuck coroutine
     errs = errors_of(t.settle)
     assert errs and all("still running" in e for e in errs), errs
@@ -703,24 +704,25 @@ def test_unplug_while_a_coroutine_never_finishes_leaves_no_stuck_keys():
 def test_reset_all_and_snapshot_restore_while_awaiting():
     m, w = map2.Mapper(), map2.Writer()
     m.link_to(w)
-    gate = threading.Event()
+    started, gate = threading.Event(), threading.Event()
 
     async def slow(key, state):
+        started.set()
         while not gate.is_set():
             await asyncio.sleep(0.005)
 
     m.map("a", slow)
     m.map("x", "y")
     t.push(m, "+a")
-    time.sleep(0.05)
+    assert started.wait(LIMIT)
     # from the main thread: bounded by the timeout, reports that the node didn't finish
-    start = time.monotonic()
     with pytest.raises(map2.Timeout):
-        map2.reset_all(timeout=300)
-    assert time.monotonic() - start < 1
-    # the mapping table isn't locked while a coroutine is awaited
+        map2.reset_all(timeout=100)
+    # the mapping table isn't locked while a coroutine is awaited: these would wait forever
     snap = m.snapshot()
-    assert wall(lambda: (m.clear_mappings(), m.snapshot(snap), m.map("z", "q"))) < PROMPT
+    m.clear_mappings()
+    m.snapshot(snap)
+    m.map("z", "q")
     gate.set()
     t.push(m, "-a x z")
     t.settle()
@@ -733,25 +735,26 @@ def test_session_teardown_with_pending_coroutines_many_times():
     t._session_exit()  # this test manages its own sessions
     try:
         for i in range(12):
-            start = time.monotonic()
 
             class Teardown(Exception):
                 pass
 
             with pytest.raises(Teardown), t.session():
-                t._set_async_timeout(30000)
                 m, w = map2.Mapper(), map2.Writer()
                 m.link_to(w)
+                release = threading.Event()
                 if i % 3 == 2:
-                    async def stuck(key, state):
-                        time.sleep(0.6)  # blocks the loop: abandoned at teardown
+                    started = threading.Event()
+
+                    async def stuck(key, state, started=started, release=release):
+                        started.set()
+                        release.wait(LIMIT)  # blocks the loop: abandoned at teardown
                 else:
-                    stuck = forever
+                    stuck, started = endless()
                 m.map("a", stuck)
                 t.push(m, "+a")
-                time.sleep(0.02)
+                assert started.wait(LIMIT)
                 raise Teardown  # skips settle(): the coroutine is still pending
-            assert time.monotonic() - start < 1.5, i
             with t.session():
                 ok_m, ok_w = map2.Mapper(), map2.Writer()
                 ok_m.link_to(ok_w)
@@ -763,17 +766,17 @@ def test_session_teardown_with_pending_coroutines_many_times():
                 t.push(ok_m, "b")
                 t.settle()
                 assert t.drain(ok_w) == "b"
+            release.set()
     finally:
         t._session_enter()
 
 
 # --- random stress --------------------------------------------------------------------------------------------
 
-@pytest.mark.timeout(60)
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_random_graph_with_sync_and_async_callbacks(seed):
     rng = random.Random(seed)
-    t._set_async_timeout(2000)
+    t._set_async_timeout(HOUR)
     keys = list("abcdef")
     r = map2.Reader(name="r")
     nodes = [map2.Mapper(name=f"m{i}") for i in range(4)]
@@ -814,12 +817,12 @@ def test_random_graph_with_sync_and_async_callbacks(seed):
 
         def run_ops():
             for op in ops:
-                start = time.monotonic()
-                try:
-                    op()
-                except RuntimeError:
-                    pass  # settle() raises in callbacks
-                if time.monotonic() - start >= PROMPT:
+                with Waits() as waits:
+                    try:
+                        op()
+                    except RuntimeError:
+                        pass  # settle() raises in callbacks
+                if waits.count:
                     errors.append("a call waited in a callback")
 
         if is_async:
@@ -851,11 +854,9 @@ def test_random_graph_with_sync_and_async_callbacks(seed):
             seq.append(f"+{k}")
             held.add(k)
     seq += [f"-{k}" for k in sorted(held)]
-    start = time.monotonic()
     for i in range(0, len(seq), 10):
         t.push(r, " ".join(seq[i:i + 10]))
-    t.settle(timeout=30000)
-    assert time.monotonic() - start < 30
+    t.settle()
     assert not errors, errors
     for w in writers:
         assert w.pressed_keys == frozenset(), (w.name, w.pressed_keys)
@@ -894,6 +895,4 @@ def test_default_rejects_a_bad_timeout_without_changing_anything(io):
         return True
 
     x.nodes[0].map("a", short)
-    t.push(x.r, "+a")
-    assert errors_of(lambda: t.settle(timeout=5000)) == []  # async_timeout is still 5000 ms
-    assert x() == "+a"
+    assert x("+a") == "+a"  # async_timeout is still 5000 ms

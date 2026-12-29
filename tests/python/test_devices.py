@@ -4,12 +4,12 @@ import re
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT, eventually
 
 
 @pytest.fixture
@@ -124,13 +124,9 @@ def test_reader_without_filter_only_sends(kbd):
 
 def test_device_send_uses_the_readers_layout(kbd):
     def send(dev, w, keys):
-        """settle() doesn't wait for Device.send(): poll until something arrives."""
         dev.send(keys)
-        deadline = time.monotonic() + 5
-        while not (out := t.drain(w)) and time.monotonic() < deadline:
-            time.sleep(0.005)
-            t.settle()
-        return out
+        t.settle()
+        return t.drain(w)
 
     r, w = read_chain(filter=kbd.path, layout="de")
     assert send(r.devices[0], w, "z") == "y"  # z is on the y key
@@ -526,7 +522,7 @@ def test_grab_and_ungrab_work_inside_on_connect():
     r.on_connect(on_connect)
     first = t.add_device("First")
     second = t.add_device("Second")
-    t.settle(timeout=1000)  # the old behaviour stalled for 2 s and raised DeviceDisconnected
+    t.settle()
     assert errors == []
     assert first.grabbed
     assert not second.grabbed
@@ -537,9 +533,9 @@ def test_events_wait_for_on_connect_and_grab_applies_first():
     map2.link([r, w])
     r.on_connect(lambda dev: dev.grab())
     k = t.add_device("Late")
-    t.settle(timeout=1000)
+    t.settle()
     k.write("+a -a")
-    t.settle(timeout=1000)
+    t.settle()
     assert k.grabbed
     assert t.drain(w) == "+a -a"
 
@@ -571,10 +567,7 @@ def test_grab_timeout_grabs_with_a_key_still_held(kbd, caplog):
     kbd.write("+a")
     r, w = read_chain(filter=kbd.path, grab_timeout=50)
     assert not kbd.grabbed
-    deadline = time.monotonic() + 5
-    while not kbd.grabbed and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert kbd.grabbed
+    eventually(lambda: kbd.grabbed)
     assert 'keys ["a"] still held' in caplog.text and "grabbing anyway" in caplog.text
     kbd.write("-a")
     t.settle()
@@ -585,20 +578,14 @@ def test_on_connect_timeout_delivers_events_anyway(caplog):
     r, w = read_chain(filter={"kind": "keyboard"}, on_connect_timeout=50)
 
     def slow(device):
-        release.wait(5)
+        release.wait(LIMIT)
 
     r.on_connect(slow)
     kbd = t.add_device("Late Keyboard")
-    deadline = time.monotonic() + 5
-    while "on_connect_timeout" not in caplog.text and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert "on_connect_timeout" in caplog.text
+    eventually(lambda: "on_connect_timeout" in caplog.text)
     # on_connect is still running, but the device's events flow
     kbd.write("a")
-    deadline = time.monotonic() + 5
-    while len(t.peek(w)) < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert t.drain(w) == "a"
+    eventually(lambda: t.peek(w) == "a")
     release.set()
     t.settle()
 
@@ -646,13 +633,6 @@ def test_settle_waits_for_device_send(kbd):
 # --- busy devices -----------------------------------------------------------------------------------------
 
 
-def wait_until(cond, timeout=10.0):
-    deadline = time.monotonic() + timeout
-    while not cond():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.01)
-
-
 def test_busy_device_is_grabbed_once_it_is_free(kbd, mouse, caplog):
     other = map2.Device.open(kbd.path)
     seen = []
@@ -662,8 +642,8 @@ def test_busy_device_is_grabbed_once_it_is_free(kbd, mouse, caplog):
     assert seen == ["Fake Mouse"]
     assert [rec.getMessage() for rec in caplog.records if "failed to grab" in rec.getMessage()], caplog.records
     other.close()
-    wait_until(lambda: len(r.devices) == 2)
-    wait_until(lambda: seen == ["Fake Mouse", "Fake Keyboard"])
+    eventually(lambda: len(r.devices) == 2)
+    eventually(lambda: seen == ["Fake Mouse", "Fake Keyboard"])
     assert all(d.grabbed for d in r.devices)
     assert len([rec for rec in caplog.records if "failed to grab" in rec.getMessage()]) == 1, "reported once"
 
@@ -673,22 +653,24 @@ def test_grab_that_fails_after_the_wait_for_held_keys_is_tried_again(kbd):
     other = map2.Device.open(kbd.path, grab_immediately=True)
     r = map2.Reader(filter=kbd.path, grab_timeout=50)
     assert not r.devices[0].grabbed  # waits for the key, then finds the device taken
-    wait_until(lambda: not r.devices)
+    eventually(lambda: not r.devices)
     kbd.write("-a")
     other.close()
-    wait_until(lambda: r.devices and r.devices[0].grabbed)
+    eventually(lambda: r.devices and r.devices[0].grabbed)
 
 
 def test_busy_device_is_forgotten_when_unplugged(kbd, mouse):
-    other = map2.Device.open(kbd.path)
+    other, _ = map2.Device.open(kbd.path), map2.Device.open(mouse.path)
+    t.add_device("Fake Pad")  # with nothing to open, Reader() raises
     r = map2.Reader(filter=re.compile("Fake"))
     kbd.unplug()
     t.settle()
     again = t.add_device("Fake Keyboard", path=kbd.path)
     t.settle()
     assert not other.connected
-    assert sorted(d.name for d in r.devices) == ["Fake Keyboard", "Fake Mouse"]
-    time.sleep(0.8)  # past the first retry
+    assert sorted(d.name for d in r.devices) == ["Fake Keyboard", "Fake Pad"]
+    r.ungrab()  # opening the keyboard a second time would work now
+    eventually(lambda: len(r.devices) == 3)  # the mouse failed after the keyboard, so this is past both retries
     assert again.open_handles == 1
 
 
@@ -717,10 +699,8 @@ def test_grab_and_ungrab_reach_a_device_that_is_opening(before):
     reader = map2.Reader(filter="/dev/input/late", grab=before)
     t.settle()
     device = t.add_device("Late Keyboard", path="/dev/input/late")
-    # the reader's thread opens the device and then needs the GIL to announce it
-    end = time.monotonic() + 0.1
-    while time.monotonic() < end:
-        pass
+    while not device.open_handles:
+        pass  # keeps the GIL, which the reader's thread needs to announce the device
     assert reader.devices == []
     if before:
         reader.ungrab()
@@ -755,7 +735,8 @@ with t.session():
         reader = map2.Reader(filter="/dev/input/late", on_connect_timeout=1)
         t.settle()
         device = t.add_device("Late Keyboard", path="/dev/input/late")
-        keep_gil()  # the device is opened meanwhile
+        while not device.open_handles:
+            pass  # keeps the GIL
         ungrab(reader)
         device.unplug()
         keep_gil()
@@ -766,5 +747,5 @@ with t.session():
         t.settle()
 print("done")
 """
-    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=LIMIT)
     assert res.stdout == "done\n", res

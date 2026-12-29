@@ -13,6 +13,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT, eventually
 
 
 def loop_threads():
@@ -182,14 +183,13 @@ def test_node_waits_for_the_coroutine(io):
     async def slow(key, state):
         if state == "down":
             started.set()
-            await asyncio.get_running_loop().run_in_executor(None, release.wait, 5)
+            await asyncio.get_running_loop().run_in_executor(None, release.wait, LIMIT)
             return "x"
 
     m.map("a", slow)
     t.push(x.r, "+a b")
-    assert started.wait(5)
-    threading.Event().wait(0.05)
-    assert t.peek(x.w) == ""  # "b" is queued behind the pending coroutine
+    assert started.wait(LIMIT)
+    assert t.peek(x.w) == "" and t.stats()[m.name]["queued"] > 0  # "b" is queued behind the pending coroutine
     release.set()
     t.settle()
     assert t.drain(x.w) == "x b"
@@ -202,17 +202,13 @@ def test_other_nodes_are_not_blocked(chain):
     release = threading.Event()
 
     async def slow():
-        await asyncio.get_running_loop().run_in_executor(None, release.wait, 5)
+        await asyncio.get_running_loop().run_in_executor(None, release.wait, LIMIT)
 
     m1.map("a", slow)
     t.push(r1, "+a")
     for k in "bcdefgh":  # more events than runtime threads
         t.push(r2, k)
-    for _ in range(500):
-        if len(t.peek(w2)) == 14:
-            break
-        threading.Event().wait(0.01)
-    assert t.peek(w2) == "b c d e f g h"
+    eventually(lambda: t.peek(w2) == "b c d e f g h")
     release.set()
     t.settle()
 
@@ -224,7 +220,7 @@ def test_coroutines_of_different_nodes_run_concurrently(chain):
 
     async def first():
         # waits for the coroutine of the other node: both are pending on the loop at the same time
-        await asyncio.wait_for(gate.setdefault("ev", asyncio.Event()).wait(), 5)
+        await asyncio.wait_for(gate.setdefault("ev", asyncio.Event()).wait(), LIMIT)
         return "x"
 
     async def second():
@@ -378,7 +374,7 @@ def test_shutdown_cancels_pending_and_stops_the_loop(io):
 
     x.nodes[0].map("a", forever)
     t.push(x.r, "+a b")
-    assert started.wait(5)
+    assert started.wait(LIMIT)
     assert loop_threads()
     map2.shutdown(timeout=1000)
     assert cancelled == [True]

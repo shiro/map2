@@ -10,6 +10,7 @@ import threading
 import time
 
 import pytest
+from waiting import LIMIT
 
 # prints every focus/blur as it happens
 WATCH = """
@@ -29,8 +30,8 @@ class Watching:
         self.lines = []
         threading.Thread(target=lambda: self.lines.extend(iter(self.proc.stdout.readline, "")), daemon=True).start()
 
-    def expect(self, line, timeout=15):
-        deadline = time.monotonic() + timeout
+    def expect(self, line):
+        deadline = time.monotonic() + LIMIT
         while line + "\n" not in self.lines:
             assert self.proc.poll() is None, self.proc.stderr.read()
             assert time.monotonic() < deadline, (line, self.lines)
@@ -93,7 +94,7 @@ def xvfb():
 
     def start():
         procs.append(subprocess.Popen(["Xvfb", f":{display}", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + LIMIT
         while True:
             try:
                 return procs[-1], X11Client(display)

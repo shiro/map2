@@ -5,6 +5,7 @@ and re-raised from settle()). On teardown the session settles and fails the test
 a node panicked.
 """
 
+import functools
 import os
 import pathlib
 import tempfile
@@ -13,10 +14,16 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import HOUR, LIMIT
 
 # The tests, and the scripts they start, must not find the desktop they run on.
 for name in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_TYPE"):
     os.environ.pop(name, None)
+
+
+# On a busy machine more than the default 5 s can pass before everything is processed.
+for name in ("settle", "advance", "run_timers"):
+    setattr(t, name, functools.partial(getattr(t, name), timeout=LIMIT * 1000))
 
 
 def pytest_configure(config):
@@ -53,6 +60,8 @@ def session(request):
     marker = request.node.get_closest_marker("map2_session")
     s = t.session(**{"clock": "virtual", "errors": "collect", **(marker.kwargs if marker else {})})
     s.__enter__()
+    # nothing is too slow on a busy machine, unless a test sets a limit
+    map2.default(slow_callback=HOUR, async_timeout=HOUR)
     try:
         yield s
     finally:

@@ -154,6 +154,7 @@ impl InputBackend for UdevBackend {
         })?;
 
         // bounded: callers release the GIL, but a stuck udev must not hang the Reader constructor
+        crate::user_code::count_wait();
         match init_rx.recv_timeout(UDEV_INIT_TIMEOUT) {
             Ok(Ok(())) => Ok(WatchHandle::new(WatchStop { stop, wake })),
             Ok(Err(err)) => Err(err),

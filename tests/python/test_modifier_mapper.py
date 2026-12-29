@@ -107,7 +107,7 @@ def test_tap_release_does_not_block_following_input(caps):
     out = caps("+capslock -capslock")
     t.push(caps.r, "c")
     try:
-        t.settle(timeout=500)
+        t.settle()
     finally:
         # unblock the node so it can be dropped (today the tap sleep holds the mapper's lock; E8/E10)
         while t._fire_all_timers():

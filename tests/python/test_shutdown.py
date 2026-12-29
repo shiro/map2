@@ -13,13 +13,23 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
+
+# for scripts: waits until the main thread is in map2.wait(), which replaces the signal handlers
+UNTIL_WAITING = """
+import logging, signal, sys, threading, time, map2
+def until_waiting():
+    while "_wait_signal_handler" not in repr(signal.getsignal(signal.SIGTERM)):
+        time.sleep(0.001)
+"""
 
 
-def run_script(code: str, timeout=30):
+def run_script(code: str, setup="", timeout=LIMIT):
+    code = setup + textwrap.dedent(code)
     env = dict(os.environ)
     env["PYTHONPATH"] = os.path.dirname(os.path.dirname(map2.__file__))
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, env=env, timeout=timeout
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=timeout
     )
 
 
@@ -97,7 +107,9 @@ def test_hook_in_testing_session_runs_on_shutdown_inside_it():
 def test_exit_twice_from_callback_thread_is_idempotent():
     p = run_script(
         """
-        import threading, time, map2
+        import sys, threading, time, map2
+        # the main thread must not get the first one before the second call
+        sys.setswitchinterval(60)
 
         def cb():
             map2.exit(3)
@@ -128,10 +140,8 @@ def test_exit_twice_from_callback_thread_is_idempotent():
 def test_exit_twice_wakes_wait_once():
     p = run_script(
         """
-        import threading, time, map2
-
         def cb():
-            time.sleep(0.2)
+            until_waiting()
             map2.exit(5)
             map2.exit(6)
 
@@ -142,7 +152,8 @@ def test_exit_twice_wakes_wait_once():
             print("code", e.code)
         time.sleep(0.3)  # nothing else is raised
         print("done")
-        """
+        """,
+        setup=UNTIL_WAITING,
     )
     assert p.stdout.split() == ["code", "5", "done"], (p.stdout, p.stderr)
 
@@ -274,21 +285,29 @@ def test_wait_restores_the_signal_handlers(other):
     assert res.stdout == "True\n", res
 
 
+# a callback that asks to exit and raises before wait() gets the GIL to look at either
+ERROR_AND_EXIT = (
+    UNTIL_WAITING
+    + """
+sys.setswitchinterval(60)
+logging.disable()  # writing the message would release the GIL
+m = map2.Mapper()
+m.map("a down", lambda: map2.exit(3) or 1 / 0)
+threading.Thread(target=lambda: (until_waiting(), m.send("a"))).start()
+"""
+)
+
+
 def test_exit_after_a_callback_error_ends_the_next_wait():
     res = run_script(
         """
-        import threading, map2
-        r, m = map2.Reader(), map2.Mapper()
-        r.link_to(m)
-        m.map("a down", lambda: 1 / 0)
-        m.map("b down", lambda: map2.exit(3))
-        threading.Timer(0.2, lambda: r.send("ab")).start()
         try:
             map2.wait(raise_errors=True)
         except ZeroDivisionError:
             print("error")
-        map2.wait(timeout=5000)
-        """
+        map2.wait()
+        """,
+        setup=ERROR_AND_EXIT,
     )
     assert (res.stdout, res.returncode) == ("error\n", 3), res
 
@@ -296,19 +315,12 @@ def test_exit_after_a_callback_error_ends_the_next_wait():
 def test_exit_in_the_main_thread_delivers_a_pending_one():
     res = run_script(
         """
-        import threading, time, map2
-        r, m = map2.Reader(), map2.Mapper()
-        r.link_to(m)
-        exiting = threading.Event()
-        m.map("a down", lambda: 1 / 0)
-        m.map("b down", lambda: (map2.exit(3), exiting.set()) and None)
-        threading.Timer(0.2, lambda: r.send("ab")).start()
         try:
             map2.wait(raise_errors=True)
         except ZeroDivisionError:
-            exiting.wait(10)
             map2.exit(1)
         print("still running")
-        """
+        """,
+        setup=ERROR_AND_EXIT,
     )
     assert (res.stdout, res.returncode) == ("", 3), res

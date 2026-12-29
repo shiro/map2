@@ -486,6 +486,18 @@ fn _set_async_timeout(ms: Option<f64>) {
     crate::node::async_loop::set_timeout(ms.map(crate::conversions::duration_ms));
 }
 
+/// How many waits for map2 the calling thread has started (settle() not included).
+#[pyfunction]
+fn _blocking_waits() -> u64 {
+    crate::user_code::blocking_waits()
+}
+
+/// The callbacks (and other user code) running now that would be reported as slow.
+#[pyfunction]
+fn _watched() -> Vec<String> {
+    crate::user_code::watched()
+}
+
 /// Whether a testing session is active.
 #[pyfunction]
 fn active() -> bool {
@@ -731,6 +743,8 @@ pub fn register(py: Python, parent: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_session_enter, &m)?)?;
     m.add_function(wrap_pyfunction!(_session_exit, &m)?)?;
     m.add_function(wrap_pyfunction!(active, &m)?)?;
+    m.add_function(wrap_pyfunction!(_blocking_waits, &m)?)?;
+    m.add_function(wrap_pyfunction!(_watched, &m)?)?;
     m.add_function(wrap_pyfunction!(_set_async_timeout, &m)?)?;
     m.add_function(wrap_pyfunction!(crate::trace::_trace_state, &m)?)?;
 

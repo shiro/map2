@@ -6,6 +6,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
 TINY = 50  # ms
 
@@ -25,16 +26,16 @@ def blocked():
     def block(key, state):
         if state == "down":
             entered.set()
-            release.wait(10)
+            release.wait(LIMIT)
 
     nav.map("a", block)
     nav.send("a")
-    assert entered.wait(5)
+    assert entered.wait(LIMIT)
     try:
         yield nav, out
     finally:
         release.set()
-        t.settle(timeout=10000)
+        t.settle()
 
 
 @pytest.mark.parametrize("call", ["reset", "release_all", "sync"])
@@ -61,8 +62,20 @@ def test_wait_false_does_not_raise(blocked):
 
 
 def test_reset_all_raises_timeout(blocked):
-    with pytest.raises(map2.Timeout, match=r"'nav' didn't finish reset\(\) \(map2\.reset_all\(\)\) within 50 ms"):
+    # names the first node that didn't finish: on a busy machine that can be one of an earlier test
+    with pytest.raises(map2.Timeout, match=r"'.+' didn't finish reset\(\) \(map2\.reset_all\(\)\) within 50 ms"):
         map2.reset_all(timeout=TINY)
+
+
+def test_shutdown_returns_after_its_timeout():
+    release, returned = threading.Event(), []
+    m, started = map2.Mapper(), threading.Event()
+    m.map("a down", lambda: (started.set(), release.wait(LIMIT), returned.append(1)) and None)
+    m.send("a")
+    assert started.wait(LIMIT)
+    map2.shutdown(timeout=TINY)
+    assert not returned
+    release.set()
 
 
 @pytest.mark.parametrize("call", ["flush", "release_all"])
@@ -72,7 +85,7 @@ def test_writer_call_raises_timeout(call):
     w.send("{a down}{a up}" * 20000)
     with pytest.raises(map2.Timeout, match=rf"Writer 'slowout' didn't finish {call}\(\) within 0 ms"):
         getattr(w, call)(timeout=0)
-    t.settle(timeout=30000)
+    t.settle()
 
 
 def test_every_changed_call_returns_none_on_success():

@@ -7,6 +7,7 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import LIMIT
 
 
 # --- notation ---------------------------------------------------------------------------------------------
@@ -98,7 +99,7 @@ def test_settle_from_callback_raises(chain):
 def test_settle_timeout_reports_stuck_work(chain):
     r, m, w = chain(map2.Mapper(name="stuck"))
     gate = threading.Event()
-    m.map("a", lambda *_: gate.wait(10) and None)
+    m.map("a", lambda *_: gate.wait(LIMIT) and None)
     t.push(r, "+a")
     with pytest.raises(t.SettleTimeout, match="in flight"):
         t.settle(timeout=200)
@@ -173,7 +174,7 @@ def test_stuck_work_does_not_leak_into_next_session():
     t._session_exit()
     t._session_enter()
     assert t.pending_timers() == []
-    t.settle(timeout=500)
+    t.settle()
     assert t._inflight() == 0
 
 

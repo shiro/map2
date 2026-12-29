@@ -2,8 +2,8 @@
 
 For every kind of code map2 calls (mapping callbacks, hotplug callbacks, window callbacks, device filters,
 on_shutdown hooks, the on_error handler, logging handlers), every call that waits outside a callback is made from
-inside it with a large timeout. Each call must return well before any timeout, and its effects must show up in
-order once the callback returned. Calls that do something return None. Calls that only wait (sync(), Writer.flush(),
+inside it with a large timeout. No call may wait for a map2 thread (`Waits` counts that), and its effects must show
+up in order once the callback returned. Calls that do something return None. Calls that only wait (sync(), Writer.flush(),
 settle(), map2.wait()) raise RuntimeError.
 """
 
@@ -15,9 +15,9 @@ import pytest
 
 import map2
 from map2 import testing as t
+from waiting import Waits, eventually
 
-BIG = 30_000  # timeouts passed to the calls (ms): a call that waits for it fails the test by a mile
-PROMPT = 0.5  # every call must return within this (seconds)
+BIG = 30_000  # timeouts passed to the calls (ms)
 
 RETURNS_NONE = {
     "m.release_all", "m.reset", "m2.release_all", "m2.reset", "self.reset", "self.release_all", "w2.release_all",
@@ -28,24 +28,31 @@ ONLY_WAIT = {"settle", "wait", "m.sync", "m2.sync", "self.sync", "w2.flush", "w.
 
 
 class Calls:
-    """Times each call; records (name, seconds, result, exception)."""
+    """Records (name, waits, result, exception) of each call."""
+
+    LONGEST = 60  # seconds, for a wait that isn't counted; no call takes that long, also on a very busy machine
 
     def __init__(self):
         self.log = []
+        self.slow = []
 
     def __call__(self, name, fn):
         start = time.monotonic()
-        try:
-            res, err = fn(), None
-        except Exception as e:  # noqa: BLE001 - recorded and checked by the test
-            res, err = None, e
-        self.log.append((name, time.monotonic() - start, res, err))
+        with Waits() as waits:
+            try:
+                res, err = fn(), None
+            except Exception as e:  # noqa: BLE001 - recorded and checked by the test
+                res, err = None, e
+        if time.monotonic() - start > self.LONGEST:
+            self.slow.append(name)
+        self.log.append((name, waits.count, res, err))
         return res
 
     def check(self):
         assert self.log, "the callback never ran"
-        slow = [(n, round(s, 3)) for n, s, _, _ in self.log if s >= PROMPT]
-        assert not slow, f"calls waited in a callback: {slow}"
+        waited = [n for n, waits, _, _ in self.log if waits]
+        assert not waited, f"calls waited in a callback: {waited}"
+        assert not self.slow, f"calls took more than {self.LONGEST} s in a callback: {self.slow}"
         by_name = {n: (r, e) for n, _, r, e in self.log}
         for name in ONLY_WAIT & by_name.keys():
             _, err = by_name[name]
@@ -285,23 +292,21 @@ def test_watcher_on_connect_and_on_disconnect(g):
         t.settle()
 
 
-def test_device_grab_in_on_connect_returns_at_once():
+def test_device_grab_in_on_connect_does_not_wait():
     """Regression: device.grab() in Reader.on_connect waited (2 s) for the device task, which holds the device's
     events back until on_connect returns."""
     reader = map2.Reader(filter={"name": "Grab Me"}, grab=False)
     w = map2.Writer()
     reader.link_to(w)
-    took = []
+    calls = Calls()
 
     def on_connect(device):
-        start = time.monotonic()
-        device.grab(immediately=True)
-        took.append(time.monotonic() - start)
+        calls("device.grab", lambda: device.grab(immediately=True))
 
     reader.on_connect(on_connect)
     kbd = t.add_device("Grab Me")
     t.settle()
-    assert took and took[0] < PROMPT, took
+    calls.check()
     assert kbd.grabbed
     kbd.write("a")
     t.settle()
@@ -427,13 +432,6 @@ def test_logging_handler(g):
 
 
 # --- calls that end things ----------------------------------------------------------------------------------
-
-def eventually(cond, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while not cond():
-        assert time.monotonic() < deadline, "condition not reached"
-        time.sleep(0.005)
-
 
 def test_close_calls_in_a_callback(g):
     calls = Calls()
