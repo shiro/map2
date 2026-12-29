@@ -313,3 +313,12 @@ def test_optional_arguments_of_built_in_functions_are_left_out(io):
     m.press("x")
     assert x("a b c") == "+x -x"
     assert got == ["c"]
+
+
+def test_up_in_a_sequence_leaves_a_key_that_is_held(io):
+    x = io(map2.Mapper())
+    x.nodes[0].map("b", "{x down}")
+    x.nodes[0].map("c", "{x up}")
+    assert x("b c") == "+x -x"
+    assert x("+x c") == "+x"  # the keyboard still holds it
+    assert x("-x") == "-x"
