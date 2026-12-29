@@ -133,8 +133,16 @@ impl Callback {
             target = target.getattr("func")?;
         }
         let is_async = |f: &Bound<PyAny>| inspect.call_method1("iscoroutinefunction", (f,))?.is_truthy();
-        // an object with `async def __call__`; looked up on the type, like for a call
-        let has_async_call = |f: &Bound<PyAny>| f.get_type().getattr("__call__").and_then(|call| is_async(&call));
+        // an object with `async def __call__`; looked up on the type and, like for a call, bound if it can be (it can
+        // be a property), else used as it is (a functools.partial before Python 3.13, an AsyncMock)
+        let has_async_call = |f: &Bound<PyAny>| {
+            let ty = f.get_type();
+            let call = ty.getattr("__call__")?;
+            match call.get_type().getattr("__get__") {
+                Ok(get) => is_async(&get.call1((&call, f, &ty))?),
+                Err(_) => is_async(&call),
+            }
+        };
         if is_async(&target)? || has_async_call(&target).unwrap_or(false) {
             // now rather than at the first key: importing asyncio takes a while, and fails once the main thread ended
             super::async_loop::load(py)?;

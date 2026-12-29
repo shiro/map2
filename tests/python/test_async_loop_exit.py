@@ -52,20 +52,26 @@ def test_script_exits_cleanly(script, end):
     assert proc.stderr == "", proc.stderr
 
 
-@pytest.mark.parametrize("callback", ["cb", "Callable()", "partial(Callable())"])
+@pytest.mark.parametrize("callback", ["cb", "Callable()", "partial(Callable())", "Property()", "Partial()"])
 def test_first_async_callback_after_the_main_thread_ended(callback):
     """Other threads can keep a script running. Importing asyncio fails by then, so map() does it."""
     code = """
-import threading, map2
+import threading, warnings, map2
 from functools import partial
+# from Python 3.13 on, calling Partial() warns by itself
+warnings.filterwarnings("ignore", "functools.partial will be a method descriptor", FutureWarning)
 m = map2.Mapper()
 called = threading.Event()
-async def cb():
+async def cb(*args):
     print("called", flush=True)
     called.set()
 class Callable:
     async def __call__(self):
         await cb()
+class Property:
+    __call__ = property(lambda self: cb)
+class Partial:
+    __call__ = partial(cb)
 m.map("a down", CALLBACK)
 def later():
     threading.main_thread().join()
