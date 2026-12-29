@@ -51,7 +51,7 @@ enum Wake {
 struct WaitState {
     /// `wait()` is running
     active: bool,
-    /// the first reason to end it
+    /// why it ends, see [`WaitState::wake`]
     reason: Option<Wake>,
 }
 
@@ -59,14 +59,22 @@ static WAIT: Mutex<WaitState> = Mutex::new(WaitState { active: false, reason: No
 static WAKE_CV: Condvar = Condvar::new();
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
+impl WaitState {
+    /// Notes `reason` if `wait()` is running. The first one counts, but a signal doesn't make an `exit()` that comes
+    /// right after it get lost.
+    fn wake(&mut self, reason: Wake) -> bool {
+        if self.active && matches!((&self.reason, &reason), (None, _) | (Some(Wake::Signal(_)), Wake::Exit(_))) {
+            self.reason = Some(reason);
+        }
+        self.active
+    }
+}
+
 /// Ends `wait()`; false if it isn't running.
 fn wake(reason: Wake) -> bool {
-    let mut w = lock(&WAIT);
-    if w.active {
-        w.reason.get_or_insert(reason);
-        WAKE_CV.notify_all();
-    }
-    w.active
+    let active = lock(&WAIT).wake(reason);
+    WAKE_CV.notify_all();
+    active
 }
 
 /// Takes the `exit()` that the last `wait()` left pending because it raised.
@@ -538,4 +546,21 @@ pub fn register(py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Session>()?;
     py.import("atexit")?.call_method1("register", (wrap_pyfunction!(_atexit, py)?,))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_wins_over_a_signal() {
+        let (signal, exit) = (Wake::Signal("SIGINT".into()), Wake::Exit(3));
+        let mut wait = WaitState { active: true, reason: None };
+        assert!(wait.wake(signal.clone()) && wait.wake(exit.clone()));
+        assert_eq!(wait.reason, Some(exit.clone()));
+        assert!(wait.wake(signal) && wait.wake(Wake::Exit(4)));
+        assert_eq!(wait.reason, Some(exit), "the first code");
+        let mut idle = WaitState { active: false, reason: None };
+        assert!(!idle.wake(Wake::Exit(3)) && idle.reason.is_none());
+    }
 }

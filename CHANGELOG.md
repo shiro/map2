@@ -151,6 +151,8 @@ the click.
   is typed after the other; the second call failed with `RuntimeError: Already borrowed` and its text was lost.
 - `map2.testing`: a burst of a loop (see `map2.LoopError`) ends on the virtual clock, after `advance(500)`. It
   ended after 500 ms of real time, so what a test saw depended on how fast it ran.
+- `map2.exit()` is no longer lost when a signal ends `map2.wait()` at the same moment. `wait()` returned the
+  signal's name, and every later `exit()` did nothing.
 
 ## [3.0.0] - 2026-12-25
 

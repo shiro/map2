@@ -13,7 +13,7 @@ import pytest
 
 import map2
 from map2 import testing as t
-from waiting import LIMIT
+from waiting import HOUR, LIMIT
 
 # for scripts: waits until the main thread is in map2.wait(), which replaces the signal handlers
 UNTIL_WAITING = """
@@ -322,5 +322,22 @@ def test_exit_in_the_main_thread_delivers_a_pending_one():
         print("still running")
         """,
         setup=ERROR_AND_EXIT,
+    )
+    assert (res.stdout, res.returncode) == ("", 3), res
+
+
+def test_exit_is_not_lost_after_a_signal():
+    res = run_script(
+        """
+        sys.setswitchinterval(60)
+        def cb():
+            until_waiting()
+            # what the main thread runs for a signal; exit() comes before wait() gets the GIL to return
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            map2.exit(3)
+        threading.Thread(target=cb).start()
+        print(map2.wait())
+        """,
+        setup=UNTIL_WAITING,
     )
     assert (res.stdout, res.returncode) == ("", 3), res
