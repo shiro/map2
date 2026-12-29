@@ -97,7 +97,8 @@ name (``"f1"``, ``"left_ctrl"``); for ChordMapper the chord, e.g. ``"j+k"``; for
 matched text. ``state`` is
 ``"down"``, ``"repeat"`` or ``"up"``. Key callbacks run on every state. Callbacks that accept
 fewer positional parameters get fewer arguments (``lambda: ...`` works), and built-in functions
-such as ``map2.exit`` only get arguments for their required parameters; a parameter named
+such as ``map2.exit`` only get arguments for their required parameters (one that takes ``*args``,
+such as ``print``, still gets both); a parameter named
 ``ctx`` (keyword-only, or ``**kwargs``) receives a dict with ``node``, ``key``, ``state`` and
 node-specific entries. A callback that can't be called this way (more than two required
 positional parameters, or a required keyword-only parameter other than ``ctx``) is rejected with
