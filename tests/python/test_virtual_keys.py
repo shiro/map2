@@ -16,6 +16,12 @@ import map2
 from map2 import testing as t
 
 
+@pytest.fixture(autouse=True)
+def names():
+    """The kinds of the names that some tests use in a wrong way, whichever test runs first."""
+    map2.Mapper().map("{&nav}h", "{%launch}")
+
+
 @pytest.fixture
 def layer(io):
     """Reader -> base (capslock holds &nav) -> nav (the layer) -> Writer."""
