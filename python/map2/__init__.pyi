@@ -849,7 +849,9 @@ class Reader:
     def on_disconnect(self, handler: Callable[[Device], object] | None) -> None:
         """Sets the callback for devices that disconnect.
 
-        Releases for keys held on the device have already been sent when it runs. ``None`` removes it.
+        Releases for keys held on the device have already been sent when it runs. Closing the Reader
+        disconnects its devices too, so it also runs then, but not for a device that ``on_connect`` wasn't
+        called for because of the close. ``None`` removes it.
 
         Raises:
             TypeError: ``handler`` is neither callable nor None, or is an ``async`` function.

@@ -48,6 +48,8 @@ struct DeviceEntry {
     shared: Arc<DeviceShared>,
     task: DeviceTask,
     py: Py<DevicePy>,
+    /// the Reader's `on_connect` was called for it
+    announced: Arc<AtomicBool>,
 }
 
 enum Ctl {
@@ -244,10 +246,13 @@ fn open_and_connect(
 
     // the GIL is never taken with a lock held: `on_connect()` takes `connect_lock` with the GIL
     let py_ref = Python::with_gil(|py| py_device.clone_ref(py));
+    let announced = Arc::new(AtomicBool::new(false));
     let handler = {
         let _g = lock(&inner.connect_lock);
-        lock(&inner.devices)
-            .insert(info.sys_path.clone(), DeviceEntry { conn, shared: shared.clone(), task, py: py_ref });
+        lock(&inner.devices).insert(
+            info.sys_path.clone(),
+            DeviceEntry { conn, shared: shared.clone(), task, py: py_ref, announced: announced.clone() },
+        );
         lock(&inner.on_connect).clone()
     };
     // `grab()`/`ungrab()` may have come while the device was opening. They set the mode first and then ask the devices
@@ -269,9 +274,13 @@ fn open_and_connect(
     // events stay held back until on_connect returned; returning False rejects
     let rejected = handler.is_some_and(|handler| {
         Python::with_gil(|py| {
-            // asked with the GIL held: `close()` may have returned while this thread waited for it
-            !inner.closed.load(Ordering::SeqCst)
-                && call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name))
+            // asked with the GIL held: `close()` may have returned while this thread waited for it. Then the device
+            // counts as rejected, so `on_disconnect` isn't called for it either
+            if inner.closed.load(Ordering::SeqCst) {
+                return true;
+            }
+            announced.store(true, Ordering::SeqCst);
+            call_handler(py, &handler, &py_device, &format!("Reader '{}' on_connect", inner.name))
         })
     });
     if rejected {
@@ -415,7 +424,11 @@ fn control_loop(
                     let handler = lock(&inner.on_disconnect).clone();
                     Python::with_gil(|py| {
                         crate::device::py::call_on_disconnect(py, &entry.py);
-                        if let Some(handler) = handler {
+                        // closed before `on_connect()` came to it, which goes through the devices with the GIL held
+                        let unknown = inner.closed.load(Ordering::SeqCst)
+                            && !entry.announced.load(Ordering::SeqCst)
+                            && lock(&inner.on_connect).is_some();
+                        if let Some(handler) = handler.filter(|_| !unknown) {
                             call_handler(py, &handler, &entry.py, &format!("Reader '{}' on_disconnect", inner.name));
                         }
                     });
@@ -652,14 +665,17 @@ impl Reader {
         let (present, old) = {
             let _g = lock(&self.inner.connect_lock);
             let old = lock(&self.inner.on_connect).replace(handler.clone());
-            (self.inner.device_objects(py), old)
+            let present: Vec<_> =
+                lock(&self.inner.devices).values().map(|e| (e.py.clone_ref(py), e.announced.clone())).collect();
+            (present, old)
         };
         drop(old);
-        for device in present {
+        for (device, announced) in present {
             // the callback for an earlier one may have closed the Reader
             if self.inner.closed.load(Ordering::SeqCst) {
                 break;
             }
+            announced.store(true, Ordering::SeqCst);
             let rejected = call_handler(py, &handler, &device, &format!("Reader '{}' on_connect", self.inner.name));
             if rejected {
                 // same as for a device that connects later: stop reading, release held keys, ungrab, close

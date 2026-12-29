@@ -261,7 +261,8 @@ map2.wait()
 ### `on_disconnect(handler)`
 
 Sets the callback `handler(device)` for devices that disconnect. Releases for keys held on the device
-have already been sent when it runs. `None` removes it.
+have already been sent when it runs. Closing the Reader disconnects its devices too, so it also runs then,
+but not for a device that `on_connect` wasn't called for because of the close. `None` removes it.
 
 Raises:
 

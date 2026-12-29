@@ -473,6 +473,7 @@ def test_no_callback_starts_once_close_returned(make):
     m, node = map2.Mapper(), make()
     seen = []
     node.on_connect(lambda device: seen.append(device.name))
+    node.on_disconnect(lambda device: seen.append(f"{device.name} is gone"))
 
     def close(key, state):  # in a callback, Reader.close() doesn't wait for the thread
         t.add_device("Pad")
@@ -496,15 +497,29 @@ def test_no_callback_starts_once_close_returned(make):
 def test_closing_in_on_connect_ends_the_calls_for_present_devices(make):
     t.add_device("Pad 1")
     t.add_device("Pad 2")
-    node, seen = make(), []
+    node, seen, gone = make(), [], []
 
     def close(device):
         seen.append(device.name)
         node.close()
 
+    node.on_disconnect(lambda device: gone.append(device.name))
     node.on_connect(close)
     t.settle()
     assert len(seen) == 1
+    # Reader.close() disconnects its devices, a Watcher has none; the one without on_connect isn't reported
+    assert gone == (seen if isinstance(node, map2.Reader) else [])
+
+
+def test_closing_disconnects_every_device_that_connected():
+    t.add_device("Pad 1")
+    t.add_device("Pad 2")
+    r, gone = map2.Reader(filter=re.compile("Pad")), []
+    r.on_disconnect(lambda device: gone.append(device.name))
+    r.on_connect(lambda device: None)
+    r.on_connect(lambda device: r.close())  # comes to one of them only, but both had the first callback
+    t.settle()
+    assert sorted(gone) == ["Pad 1", "Pad 2"]
 
 
 # --- Device -----------------------------------------------------------------------------------------------
