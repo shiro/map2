@@ -132,6 +132,28 @@ def test_modifier_scope_decides_what_ends_a_mapping(scope):
     assert t.drain(w) == ""
 
 
+def test_frame_with_a_key_that_another_device_holds():
+    (k1, k2), r = keyboards()
+    w = map2.Writer()
+    r.link_to(w)
+    t.settle()
+    write(k1, "+a")
+    write(k2, "+a +b")  # the application already sees a: only b is new, and the frame still ends
+    write(k2, "-a")  # nothing left to write: no empty frame
+    write(k2, "-b")
+    assert t.drain(w, frames=True) == "+a | +b | -b |"
+
+
+def test_pressed_keys_by_source_lists_each_device():
+    (k1, k2), r = keyboards()
+    m = map2.Mapper()
+    r.link_to(m)
+    t.settle()
+    write(k1, "+a")
+    write(k2, "+a +b")
+    assert sorted(map(sorted, m.state().pressed_keys_by_source.values())) == [["a"], ["a", "b"]]
+
+
 def test_unplug_while_another_device_holds_the_key():
     (k1, k2), r = keyboards()
     m1, m2, w = map2.Mapper(), map2.Mapper(), map2.Writer()

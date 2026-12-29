@@ -1053,6 +1053,19 @@ mod tests {
     }
 
     #[test]
+    fn frame_with_a_dropped_and_a_written_key_ends() {
+        let (mut w, rec) = fw();
+        let (d1, d2, c) = (dev(1), dev(2), EventCode::EV_KEY(EV_KEY::KEY_C));
+        w.write(&ev(A, 1), d1);
+        w.write(&ev(SYN, 0), d1);
+        for e in [ev(A, 1), ev(B, 1), ev(SYN, 0), ev(B, 0), ev(A, 0), ev(SYN, 0), ev(c, 1), ev(SYN, 0)] {
+            w.write(&e, d2);
+        }
+        let expected = [(A, 1), (SYN, 0), (B, 1), (SYN, 0), (B, 0), (SYN, 0), (c, 1), (SYN, 0)];
+        assert_eq!(take(&rec), expected);
+    }
+
+    #[test]
     fn key_is_released_by_its_last_holder() {
         let (mut w, rec) = fw();
         let (d1, d2) = (dev(1), dev(2));
