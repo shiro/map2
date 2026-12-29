@@ -46,17 +46,15 @@ fn live_writers() -> Vec<Arc<Shared>> {
 /// Flushes, releases every held key and destroys every open Writer; waits until `deadline`.
 /// Needs no GIL.
 pub fn close_all(deadline: std::time::Instant) {
-    let acks: Vec<_> = live_writers()
-        .into_iter()
-        .filter(|w| !w.closed.load(Ordering::SeqCst))
-        .filter_map(|w| {
-            let (ack_tx, ack_rx) = std_mpsc::channel();
-            w.tx.send(WriterMsg::Close(Some(ack_tx))).ok().map(|_| ack_rx)
-        })
-        .collect();
-    // shutdown machinery: runs on a shutdown thread, never on a writer task
-    for ack in acks {
-        crate::user_code::internal_recv(&ack, deadline);
+    let writers = live_writers();
+    for w in &writers {
+        // [T] quiet: it may be closed already
+        let _ = w.tx.send_quiet(WriterMsg::Close);
+    }
+    // shutdown machinery: runs on a shutdown thread, never on a writer task. Also waits for Writers that were freed or
+    // closed in a callback before: their devices may still be in use for `close_delay`.
+    for w in &writers {
+        crate::user_code::internal_wait_until(deadline, || w.finished.load(Ordering::SeqCst));
     }
 }
 
@@ -65,7 +63,7 @@ pub fn close_all(deadline: std::time::Instant) {
 pub fn emergency_release_all() {
     for w in live_writers() {
         let _ = w.tx.send(WriterMsg::ReleaseAll);
-        let _ = w.tx.send(WriterMsg::Close(None));
+        let _ = w.tx.send(WriterMsg::Close);
     }
 }
 
@@ -83,8 +81,8 @@ pub(crate) enum WriterMsg {
     ReleaseAll,
     /// Acknowledged once everything queued before it has been written.
     Flush(std_mpsc::Sender<()>),
-    /// Release everything, destroy the device, stop.
-    Close(Option<std_mpsc::Sender<()>>),
+    /// Release everything, destroy the device, stop: see [`Shared::finished`].
+    Close,
 }
 
 struct Shared {
@@ -95,6 +93,17 @@ struct Shared {
     /// `EV_KEY` codes currently pressed on the output device.
     pressed: Mutex<BTreeSet<u16>>,
     closed: AtomicBool,
+    /// the device is destroyed
+    finished: AtomicBool,
+}
+
+/// Marks a Writer as finished when dropped, also if its task panics.
+struct Finish(Arc<Shared>);
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        self.0.finished.store(true, Ordering::SeqCst);
+    }
 }
 
 fn syn_report() -> EvdevInputEvent {
@@ -276,14 +285,12 @@ impl FrameWriter {
 }
 
 async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Receiver<WriterMsg>, close_delay: Duration) {
-    let mut closing: Option<Option<std_mpsc::Sender<()>>> = None;
+    let finish = Finish(fw.shared.clone());
+    let mut closing = false;
     let mut last_events: Option<Instant> = None;
-    while closing.is_none() {
+    while !closing {
         // all senders gone (unreachable writer): close
-        let Some(first) = rx.recv().await else {
-            closing = Some(None);
-            break;
-        };
+        let Some(first) = rx.recv().await else { break };
         // [T] testing hook: tokens are kept until the batch is written
         let mut batch = vec![first];
         while let Some(m) = rx.try_recv() {
@@ -299,7 +306,7 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
         }
         for (msg, token) in batch {
             tokens.push(token);
-            if closing.is_some() {
+            if closing {
                 continue;
             }
             match msg {
@@ -326,7 +333,7 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
                     fw.end_frame();
                     let _ = ack.send(());
                 }
-                WriterMsg::Close(ack) => closing = Some(ack),
+                WriterMsg::Close => closing = true,
             }
         }
         fw.end_frame();
@@ -365,9 +372,7 @@ async fn writer_task(mut fw: FrameWriter, mut rx: crate::testing::channel::Recei
         tokio::time::sleep(close_delay.saturating_sub(last.elapsed())).await;
     }
     drop(fw); // destroys the uinput device
-    if let Some(Some(ack)) = closing {
-        let _ = ack.send(());
-    }
+    drop(finish);
 }
 
 /// [T] testing hook: inside a `map2.testing.session()` without a custom output backend, record
@@ -621,8 +626,13 @@ impl Writer {
             prev: Mutex::new(HashMap::new()),
             pressed: Mutex::new(BTreeSet::new()),
             closed: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
         });
-        lock(&WRITERS).push(Arc::downgrade(&shared));
+        {
+            let mut writers = lock(&WRITERS);
+            writers.retain(|w| w.strong_count() > 0);
+            writers.push(Arc::downgrade(&shared));
+        }
         let fw = FrameWriter {
             out,
             transformer: transformer.clone(),
@@ -722,14 +732,11 @@ impl Writer {
     /// Idempotent; afterwards `send()` raises. In a callback it returns at once.
     #[pyo3(signature = (timeout=1000.0))]
     pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
-        if self.shared.closed.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let (ack_tx, ack_rx) = std_mpsc::channel();
-        // an error means that the writer closed in the meantime
-        let queued = self.enqueue(WriterMsg::Close(Some(ack_tx))).is_ok();
-        let waited = if queued && crate::user_code::may_wait() {
-            crate::user_code::wait_recv(py, ack_rx, crate::conversions::duration_ms(timeout)).map(drop)
+        let deadline = std::time::Instant::now() + crate::conversions::duration_ms(timeout);
+        // an error means that it is closed already, e.g. in a callback; it may still be writing
+        let _ = self.enqueue(WriterMsg::Close);
+        let waited = if crate::user_code::may_wait() {
+            crate::user_code::wait_until(py, deadline, || self.shared.finished.load(Ordering::SeqCst)).map(drop)
         } else {
             Ok(())
         };
@@ -751,7 +758,7 @@ impl Drop for Writer {
     fn drop(&mut self) {
         // non-blocking: the task releases held keys and destroys the device ([T] quiet: the writer may
         // already be closed, e.g. by map2.shutdown(); that's not a dropped event)
-        let _ = self.shared.tx.send_quiet(WriterMsg::Close(None));
+        let _ = self.shared.tx.send_quiet(WriterMsg::Close);
     }
 }
 
@@ -845,17 +852,25 @@ mod tests {
 
     fn fw() -> (FrameWriter, Recorded) {
         let rec = Arc::new(Mutex::new(vec![]));
-        let stats = crate::testing::stats::register("test writer");
-        let (tx, _rx) = crate::testing::channel::unbounded::<WriterMsg>(stats);
+        let (tx, _rx) = queue();
+        (fw_for(tx, Box::new(Rec(rec.clone()))), rec)
+    }
+
+    fn queue() -> (crate::testing::channel::Sender<WriterMsg>, crate::testing::channel::Receiver<WriterMsg>) {
+        crate::testing::channel::unbounded(crate::testing::stats::register("test writer"))
+    }
+
+    fn fw_for(tx: crate::testing::channel::Sender<WriterMsg>, out: Box<dyn OutputDevice>) -> FrameWriter {
         let shared = Arc::new(Shared {
             name: "w".into(),
             tx,
             prev: Mutex::new(HashMap::new()),
             pressed: Mutex::new(BTreeSet::new()),
             closed: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
         });
-        let fw = FrameWriter {
-            out: Box::new(Rec(rec.clone())),
+        FrameWriter {
+            out,
             transformer: Arc::new(XKBTransformer::default()),
             shared,
             dirty: false,
@@ -864,8 +879,7 @@ mod tests {
             holders: BTreeMap::new(),
             write_error_logged: false,
             trace: None,
-        };
-        (fw, rec)
+        }
     }
 
     fn ev(code: EventCode, value: i32) -> EvdevInputEvent {
@@ -928,7 +942,7 @@ mod tests {
             for msg in msgs {
                 let _ = tx.send(msg);
             }
-            let _ = tx.send(WriterMsg::Close(None));
+            let _ = tx.send(WriterMsg::Close);
             let start = Instant::now();
             writer_task(w, rx, DELAY).await;
             assert_eq!(start.elapsed(), stays, "{case}");
@@ -948,10 +962,80 @@ mod tests {
             let _ = tx.send(release);
             tokio::time::sleep(DELAY / 3).await;
             assert!(rec.lock().unwrap().contains(&(A, 0)));
-            let _ = tx.send(WriterMsg::Close(None));
+            let _ = tx.send(WriterMsg::Close);
             task.await.unwrap();
             assert_eq!(released.elapsed(), DELAY);
         }
+    }
+
+    /// Two threads close a Writer at the same time. Its device takes a moment to go away, or until one of them returned.
+    #[test]
+    fn every_close_waits_for_the_device() {
+        struct Dev(std_mpsc::Receiver<bool>, Arc<AtomicBool>);
+        impl OutputDevice for Dev {
+            fn write(&mut self, _: &EvdevInputEvent) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                let _ = self.0.recv_timeout(Duration::from_millis(300));
+                self.1.store(true, Ordering::SeqCst);
+            }
+        }
+        pyo3::prepare_freethreaded_python();
+        let destroyed = Arc::new(AtomicBool::new(false));
+        let (returned_tx, returned) = std_mpsc::channel();
+        let (tx, rx) = queue();
+        let fw = fw_for(tx, Box::new(Dev(returned, destroyed.clone())));
+        let (shared, transformer) = (fw.shared.clone(), fw.transformer.clone());
+        let writer = Arc::new(Writer { id: Uuid::new_v4(), shared: shared.clone(), transformer });
+        let closers: Vec<_> = (0..2)
+            .map(|_| {
+                let (writer, destroyed, returned) = (writer.clone(), destroyed.clone(), returned_tx.clone());
+                std::thread::spawn(move || {
+                    Python::with_gil(|py| writer.close(py, 3_600_000.0)).unwrap();
+                    let was_destroyed = destroyed.load(Ordering::SeqCst);
+                    let _ = returned.send(was_destroyed);
+                    was_destroyed
+                })
+            })
+            .collect();
+        // both have asked for it before the Writer gets to it
+        while shared.tx.stats().queued.load(Ordering::Relaxed) < 2 {
+            std::thread::yield_now();
+        }
+        get_runtime().spawn(writer_task(fw, rx, Duration::ZERO));
+        assert_eq!(closers.into_iter().map(|c| c.join().unwrap()).collect::<Vec<_>>(), [true, true]);
+    }
+
+    #[test]
+    fn shutdown_waits_for_writers_that_are_closing_already() {
+        struct Dev(Arc<AtomicBool>);
+        impl OutputDevice for Dev {
+            fn write(&mut self, _: &EvdevInputEvent) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Drop for Dev {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let destroyed = Arc::new(AtomicBool::new(false));
+        let (mut w, _) = fw();
+        w.out = Box::new(Dev(destroyed.clone()));
+        let shared = w.shared.clone();
+        lock(&WRITERS).push(Arc::downgrade(&shared));
+        let (tx, rx) = crate::testing::channel::unbounded::<WriterMsg>(crate::testing::stats::register("closing"));
+        let _ = tx.send(key(1, Origin::Local));
+        let _ = tx.send(WriterMsg::Close); // as when the Writer is freed
+        get_runtime().spawn(writer_task(w, rx, DELAY));
+        while !shared.closed.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        close_all(std::time::Instant::now() + Duration::from_secs(60));
+        assert!(destroyed.load(Ordering::SeqCst));
     }
 
     const B: EventCode = EventCode::EV_KEY(EV_KEY::KEY_B);

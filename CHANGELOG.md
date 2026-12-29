@@ -160,6 +160,10 @@ the click.
 - The first `async def` callback of a script works after the main thread has ended, while other threads keep the
   script running. It failed with `can't register atexit after shutdown`. It also no longer delays the first key by
   the time that importing asyncio takes.
+- `Reader.close()` and `Writer.close()` wait for a close that a callback has started. Opening the device again
+  right after that could fail with `DeviceBusy`.
+- At the end of a script, a Writer that was already closed or freed still gets its `close_delay`. The last characters
+  that a function typed with a Writer of its own could get lost.
 
 ## [3.0.0] - 2026-12-25
 

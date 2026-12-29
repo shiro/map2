@@ -135,7 +135,18 @@ pub(crate) struct ReaderInner {
     connect_lock: Mutex<()>,
     ctl: Mutex<Option<std_mpsc::Sender<Ctl>>>,
     closed: AtomicBool,
+    /// no control thread is running (any more): every device is closed
+    finished: AtomicBool,
     py_weak: std::sync::OnceLock<Py<PyWeakrefReference>>,
+}
+
+/// Marks a Reader as finished when its control thread ends, also if that panics.
+struct Finish(Arc<ReaderInner>);
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        self.0.finished.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Calls a hotplug callback with a Device; returns whether it returned `False` (errors are reported). The return
@@ -429,22 +440,23 @@ fn control_loop(
 /// and are ungrabbed. Waits until `deadline`. Needs no GIL. Returns the Python objects of the
 /// closed readers; drop them with the GIL held (or let pyo3 defer it).
 pub fn close_all(deadline: std::time::Instant) -> Vec<Py<PyAny>> {
-    let readers: Vec<_> = std::mem::take(&mut *lock(&OPEN_READERS));
-    let acks: Vec<_> = readers.iter().filter_map(|(inner, _)| inner.close(false)).collect();
-    // shutdown machinery: runs on a shutdown thread, never on a reader's control thread
-    for ack in acks {
-        crate::user_code::internal_recv(&ack, deadline);
-    }
-    // Readers without filters have no devices; closing them makes `send()` raise
+    // also Readers without filters: they have no devices, closing them makes `send()` raise
     let all: Vec<_> = {
         let mut all = lock(&ALL_READERS);
         all.retain(|w| w.strong_count() > 0);
         all.iter().filter_map(|w| w.upgrade()).collect()
     };
-    for inner in all {
+    for inner in &all {
         inner.close(false);
     }
-    readers.into_iter().map(|(_, obj)| obj).collect()
+    // shutdown machinery: runs on a shutdown thread, never on a reader's control thread. Also waits for Readers that
+    // a callback closed before
+    for inner in &all {
+        crate::user_code::internal_wait_until(deadline, || inner.finished.load(Ordering::SeqCst));
+    }
+    // not one that was created in the meantime
+    let mut open = lock(&OPEN_READERS);
+    open.extract_if(.., |(inner, _)| inner.closed.load(Ordering::SeqCst)).map(|(_, obj)| obj).collect()
 }
 
 /// Emergency path: stop every reader without waiting.
@@ -520,10 +532,15 @@ impl Reader {
             connect_lock: Mutex::new(()),
             ctl: Mutex::new(None),
             closed: AtomicBool::new(false),
+            finished: AtomicBool::new(true),
             py_weak: std::sync::OnceLock::new(),
         });
         let link = Arc::new(ReaderLink { id, inner: inner.clone() });
-        lock(&ALL_READERS).push(Arc::downgrade(&inner));
+        {
+            let mut all = lock(&ALL_READERS);
+            all.retain(|w| w.strong_count() > 0);
+            all.push(Arc::downgrade(&inner));
+        }
 
         let reader = Py::new(py, Self { id, link, inner: inner.clone() })?;
         let weak = PyWeakrefReference::new(reader.bind(py))?;
@@ -550,13 +567,23 @@ impl Reader {
             let (scan_tx, scan_rx) = std_mpsc::channel();
             let scan_rx = crate::user_code::may_wait().then_some(scan_rx);
             let _ = ctl_tx.send(Ctl::InitialScanDone(scan_tx, crate::testing::Token::new()));
+            // in this order: whoever takes `ctl` to close the Reader has something to wait for
+            inner.finished.store(false, Ordering::SeqCst);
+            let finish = Finish(inner.clone());
             *lock(&inner.ctl) = Some(ctl_tx.clone());
 
             let thread_inner = inner.clone();
             crate::user_code::spawn_map2_thread("map2-reader", move || {
+                let _finish = finish;
                 control_loop(thread_inner, ctl_rx, ctl_tx, filter, backend, watch)
             })
             .map_err(|err| PyRuntimeError::new_err(format!("failed to start reader thread: {err}")))?;
+            // a shutdown on another thread may have closed the Reader before there was something to close
+            if inner.closed.load(Ordering::SeqCst)
+                && let Some(ctl) = lock(&inner.ctl).take()
+            {
+                let _ = ctl.send(Ctl::Close { ack: std_mpsc::channel().0, unlink: false });
+            }
 
             let scan = match scan_rx {
                 Some(rx) => {
@@ -579,9 +606,16 @@ impl Reader {
                     }
                     return Err(err);
                 }
-                scan.report(&inner.name);
+                // a shutdown on another thread closed it: nothing was opened
+                if !inner.closed.load(Ordering::SeqCst) {
+                    scan.report(&inner.name);
+                }
             }
-            lock(&OPEN_READERS).push((inner, reader.clone_ref(py).into_any()));
+            // `close_all()` takes the closed ones out of the list again: it sees either this one or that it is closed
+            let mut open = lock(&OPEN_READERS);
+            if !inner.closed.load(Ordering::SeqCst) {
+                open.push((inner, reader.clone_ref(py).into_any()));
+            }
         }
 
         Ok(reader)
@@ -753,14 +787,18 @@ impl Reader {
     /// reader finishes closing in the background.
     #[pyo3(signature = (timeout=1000.0))]
     pub fn close(&self, py: Python, timeout: f64) -> PyResult<()> {
+        let wait = crate::conversions::duration_ms(timeout);
+        let is_finished = || self.inner.finished.load(Ordering::SeqCst);
         let finished = match self.inner.close(true) {
             Some(ack) if crate::user_code::may_wait() => {
-                let wait = crate::conversions::duration_ms(timeout);
                 crate::user_code::wait_recv(py, ack, wait).map(|r| r.is_some())
             }
+            // closed before, e.g. in a callback: that may still be going on
+            None if crate::user_code::may_wait() => {
+                crate::user_code::wait_until(py, std::time::Instant::now() + wait, is_finished)
+            }
             // in a callback or on a map2 thread: the control thread removes the links once the releases went out
-            Some(_) => Ok(false),
-            None => Ok(true),
+            _ => Ok(is_finished()),
         };
         let removed = {
             let mut open = lock(&OPEN_READERS);

@@ -1,9 +1,11 @@
 """Devices, Reader groups, Watcher, filters and hotplug (D1-D3, D13) on map2.testing's fake device hub."""
 
+import gc
 import re
 import subprocess
 import sys
 import threading
+import weakref
 
 import pytest
 
@@ -622,6 +624,17 @@ def test_close_takes_a_timeout(kbd):
     assert not dev.connected
 
 
+def test_close_waits_for_a_close_that_a_callback_started(kbd):
+    for _ in range(20):
+        r, m = map2.Reader(filter=kbd.path), map2.Mapper()
+        m.map("a down", lambda: r.close())
+        m.send("a")
+        while not r.closed:
+            pass
+        r.close()
+        assert not kbd.grabbed
+
+
 def test_settle_waits_for_device_send(kbd):
     r, w = read_chain(filter=kbd.path)
     for _ in range(50):
@@ -749,3 +762,27 @@ print("done")
 """
     res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=LIMIT)
     assert res.stdout == "done\n", res
+
+
+def test_reader_that_a_shutdown_closes_while_it_is_created(caplog):
+    """The filter runs while the constructor waits; by then the Reader can be closed by a shutdown on another thread."""
+    t.add_device("Early Keyboard")
+    threads = []
+
+    def shut_down(_info):
+        if not threads:
+            last = map2.Reader()  # closed after the one that is being created
+            threads.append(threading.Thread(target=map2.shutdown))
+            threads[0].start()
+            eventually(lambda: last.closed)
+        return False
+
+    r = map2.Reader(filter=shut_down)
+    threads[0].join()
+    assert r.closed
+    assert "no input device matches" not in caplog.text
+    # nothing keeps it alive
+    ref = weakref.ref(r)
+    del r
+    gc.collect()
+    assert ref() is None
