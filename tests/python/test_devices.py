@@ -550,6 +550,47 @@ def test_on_connect_is_replaced_while_a_device_connects(closes):
     assert [s for s in seen if s != "old"] == ["new", "gone"] and "old" not in seen[1:]
 
 
+@pytest.mark.parametrize("order", ["open", "connecting", "during", "inside"])
+def test_events_wait_for_an_on_connect_that_is_replaced(order):
+    """The device is open already, is about to get the old callback, or the old one is running: on another thread, or
+    calling on_connect() itself. Its events wait for the new callback in any case."""
+    r = map2.Reader(filter=re.compile("Pad"), on_connect_timeout=LIMIT * 1000)
+    m, seen = map2.Mapper(), []
+    r.link_to(m)
+    m.map("a down", lambda: seen.append("a"))
+    replaced = threading.Event()
+
+    def old(device):
+        if order == "during":
+            assert replaced.wait(LIMIT)
+        if order == "inside" and device.name == "Pad":
+            r.on_connect(new)
+
+    def new(device):
+        if device.name == "Pad":
+            replaced.set()
+            pad.write("a")
+            # the Reader opens this one after it's done with the first one
+            t.add_device("Pad 2")
+            if order != "inside":
+                eventually(lambda: len(r.devices) == 2)
+            time.sleep(0.1)  # only for the test to fail if the event isn't held back
+            seen.append("new")
+
+    if order == "connecting":
+        t._slow_connecting(200)
+    if order != "open":
+        r.on_connect(old)
+    pad = t.add_device("Pad")
+    if order == "open":
+        t.settle()
+    if order != "inside":
+        eventually(lambda: r.devices)
+        r.on_connect(new)
+    t.settle()
+    assert seen == ["new", "a"]
+
+
 # --- Device -----------------------------------------------------------------------------------------------
 
 def test_shutdown_closes_watchers(kbd):

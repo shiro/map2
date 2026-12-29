@@ -235,7 +235,8 @@ fn open_and_connect(
     let on_end = Box::new(move |reason| {
         let _ = ended_tx.send(Ctl::Ended { sys_path, conn, reason, _token: crate::testing::Token::new() });
     });
-    let task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, inner.timeouts, on_end);
+    // dropped at the end, when `on_connect` returned
+    let (task, _hold) = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, inner.timeouts, on_end);
     let py_device = match Python::with_gil(|py| DevicePy::new_py(py, shared.clone())) {
         Ok(d) => d,
         Err(err) => {
@@ -272,12 +273,13 @@ fn open_and_connect(
         };
     }
     crate::testing::pause(crate::testing::Moment::Connecting); // [T] testing hook
-    // events stay held back until on_connect returned; returning False rejects
+    // returning False rejects
     let rejected = handler.is_some_and(|handler| {
         Python::with_gil(|py| {
             // asked with the GIL held: things may have changed while this thread waited for it
             if announced.load(Ordering::SeqCst) {
-                // `on_connect()` set another callback, which replaced this one, and called it for the device
+                // `on_connect()` set another callback, which replaced this one, and calls it for the device. That one
+                // may still run, but `on_connect()` holds the events back itself.
                 return false;
             }
             if inner.closed.load(Ordering::SeqCst) {
@@ -297,8 +299,6 @@ fn open_and_connect(
             // ungrabbed and closed before anyone sees the hotplug as handled
             wait_ended(&entry.shared);
         }
-    } else if let Some(entry) = lock(&inner.devices).get_mut(&info.sys_path) {
-        entry.task.open_gate();
     }
     Ok(())
 }
@@ -671,12 +671,16 @@ impl Reader {
         let (present, old) = {
             let _g = lock(&self.inner.connect_lock);
             let old = lock(&self.inner.on_connect).replace(handler.clone());
-            let present: Vec<_> =
-                lock(&self.inner.devices).values().map(|e| (e.py.clone_ref(py), e.announced.clone())).collect();
+            // from here on, each device's events wait for its call; for one that is connecting, a call of the old
+            // callback may end in between
+            let present: Vec<_> = lock(&self.inner.devices)
+                .values()
+                .map(|e| (e.py.clone_ref(py), e.announced.clone(), e.task.hold_events()))
+                .collect();
             (present, old)
         };
         drop(old);
-        for (device, announced) in present {
+        for (device, announced, _hold) in present {
             // the callback for an earlier one may have closed the Reader
             if self.inner.closed.load(Ordering::SeqCst) {
                 break;

@@ -591,18 +591,41 @@ fn end_stop(stop: &StopSender, stopped: StopReceiver, between: impl FnOnce()) {
     stop.send_replace(None);
 }
 
+#[derive(Clone, Copy)]
+struct Holds {
+    /// how many [`EventHold`]s there are
+    now: usize,
+    /// counts all that there were: each gets the full `on_connect_timeout`
+    started: u64,
+}
+
+/// Holds the events of a device back until it is dropped (or `on_connect_timeout` passes). There can be several, for
+/// `on_connect` callbacks that run at the same time.
+pub struct EventHold(Arc<tokio::sync::watch::Sender<Holds>>);
+
+impl EventHold {
+    fn new(holds: &Arc<tokio::sync::watch::Sender<Holds>>) -> Self {
+        holds.send_modify(|h| *h = Holds { now: h.now + 1, started: h.started + 1 });
+        Self(holds.clone())
+    }
+}
+
+impl Drop for EventHold {
+    fn drop(&mut self) {
+        self.0.send_modify(|h| h.now -= 1);
+    }
+}
+
 /// Handle to a running device task. Dropping it stops the device (with synthetic releases).
 pub struct DeviceTask {
     stop: StopSender,
-    gate: Option<tokio::sync::oneshot::Sender<()>>,
+    holds: Arc<tokio::sync::watch::Sender<Holds>>,
 }
 
 impl DeviceTask {
-    /// Starts delivering events (they are held back until this is called, or a timeout passes).
-    pub fn open_gate(&mut self) {
-        if let Some(gate) = self.gate.take() {
-            let _ = gate.send(());
-        }
+    /// Holds back the events that come from now on.
+    pub fn hold_events(&self) -> EventHold {
+        EventHold::new(&self.holds)
     }
 
     /// Stops reading: held keys are released downstream, the device is ungrabbed and closed.
@@ -619,15 +642,16 @@ impl Drop for DeviceTask {
 
 enum Step {
     Stop,
-    GateOpen(bool),
+    HoldsChanged,
+    HoldTimeout,
     IdleDeadline,
     Ctl(Option<DevCtl>),
     Read(io::Result<Vec<EvdevInputEvent>>),
 }
 
-/// Spawns the read task for an opened device. `on_end` runs after the synthetic releases have
-/// been sent, downstream nodes were told the source is gone, and the device was ungrabbed and
-/// closed.
+/// Spawns the read task for an opened device; its events are held back until the [`EventHold`] is
+/// dropped. `on_end` runs after the synthetic releases have been sent, downstream nodes were told
+/// the source is gone, and the device was ungrabbed and closed.
 pub fn spawn_device_task(
     mut dev: Box<dyn InputDevice>,
     shared: Arc<DeviceShared>,
@@ -635,9 +659,10 @@ pub fn spawn_device_task(
     mode: GrabMode,
     timeouts: DeviceTimeouts,
     on_end: Box<dyn FnOnce(EndReason) + Send>,
-) -> DeviceTask {
+) -> (DeviceTask, EventHold) {
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(None);
-    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let (holds_tx, mut holds_rx) = tokio::sync::watch::channel(Holds { now: 1, started: 1 });
+    let holds_tx = Arc::new(holds_tx);
     let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::unbounded_channel::<DevCtl>();
     *lock(&shared.ctl) = Some(ctl_tx);
     *lock(&shared.stopper) = Some(stop_tx.clone());
@@ -654,12 +679,14 @@ pub fn spawn_device_task(
         let info = shared.info.clone();
         let mut tracker = KeyTracker::default();
 
-        // events are held back (the kernel buffers them) until on_connect returned; control requests
+        // events are held back (the kernel buffers them) while on_connect runs; control requests
         // (grab, ungrab, inject) are served meanwhile, so on_connect can call them
-        let mut gated = true;
-        let mut gate_rx = gate_rx;
-        let gate_timeout = tokio::time::sleep(timeouts.on_connect);
-        tokio::pin!(gate_timeout);
+        let mut held = true;
+        let mut holds_started = 1;
+        let hold_timeout = tokio::time::sleep(timeouts.on_connect);
+        tokio::pin!(hold_timeout);
+        // what was read just before the task noticed that it has to hold events back
+        let mut read_early: Option<io::Result<Vec<EvdevInputEvent>>> = None;
         let mut queued_inject: Vec<(Vec<EvdevInputEvent>, crate::hops::Hop, crate::testing::Token)> = Vec::new();
 
         let mut waiting_idle = mode == GrabMode::WhenIdle && !grabbed;
@@ -674,32 +701,53 @@ pub fn spawn_device_task(
                 let step = tokio::select! {
                     biased;
                     _ = stop_rx.wait_for(|s| s.is_some()) => Step::Stop,
-                    _ = &mut gate_rx, if gated => Step::GateOpen(false),
-                    _ = &mut gate_timeout, if gated => Step::GateOpen(true),
+                    Ok(()) = holds_rx.changed() => Step::HoldsChanged,
+                    _ = &mut hold_timeout, if held => Step::HoldTimeout,
                     msg = ctl_rx.recv() => Step::Ctl(msg),
-                    _ = tokio::time::sleep_until(idle_deadline), if waiting_idle && !gated => Step::IdleDeadline,
-                    res = dev.read(), if !gated => Step::Read(res),
+                    _ = tokio::time::sleep_until(idle_deadline), if waiting_idle && !held => Step::IdleDeadline,
+                    res = async {
+                        match read_early.take() {
+                            Some(res) => res,
+                            None => dev.read().await,
+                        }
+                    }, if !held => Step::Read(res),
                 };
-                match step {
-                    Step::GateOpen(timed_out) => {
-                        if timed_out {
-                            crate::logging::warn(format!(
-                                "on_connect for '{}' is taking longer than {} (on_connect_timeout), delivering \
-                                 events anyway",
-                                info.path.display(),
-                                crate::conversions::fmt_ms(timeouts.on_connect)
-                            ));
-                        }
-                        gated = false;
-                        idle_deadline = tokio::time::Instant::now() + timeouts.grab;
-                        for (events, hop, _token) in std::mem::take(&mut queued_inject) {
-                            shared.forward(&mut tracker, events, Some("Device.send()"), hop);
-                        }
+                if matches!(step, Step::Stop) {
+                    break EndReason::Stopped;
+                }
+                // for every step: a hold can start after the select looked for one
+                let holds = *holds_rx.borrow_and_update();
+                let mut timed_out = matches!(step, Step::HoldTimeout);
+                if holds.started != holds_started {
+                    holds_started = holds.started;
+                    held = true;
+                    timed_out = false;
+                    hold_timeout.as_mut().reset(tokio::time::Instant::now() + timeouts.on_connect);
+                }
+                if held && (holds.now == 0 || timed_out) {
+                    if holds.now > 0 {
+                        crate::logging::warn(format!(
+                            "on_connect for '{}' is taking longer than {} (on_connect_timeout), delivering \
+                             events anyway",
+                            info.path.display(),
+                            crate::conversions::fmt_ms(timeouts.on_connect)
+                        ));
                     }
-                    Step::Ctl(Some(DevCtl::Inject(events, hop, token))) if gated => {
+                    held = false;
+                    idle_deadline = tokio::time::Instant::now() + timeouts.grab;
+                    for (events, hop, _token) in std::mem::take(&mut queued_inject) {
+                        shared.forward(&mut tracker, events, Some("Device.send()"), hop);
+                    }
+                }
+                match step {
+                    Step::HoldsChanged | Step::HoldTimeout => {}
+                    Step::Ctl(Some(DevCtl::Inject(events, hop, token))) if held => {
                         queued_inject.push((events, hop, token))
                     }
-                    Step::Stop | Step::Ctl(None) => break EndReason::Stopped,
+                    Step::Read(res) if held => read_early = Some(res),
+                    Step::IdleDeadline if held => {}
+                    Step::Stop => unreachable!("handled above"),
+                    Step::Ctl(None) => break EndReason::Stopped,
                     Step::Ctl(Some(DevCtl::Grab { immediately, reply })) => {
                         if grabbed {
                             reply.send(&info, Ok(()));
@@ -802,7 +850,7 @@ pub fn spawn_device_task(
         }
     });
 
-    DeviceTask { stop: stop_tx, gate: Some(gate_tx) }
+    (DeviceTask { stop: stop_tx, holds: holds_tx.clone() }, EventHold(holds_tx))
 }
 
 #[cfg(test)]
@@ -874,7 +922,11 @@ mod tests {
         pressed: Arc<Mutex<Vec<u16>>>,
         grabbed: Arc<AtomicBool>,
         ungrabbed: Arc<AtomicBool>,
+        /// called by the next read() that finds events, before it returns them
+        on_read: Arc<Mutex<Option<OnRead>>>,
     }
+
+    type OnRead = Box<dyn FnOnce() + Send>;
 
     struct FakeDevice {
         state: FakeState,
@@ -895,7 +947,11 @@ mod tests {
         }
         fn read(&mut self) -> futures::future::BoxFuture<'_, io::Result<Vec<EvdevInputEvent>>> {
             Box::pin(async move {
-                match self.rx.recv().await {
+                let events = self.rx.recv().await;
+                if let Some(f) = self.state.on_read.lock().unwrap().take() {
+                    f();
+                }
+                match events {
                     Some(evs) => Ok(evs),
                     None => Err(io::Error::from_raw_os_error(libc::ENODEV)),
                 }
@@ -991,7 +1047,7 @@ mod tests {
             m
         });
         let (end_tx, end_rx) = std::sync::mpsc::channel();
-        let mut task = spawn_device_task(
+        let (task, hold) = spawn_device_task(
             dev,
             shared.clone(),
             grabbed,
@@ -1001,7 +1057,7 @@ mod tests {
                 let _ = end_tx.send(format!("{r:?}"));
             }),
         );
-        task.open_gate();
+        drop(hold);
         Harness { state, tx: Some(tx), out, end_rx, task: Some(task), shared }
     }
 
@@ -1049,6 +1105,23 @@ mod tests {
         assert_eq!(*h.out.lock().unwrap(), vec![(A, 1), (A, 0), (SYN, 0)]);
         assert!(!h.state.ungrabbed.load(Ordering::SeqCst), "nothing to ungrab");
         assert!(!h.shared.connected.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_hold_that_starts_while_the_device_is_read_counts() {
+        let h = start(GrabMode::Immediate, vec![]);
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel();
+        let holds = h.task.as_ref().unwrap().holds.clone();
+        // runs in the task, after it looked for holds
+        *h.state.on_read.lock().unwrap() = Some(Box::new(move || hold_tx.send(EventHold::new(&holds)).unwrap()));
+        h.tx.as_ref().unwrap().send(vec![key(EV_KEY::KEY_A, 1)]).unwrap();
+        let hold = hold_rx.recv_timeout(LIMIT).unwrap();
+        // the task serves this after the event that it has read
+        h.shared.ungrab(None, false).unwrap();
+        assert_eq!(*h.out.lock().unwrap(), vec![]);
+        drop(hold);
+        wait_for(|| h.out.lock().unwrap().len() == 1);
+        assert_eq!(*h.out.lock().unwrap(), vec![(A, 1)]);
     }
 
     #[test]

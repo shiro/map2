@@ -177,6 +177,8 @@ the key as their first optional argument, e.g. as the exit code, and failed.
   subscription of another Window does nothing; it removed one of its own.
 - `Reader.on_connect()` called while a device connects no longer lets the callback that it replaced run after the
   new one for that device.
+- A device's events are held back while a callback that `Reader.on_connect()` sets runs for it, as documented, also if
+  the device is open already or connects at that moment. They were delivered while the callback was still running.
 - `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new
   `VirtualWriter` is created.
 - `map2.testing`: starting a session forgets the callback errors stored before it, so a later

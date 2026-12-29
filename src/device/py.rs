@@ -464,8 +464,8 @@ impl DevicePy {
                 crate::logging::warn(format!("failed to start a device thread: {err}"));
             }
         });
-        let mut task = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, timeouts, on_end);
-        task.open_gate();
+        let (task, hold) = reading::spawn_device_task(dev, shared.clone(), grabbed, mode, timeouts, on_end);
+        drop(hold); // no on_connect to wait for
         lock(&STANDALONE).push((shared, task, device.clone_ref(py).into_any()));
         Ok(device)
     }
