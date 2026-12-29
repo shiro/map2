@@ -17,7 +17,8 @@ import map2
 from map2 import testing as t
 from waiting import Waits, eventually
 
-BIG = 30_000  # timeouts passed to the calls (ms)
+# timeouts passed to the calls (ms); above Calls.LONGEST, or a call that waits after all gives up before it is noticed
+BIG = 120_000
 
 RETURNS_NONE = {
     "m.release_all", "m.reset", "m2.release_all", "m2.reset", "self.reset", "self.release_all", "w2.release_all",
