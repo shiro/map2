@@ -8,6 +8,7 @@ a node panicked.
 import functools
 import os
 import pathlib
+import signal
 import tempfile
 
 import pytest
@@ -19,6 +20,10 @@ from waiting import HOUR, LIMIT
 # The tests, and the scripts they start, must not find the desktop they run on.
 for name in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_TYPE"):
     os.environ.pop(name, None)
+
+
+# A shell starts background jobs with Ctrl+C ignored, and Python leaves it like that. Several tests send it.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 # On a busy machine more than the default 5 s can pass before everything is processed.
@@ -65,8 +70,9 @@ def session(request):
     try:
         yield s
     finally:
-        # a test (or docs example) may have turned the trace on
+        # a test (or docs example) may have turned the trace on or set an error handler
         map2.trace(False)
+        map2.on_error(None)
         if getattr(request.node, "_map2_call_failed", False):
             # the test already failed (or xfailed): don't pile a teardown error on top
             s.__exit__(AssertionError, None, None)
