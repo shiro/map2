@@ -113,7 +113,16 @@ def test_held_letter_repeats_extend_the_buffer(io):
     x = io(map2.TextMapper())
     x.nodes[0].map("aab", "x")
     x("+a =a =a -a")  # holding 'a' types "aaa" on screen
+    assert x.nodes[0].state().buffer == "aaa"
     assert x("+b") == f"+b -b {bs(3)} x"
+
+
+def test_modifiers_are_not_text(io):
+    x = io(map2.TextMapper())
+    x.nodes[0].map("aBc", "x")
+    # pressing, holding and releasing shift within the text keeps the buffer
+    assert x("a +left_shift =left_shift b -left_shift +c") == f"a +leftshift =leftshift b -leftshift +c -c {bs(3)} x"
+    assert x("-c") == ""
 
 
 def test_virtual_key_repeats_are_not_text(io):
@@ -233,6 +242,19 @@ def test_ungrabbed_keyboard_follows_its_light(kbd):
     type_ = hotstrings(kbd, grab=False)
     type_([CAPS_LIGHT_ON])  # e.g. toggled on another keyboard
     assert type_("b t w") == "BTW"
+
+
+@pytest.mark.parametrize("light, shown", [(None, "BTW"), (CAPS_LIGHT_OFF, "btw")])
+def test_caps_lock_press_on_another_keyboard(kbd, light, shown):
+    # an ungrabbed keyboard's press counts unless the keyboard has a light, which is right on its own
+    other = t.add_device("Other Keyboard")
+    if light:
+        other.write([light])
+    _reader = map2.Reader(filter=other.path, grab=False)
+    type_ = hotstrings(kbd)
+    other.write("capslock")
+    t.settle()
+    assert type_("b t w") == shown
 
 
 def test_caps_lock_key_disabled_in_the_layout_options(kbd):

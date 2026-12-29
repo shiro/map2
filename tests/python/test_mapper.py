@@ -104,6 +104,15 @@ def test_callback_names_ignore_a_remapped_modifier(io):
     assert seen == ["a", "a"]
 
 
+@pytest.mark.parametrize("key, name", [("a", "a"), ("+left_shift a", "A"), ("tab", "tab"), ("enter", "enter"), ("space", "space"), ("f1", "f1")])
+def test_callback_key_names(io, key, name):
+    x = io(map2.Mapper())
+    seen = []
+    x.nodes[0].map_fallback(lambda key, state: seen.append(key) if state == "down" else None)
+    x(key)
+    assert seen[-1] == name
+
+
 def test_added_modifiers_end_with_the_next_key(io):
     x = io(map2.Mapper())
     m = x.nodes[0]

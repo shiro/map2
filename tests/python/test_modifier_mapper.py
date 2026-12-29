@@ -396,6 +396,18 @@ def test_hold_after(io):
     assert x("a") == "a"
 
 
+def test_hold_after_counts_from_the_last_press(io):
+    x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=200))
+    x.nodes[0].map_click("{esc}")
+    x("+capslock", advance=150)
+    assert x("-capslock") == "esc"
+    # the first press's 200 ms end now, the second press's in another 150 ms
+    assert x("+capslock", advance=50) == ""
+    assert x(advance=149) == ""
+    assert x(advance=1) == "+leftctrl"
+    assert x("-capslock") == "-leftctrl"
+
+
 def test_hold_after_does_nothing_after_a_mapped_key(io):
     x = io(map2.ModifierMapper("capslock", hold="left_ctrl", hold_after=200))
     x.nodes[0].map("h", "{left}")

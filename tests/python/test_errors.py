@@ -141,6 +141,10 @@ def test_writer_rejects_unknown_capability_key():
 def test_writer_capability_errors():
     with pytest.raises(ValueError, match="NOPE"):
         map2.Writer(capabilities={"abs": {"NOPE": True}})
+    with pytest.raises(ValueError, match="ABS_X.*min must not be greater than max"):
+        map2.Writer(capabilities={"abs": {"ABS_X": {"min": 1, "max": 0}}})
+    with pytest.raises(ValueError, match="ABS_MT_SLOT.*at most 99"):
+        map2.Writer(capabilities={"abs": {"ABS_MT_SLOT": {"min": 0, "max": 100}}})
     with pytest.raises(TypeError, match="only one of"):
         map2.Writer(capabilities={"keys": True}, clone_from="/dev/input/event0")
 
