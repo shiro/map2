@@ -414,6 +414,11 @@ fn module(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
         .map(|m| m.bind(py))
 }
 
+/// Loads the helper module. Without it, the first coroutine does.
+pub fn load(py: Python) -> PyResult<()> {
+    module(py).map(drop)
+}
+
 /// Marks the loop thread and its executor threads as map2 threads (see [`crate::user_code`]): map2 calls made there
 /// never wait.
 #[pyfunction]

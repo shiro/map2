@@ -50,3 +50,27 @@ def test_script_exits_cleanly(script, end):
     )
     assert proc.returncode == (3 if end == "sys_exit_3" else 0), (proc.returncode, proc.stderr)
     assert proc.stderr == "", proc.stderr
+
+
+@pytest.mark.parametrize("callback", ["cb", "Callable()"])
+def test_first_async_callback_after_the_main_thread_ended(callback):
+    """Other threads can keep a script running. Importing asyncio fails by then, so map() does it."""
+    code = """
+import threading, map2
+m = map2.Mapper()
+called = threading.Event()
+async def cb():
+    print("called", flush=True)
+    called.set()
+class Callable:
+    async def __call__(self):
+        await cb()
+m.map("a down", CALLBACK)
+def later():
+    threading.main_thread().join()
+    m.send("a")
+    called.wait(20)
+threading.Thread(target=later).start()
+""".replace("CALLBACK", callback)
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=LIMIT)
+    assert (proc.stdout, proc.stderr) == ("called\n", ""), proc

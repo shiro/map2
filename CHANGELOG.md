@@ -157,6 +157,9 @@ the click.
   does the end of the script, for as long as the other one may take. With `mapper.map("esc", lambda:
   map2.shutdown())`, a script that ended at that moment cut off its `on_shutdown` hooks and the release of held keys.
 - A panic in an `on_shutdown` hook no longer keeps every later shutdown from closing anything.
+- The first `async def` callback of a script works after the main thread has ended, while other threads keep the
+  script running. It failed with `can't register atexit after shutdown`. It also no longer delays the first key by
+  the time that importing asyncio takes.
 
 ## [3.0.0] - 2026-12-25
 

@@ -124,6 +124,12 @@ impl Callback {
             }
             nargs = if varargs { 2 } else { count.min(2) as u8 };
         }
+        let is_async = |f: &Bound<PyAny>| inspect.call_method1("iscoroutinefunction", (f,))?.is_truthy();
+        // the second one for objects with `async def __call__`
+        if is_async(obj)? || is_async(&obj.getattr("__call__")?)? {
+            // now rather than at the first key: importing asyncio takes a while, and fails once the main thread ended
+            super::async_loop::load(py)?;
+        }
         Ok(Arc::new(Self { obj: obj.clone().unbind(), nargs, wants_ctx }))
     }
 }
