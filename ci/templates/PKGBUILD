@@ -1,25 +1,27 @@
 # Maintainer: shiro <shiro@usagi.io>
 
 pkgname=python-map2
-pkgver=
+pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Linux input remapping library"
 url="https://github.com/shiro/map2"
 arch=('x86_64' 'i686')
 license=('MIT')
-# the wheels are abi3 (any CPython >= 3.10) and bundle libxkbcommon/libudev (auditwheel)
-depends=('python')
+# the wheels work with any CPython >= 3.10 (abi3) and bundle the libraries they need
+depends=('python' 'xkeyboard-config')
 makedepends=('python-installer')
-_wheel_x86_64="map2-$pkgver-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
-_wheel_i686="map2-$pkgver-cp310-abi3-manylinux_2_17_i686.manylinux2014_i686.whl"
-source_x86_64=("https://github.com/shiro/map2/releases/download/$pkgver/$_wheel_x86_64")
-source_i686=("https://github.com/shiro/map2/releases/download/$pkgver/$_wheel_i686")
+_wheel_x86_64="@WHEEL_x86_64@"
+_wheel_i686="@WHEEL_i686@"
+source_x86_64=("$url/releases/download/$pkgver/$_wheel_x86_64")
+source_i686=("$url/releases/download/$pkgver/$_wheel_i686")
 noextract=("$_wheel_x86_64" "$_wheel_i686")
-sha256sums_x86_64=('')
-sha256sums_i686=('')
-
+sha256sums_x86_64=('@SHA256_x86_64@')
+sha256sums_i686=('@SHA256_i686@')
 
 package() {
   cd "$srcdir"
-  python -m installer --destdir="$pkgdir" *.whl
+  local wheel="_wheel_$CARCH"
+  python -m installer --destdir="$pkgdir" "${!wheel}"
+  install -Dm644 "$pkgdir"/usr/lib/python*/site-packages/map2-"$pkgver".dist-info/licenses/LICENSE \
+    -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

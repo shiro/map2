@@ -21,7 +21,7 @@ jobs:
     name: Lint (fmt, clippy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Install system dependencies
@@ -38,13 +38,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # oldest supported, the one the wheels are built with, newest
-        python: [ '3.10', '3.12', '3.13' ]
+        python: [ '3.10', '3.12', '3.13', '3.14', '3.15' ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install system dependencies
@@ -73,10 +72,10 @@ jobs:
     name: uinput smoke tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install system dependencies
@@ -100,35 +99,38 @@ jobs:
 
   wheels:
     name: Build wheels (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        target: [ x86_64, x86, aarch64 ]
+        include:
+          - { target: x86_64, runner: ubuntu-latest, platform: linux/amd64 }
+          # the seccomp filter of Docker on ubuntu-26.04 breaks networking in 32-bit containers
+          - { target: x86, runner: ubuntu-latest, platform: linux/386, docker: --security-opt seccomp=unconfined }
+          - { target: aarch64, runner: ubuntu-24.04-arm, platform: linux/arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist --find-interpreter
+          # one abi3 wheel for every CPython >= 3.10
+          args: --release --out dist -i python3.10
           sccache: 'true'
-          manylinux: auto
-          before-script-linux: "./ci/prepare-ci-container.sh"
+          manylinux: '2_34'
+          docker-options: ${{ matrix.docker }}
+          before-script-linux: ./ci/prepare-ci-container.sh
+      # a wheel can build and still fail to import, e.g. if a library in the container is too old
       - name: Install and import the wheel
-        if: matrix.target == 'x86_64'
         run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --no-index --find-links dist map2
-          cd "$RUNNER_TEMP"
-          venv/bin/python -m map2 --version
-          venv/bin/python -c "import map2.testing"
+          docker run --rm --platform ${{ matrix.platform }} ${{ matrix.docker }} -v "$PWD/dist:/dist:ro" \
+            python:3.12-slim sh -c '
+              pip install -q --root-user-action ignore --no-index --find-links /dist map2 &&
+              python -m map2 --version && python -c "import map2.testing"'
       - name: Upload wheels
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.target }}
           path: dist
@@ -137,7 +139,7 @@ jobs:
     name: Build sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Build sdist
@@ -145,89 +147,159 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - name: Build and import a wheel from it
+        run: |
+          ./ci/prepare-ci-test.sh
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.tar.gz
+          cd "$RUNNER_TEMP" && venv/bin/python -m map2 --version
       - name: Upload sdist
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          # matches the wheels-* pattern of the deploy job, so PyPI gets it too
+          # matches the wheels-* pattern of the release jobs, so PyPI gets it too
           name: wheels-sdist
           path: dist
 
-  changelog:
-    name: Changelog
-    runs-on: ubuntu-latest
-    outputs:
-      changes: ${{ steps.changelog.outputs.changes }}
+  deb:
+    name: Debian package (${{ matrix.target }})
+    needs: [ wheels ]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64, runner: ubuntu-latest }
+          - { target: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
-      - name: Get changelog version
-        id: changelog_version
-        run: |
-          if [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=Unreleased" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Get changelog entry
-        id: changelog
-        uses: mindsers/changelog-reader-action@v2
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          validation_level: error
-          version: ${{ steps.changelog_version.outputs.version }}
-          path: ./CHANGELOG.md
+          name: wheels-${{ matrix.target }}
+          path: wheels
+      - name: Build
+        run: ./ci/build-deb.sh wheels/*.whl dist/deb
+      - name: Install and import
+        run: |
+          for image in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04; do
+            echo "::group::$image"
+            docker run --rm -v "$PWD/dist/deb:/deb:ro" "$image" sh -ec '
+              apt-get update -q && apt-get install -qy /deb/*.deb
+              python3 -m map2 --version
+              python3 -c "import map2.testing, map2; map2.Mapper().map(\"^a\", \"b\")"'
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-${{ matrix.target }}
+          path: dist/deb
 
-  deploy:
-    name: Deploy package
+  aur:
+    name: AUR package
+    needs: [ wheels ]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [ lint, test, uinput, wheels, sdist, changelog ]
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-x86*
+          merge-multiple: true
+          path: wheels
+      - name: Generate PKGBUILD
+        run: ./ci/generate-pkgbuild.py "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+      - name: Build, install and import
+        run: |
+          mkdir package && cp dist/aur/PKGBUILD wheels/*_x86_64.whl package/
+          docker run --rm -v "$PWD:/map2:ro" archlinux:latest /map2/ci/test-pkgbuild.sh /map2/package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkgbuild
+          path: dist/aur/PKGBUILD
+
+  nix:
+    name: Nix flake
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      # builds the package and tests the NixOS module in a VM
+      - run: nix flake check -L
+
+  release-notes:
+    name: Release notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # on a tag, also checks that it matches the version in Cargo.toml
+      - run: ./ci/release-notes.py ${{ github.ref_type == 'tag' && '"$GITHUB_REF_NAME"' || '' }}
+
+  credentials:
+    name: Release credentials
+    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./ci/check-credentials.sh
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+
+  release-pypi:
+    name: Release on PyPI
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [ lint, test, uinput, wheels, sdist, deb, aur, nix, release-notes, credentials ]
+    steps:
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - name: Upload binaries to release
-        uses: svenstaro/upload-release-action@v2
+      - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: dist/*.whl
-          tag: ${{ github.ref }}
-          overwrite: true
-          file_glob: true
-          body: ${{ needs.changelog.outputs.changes }}
-      - name: Publish to PyPI
-        uses: PyO3/maturin-action@v1
-        env:
-          MATURIN_PYPI_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        with:
-          command: upload
-          args: --non-interactive --skip-existing dist/*
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          # so that the job can be run again
+          skip-existing: true
+          # needs trusted publishing
+          attestations: false
 
-  deploy-package-aur:
-    name: Deploy package AUR
+  release-github:
+    name: Release on GitHub
     runs-on: ubuntu-latest
-    if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [ deploy ]
+    needs: [ release-pypi ]
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          pattern: wheels-*
+          pattern: '{wheels,deb}-*'
           merge-multiple: true
-          path: wheels
-      - name: Generate PKGBUILD
+          path: dist
+      - name: Create the release
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: ./ci/generate-pkgbuild.py
-      - name: Publish to AUR
-        uses: KSXGitHub/github-actions-deploy-aur@v2.5.0
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./ci/release-notes.py "$GITHUB_REF_NAME" > notes.md
+          # publishes once all files are uploaded; fails if the release exists, since the AUR has checksums of its files
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+
+  release-aur:
+    name: Release on the AUR
+    runs-on: ubuntu-latest
+    # the package downloads the wheels from the GitHub release
+    needs: [ release-github ]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkgbuild
+          path: aur
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
         with:
           pkgname: python-map2
-          pkgbuild: ./dist/aur/PKGBUILD
+          pkgbuild: ./aur/PKGBUILD
           commit_username: ${{ secrets.AUR_USERNAME }}
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           commit_message: ${{ github.ref_name }}
-          force_push: 'true'
