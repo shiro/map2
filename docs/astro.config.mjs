@@ -1,6 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import catppuccin from '@catppuccin/starlight';
 import starlightVersions from 'starlight-versions';
 
 /**
@@ -59,13 +60,18 @@ export default defineConfig({
 		starlight({
 			title: 'map2',
 			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
-			logo: { src: './src/assets/logo.svg' },
+			logo: { light: './src/assets/logo.svg', dark: './src/assets/logo-dark.svg' },
+			expressiveCode: { themes: ['catppuccin-macchiato', 'catppuccin-latte'] },
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/shiro/map2' },
 				{ icon: 'discord', label: 'Discord', href: 'https://discord.gg/brKgH43XQN' },
 			],
 			editLink: { baseUrl: 'https://github.com/shiro/map2/edit/master/docs/' },
 			plugins: [
+				catppuccin({
+					dark: { flavor: 'macchiato', accent: 'mauve' },
+					light: { flavor: 'latte', accent: 'mauve' },
+				}),
 				starlightVersions({
 					current: { label: 'v3.x (latest)' },
 					// newest first, see "Versions" in docs/README.md

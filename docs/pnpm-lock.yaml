@@ -11,6 +11,9 @@ importers:
       '@astrojs/starlight':
         specifier: ^0.43.1
         version: 0.43.1(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1))
+      '@catppuccin/starlight':
+        specifier: ^2.1.0
+        version: 2.1.0(@astrojs/starlight@0.43.1(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1)))(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1))
       astro:
         specifier: ^7.3.6
         version: 7.4.12(@types/node@26.6.6)(yaml@2.9.1)
@@ -267,6 +270,12 @@ packages:
   '@capsizecss/unpack@4.0.1':
     resolution: {integrity: sha512-CuNiSqg7+e1cO/GjffyMOm5Tt2jUF9CWHHnvQ/UkqvtkGfHdgwEC0wpmq7fkN3gxwpRnrAN0WzO3vREKmNolMQ==}
     engines: {node: '>=18'}
+
+  '@catppuccin/starlight@2.1.0':
+    resolution: {integrity: sha512-S5zr0WMHUZgsKzoAebj48DAT5r96jRgJSNftNEIoSi9Nk9KatxP5IUntYqmX5B2L5PGfvKO/oEjINuLLaiRn0g==}
+    peerDependencies:
+      '@astrojs/starlight': '>=0.38'
+      astro: ^6.0.0 || ^7.0.0
 
   '@clack/core@1.6.0':
     resolution: {integrity: sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA==}
@@ -1969,6 +1978,11 @@ snapshots:
   '@capsizecss/unpack@4.0.1':
     dependencies:
       fontkitten: 1.0.3
+
+  '@catppuccin/starlight@2.1.0(@astrojs/starlight@0.43.1(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1)))(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1))':
+    dependencies:
+      '@astrojs/starlight': 0.43.1(astro@7.4.12(@types/node@26.6.6)(yaml@2.9.1))
+      astro: 7.4.12(@types/node@26.6.6)(yaml@2.9.1)
 
   '@clack/core@1.6.0':
     dependencies:
