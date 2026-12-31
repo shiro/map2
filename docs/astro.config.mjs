@@ -58,7 +58,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'map2',
-			description: 'Linux input remapping: remap keyboards, mice, gamepads and more with Python scripts.',
+			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
 			logo: { src: './src/assets/logo.svg' },
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/shiro/map2' },

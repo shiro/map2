@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "map2"
-description = "Linux input remapping library: remap keys, buttons and mouse/gamepad input with Python scripts"
+description = "Remap keyboards, mice, gamepads and other input devices on Linux"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
@@ -21,6 +21,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
     "Topic :: Desktop Environment",
     "Topic :: System :: Hardware",

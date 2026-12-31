@@ -9,7 +9,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 map2 runs on Linux and needs Python 3.10 or newer. It reads events from the kernel's input devices
 (`/dev/input/event*`) and writes to a virtual device it creates through `/dev/uinput`, so it works
-under X11, Wayland and on the console alike.
+under X11, Wayland and on the console.
 
 <Steps>
 
@@ -17,32 +17,64 @@ under X11, Wayland and on the console alike.
 
    <Tabs syncKey="install">
    <TabItem label="pip">
+   Works on every [supported system](#supported-systems):
    ```bash
+   python3 -m venv .env
+   source .env/bin/activate
    pip install map2
    ```
-   Many distributions only allow this in a virtual environment (`python -m venv .env`, then
-   `source .env/bin/activate`). Wheels contain the compiled Rust core, no Rust toolchain needed.
    </TabItem>
-   <TabItem label="AUR">
-   On Arch Linux and derivatives, install the `python-map2` package from the AUR with your AUR
-   helper:
+   <TabItem label="uv">
+   [uv](https://docs.astral.sh/uv/) downloads map2, and Python if needed, when you run a script:
+   ```bash
+   uv run --with map2 script.py
+   ```
+   </TabItem>
+   <TabItem label="Debian, Ubuntu">
+   Download the `.deb` file from the [latest release](https://github.com/shiro/map2/releases/latest)
+   (`amd64` for most PCs, `arm64` for ARM) and install it:
+   ```bash
+   sudo apt install ./python3-map2_*.deb
+   ```
+   The package lets the `input` group use `/dev/uinput`. In step 2 you only need the `usermod` command.
+   </TabItem>
+   <TabItem label="Arch Linux">
+   Install [python-map2](https://aur.archlinux.org/packages/python-map2) from the AUR:
    ```bash
    yay -S python-map2
    ```
    </TabItem>
-   <TabItem label="From source">
-   You need Rust (`cargo`) and Python installed.
+   <TabItem label="Fedora, openSUSE">
    ```bash
-   git clone https://github.com/shiro/map2.git
+   sudo dnf install python3-pip   # openSUSE: sudo zypper install python3-pip
+   python3 -m venv .env
+   source .env/bin/activate
+   pip install map2
+   ```
+   </TabItem>
+   <TabItem label="Nix">
+   Run a script without installing anything:
+   ```bash
+   nix shell github:shiro/map2 -c python script.py
+   ```
+   On NixOS, you can use the [module](#nixos).
+   </TabItem>
+   <TabItem label="From source">
+   You need [Rust](https://rustup.rs/), Python, `pkg-config` and the development packages of
+   libxkbcommon, libevdev and libudev.
+   ```bash
+   git clone --recurse-submodules https://github.com/shiro/map2.git
    cd map2
-   python -m venv .env
+   python3 -m venv .env
    source .env/bin/activate
    pip install maturin
-   maturin develop
+   maturin develop --release
    ```
-   Scripts run from this shell (with the virtual environment active) use the version you built.
    </TabItem>
    </Tabs>
+
+   With a virtual environment (`.env`), run `source .env/bin/activate` in each new terminal before you
+   start a script.
 
 2. Give your user access to the input devices.
 
@@ -65,12 +97,14 @@ under X11, Wayland and on the console alike.
    :::
 
    Running scripts with `sudo -E python script.py` also works, but gives the script full root
-   access. Only do that for code you wrote or read.
+   access, so only do that for code you trust.
 
 3. Check that map2 can see your devices.
 
    ```bash
-   python -m map2 devices
+   python3 -m map2 devices
+   # with uv:  uv run --with map2 python -m map2 devices
+   # with Nix: nix run github:shiro/map2 -- devices
    ```
 
    You should see a table of your input devices. Listing doesn't open them, so it works without
@@ -121,6 +155,51 @@ reader = map2.Reader(filter=my_keyboard)
 
 All filter forms (dicts, callables, lists) are described in
 [Choosing devices](/map2/guides/devices/#filter).
+
+## Supported systems
+
+map2 needs Linux with Python 3.10 or newer and glibc 2.34 or newer, on x86_64, 32-bit x86 or ARM64.
+
+| System | Versions | Install with |
+| --- | --- | --- |
+| Debian, Raspberry Pi OS (64-bit) | 12 and newer | `.deb`, pip or uv |
+| Ubuntu, Linux Mint | 22.04 and newer, Mint 21 and newer | `.deb`, pip or uv |
+| Arch Linux | current | AUR, pip or uv |
+| Fedora | all supported releases | pip or uv |
+| openSUSE | Tumbleweed, Leap 16 | pip or uv |
+| RHEL, Rocky Linux, AlmaLinux | 9 and newer | pip (on version 9 with `python3.12`) or uv |
+| NixOS | unstable | flake |
+
+Alpine and other systems that use musl don't work with the packages on PyPI. macOS and Windows aren't
+supported.
+
+## NixOS
+
+Add the flake to your system configuration. The module sets up the permissions, so you can skip step 2:
+
+```nix title="flake.nix"
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.map2.url = "github:shiro/map2";
+
+  outputs = { nixpkgs, map2, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        map2.nixosModules.default
+        {
+          services.map2.enable = true;
+          services.map2.users = [ "alice" ];
+          services.map2.scripts.remap = ./remap.py; # starts when you log in
+        }
+      ];
+    };
+  };
+}
+```
+
+To use map2 in your own Python environment, write `pkgs.python3.withPackages (ps: [ ps.map2 ])`. Outside
+of NixOS, add `overlays.default` of the flake to nixpkgs first.
 
 ## Next steps
 

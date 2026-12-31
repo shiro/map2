@@ -32,14 +32,13 @@ Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgr
 
 ## Install
 
-Install it with `pip`:
-
 ```bash
 pip install map2   # Python 3.10 or newer
 ```
 
-For permissions and other ways to install, see
-[Installation](https://shiro.github.io/map2/getting-started/installation/), then write
+There are also packages for Arch Linux (AUR), Debian, Ubuntu and Nix.
+[Installation](https://shiro.github.io/map2/getting-started/installation/) covers those and the
+permissions map2 needs. After that, write
 [your first script](https://shiro.github.io/map2/getting-started/first-script/).
 
 ## Example
