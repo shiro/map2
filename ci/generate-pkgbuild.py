@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes dist/aur/PKGBUILD for the wheels in ./wheels.
 
-usage: generate-pkgbuild.py VERSION
+usage: generate-pkgbuild.py VERSION [PKGREL]
 """
 
 import hashlib
@@ -21,11 +21,11 @@ def find_wheel(version, arch):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: generate-pkgbuild.py VERSION")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: generate-pkgbuild.py VERSION [PKGREL]")
     version = sys.argv[1]
-    values = {"@VERSION@": version}
-    for arch in ("x86_64", "i686"):
+    values = {"@VERSION@": version, "@PKGREL@": sys.argv[2] if len(sys.argv) == 3 else "1"}
+    for arch in ("x86_64", "i686", "aarch64"):
         wheel = find_wheel(version, arch)
         values[f"@WHEEL_{arch}@"] = wheel.name
         values[f"@SHA256_{arch}@"] = hashlib.sha256(wheel.read_bytes()).hexdigest()

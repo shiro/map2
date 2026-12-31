@@ -2,21 +2,24 @@
 
 pkgname=python-map2
 pkgver=@VERSION@
-pkgrel=1
+pkgrel=@PKGREL@
 pkgdesc="Linux input remapping library"
 url="https://github.com/shiro/map2"
-arch=('x86_64' 'i686')
+arch=('x86_64' 'i686' 'aarch64')
 license=('MIT')
 # the wheels work with any CPython >= 3.10 (abi3) and bundle the libraries they need
 depends=('python' 'xkeyboard-config')
 makedepends=('python-installer')
 _wheel_x86_64="@WHEEL_x86_64@"
 _wheel_i686="@WHEEL_i686@"
+_wheel_aarch64="@WHEEL_aarch64@"
 source_x86_64=("$url/releases/download/$pkgver/$_wheel_x86_64")
 source_i686=("$url/releases/download/$pkgver/$_wheel_i686")
-noextract=("$_wheel_x86_64" "$_wheel_i686")
+source_aarch64=("$url/releases/download/$pkgver/$_wheel_aarch64")
+noextract=("$_wheel_x86_64" "$_wheel_i686" "$_wheel_aarch64")
 sha256sums_x86_64=('@SHA256_x86_64@')
 sha256sums_i686=('@SHA256_i686@')
+sha256sums_aarch64=('@SHA256_aarch64@')
 
 package() {
   cd "$srcdir"

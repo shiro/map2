@@ -1,0 +1,69 @@
+# Publishes a new revision (pkgrel) of the AUR package for the latest release, with the current ci/templates/PKGBUILD.
+# For fixes to the packaging that need no new version of map2, or if the AUR job of a release failed:
+#
+#   gh workflow run AUR.yml                    # publish
+#   gh workflow run AUR.yml -f publish=false   # only build and test the package
+
+name: AUR
+
+run-name: AUR revision${{ !inputs.publish && ' (test)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the package after testing it
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+
+jobs:
+  package:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Generate PKGBUILD
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the latest release is never a release candidate
+          version=$(gh release view --json tagName --jq .tagName)
+          gh release download "$version" --pattern '*.whl' --dir wheels
+          ./ci/aur-revision.sh "$version" ${{ !inputs.publish && '--allow-unchanged' || '' }}
+      # downloads the wheel from the release, like a user
+      - name: Build, install and import
+        run: docker run --rm -v "$PWD:/map2:ro" archlinux:latest /map2/ci/test-pkgbuild.sh /map2/dist/aur
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkgbuild
+          path: dist/aur/PKGBUILD
+
+  publish:
+    name: Publish
+    needs: [ package ]
+    if: inputs.publish && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkgbuild
+          path: aur
+      - name: Read the version
+        id: version
+        run: |
+          . aur/PKGBUILD
+          echo "version=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: python-map2
+          pkgbuild: ./aur/PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: ${{ steps.version.outputs.version }}

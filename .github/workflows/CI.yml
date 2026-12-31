@@ -129,6 +129,16 @@ jobs:
             python:3.12-slim sh -c '
               pip install -q --root-user-action ignore --no-index --find-links /dist map2 &&
               python -m map2 --version && python -c "import map2.testing"'
+      - name: Test the wheel
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} ${{ matrix.docker }} -v "$PWD:/src:ro" \
+            python:3.12-slim sh -ec '
+              apt-get update -q >/dev/null && apt-get install -qy xkb-data >/dev/null
+              pip install -q --root-user-action ignore pytest pytest-timeout /src/dist/*.whl
+              cp -r /src /map2 && cd /map2
+              # test the installed package, not the sources
+              rm -rf python/map2
+              python -m pytest -q -m "not uinput" --timeout 300 tests/python'
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -201,7 +211,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: wheels-x86*
+          pattern: wheels-*
           merge-multiple: true
           path: wheels
       - name: Generate PKGBUILD
@@ -216,13 +226,20 @@ jobs:
           path: dist/aur/PKGBUILD
 
   nix:
-    name: Nix flake
-    runs-on: ubuntu-latest
+    name: Nix flake (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # also tests the NixOS module in a VM
+          - { target: x86_64, runner: ubuntu-latest, command: flake check }
+          # the ARM runners can't run VMs
+          - { target: aarch64, runner: ubuntu-24.04-arm, command: 'build --no-link .#map2 .#default' }
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      # builds the package and tests the NixOS module in a VM
-      - run: nix flake check -L
+      - run: nix ${{ matrix.command }} -L
 
   release-notes:
     name: Release notes

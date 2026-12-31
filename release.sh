@@ -7,6 +7,8 @@
 #
 # A release candidate (e.g. 3.0.0rc1) uses the notes of 3.0.0, is marked as a prerelease and doesn't go to the AUR.
 #
+# To fix only the AUR package, change ci/templates/PKGBUILD, push it and run: gh workflow run AUR.yml
+#
 # Run CI by hand on the commit first, which also checks the credentials: gh workflow run CI.yml
 # If a release job fails, use "Re-run failed jobs". "Re-run all jobs" builds different files than those on PyPI.
 set -euo pipefail

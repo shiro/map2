@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # usage: ./ci/test-pkgbuild.sh DIR
 #
-# Builds, installs and imports the AUR package, in an Arch Linux container as root. DIR has the PKGBUILD and the wheel;
-# makepkg uses that one instead of downloading it, since the release doesn't exist yet.
+# Builds, installs and imports the AUR package, in an Arch Linux container as root. DIR has the PKGBUILD. If it
+# also has the wheel, makepkg uses that one instead of downloading it: before a release, the download doesn't exist yet.
 set -euo pipefail
 
 pacman -Syu --noconfirm --needed base-devel python python-installer xkeyboard-config >/dev/null
