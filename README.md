@@ -40,8 +40,6 @@ Coming from map2 2.x? See [Upgrading from 2.x](https://shiro.github.io/map2/upgr
 pip install map2   # Python 3.10 or newer
 ```
 
-3.0 is a release candidate: until it is released, use `pip install map2==3.0.0rc1`.
-
 There are also packages for Arch Linux (AUR), Debian, Ubuntu and Nix.
 [Installation](https://shiro.github.io/map2/getting-started/installation/) covers those and the
 permissions map2 needs. After that, write
