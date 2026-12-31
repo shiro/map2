@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import catppuccin from '@catppuccin/starlight';
 import starlightVersions from 'starlight-versions';
+import { apiLists } from './scripts/api-lists.mjs';
 import { generateLogos } from './scripts/logo.mjs';
 
 await generateLogos();
@@ -65,10 +66,12 @@ export default defineConfig({
 		),
 	}),
 	integrations: [
+		apiLists(),
 		starlight({
 			title: 'map2',
 			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
 			logo: { light: './src/assets/generated/logo-light.svg', dark: './src/assets/generated/logo-dark.svg' },
+			customCss: ['./src/styles/api.css'],
 			expressiveCode: {
 				themes: [codeThemes.dark, codeThemes.light],
 				// Styles in the page itself: a stylesheet would be linked in the middle of the page, and code

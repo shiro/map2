@@ -114,7 +114,7 @@ The default timings and limits suit most setups, and you can change all of them.
   sets how close together chord keys must be, and `Reader(grab_timeout=...)` how long a grab waits
   for held keys.
 - **Settings of the whole script** go through
-  [`map2.default()`](/map2/reference/map2/#defaultoptions): the keyboard layout, the loop limits,
+  [`map2.default()`](/map2/reference/map2/#default): the keyboard layout, the loop limits,
   and the callback and shutdown timeouts.
 
 Every duration in map2 is in milliseconds. That goes for options (`timeout=50`), calls that wait

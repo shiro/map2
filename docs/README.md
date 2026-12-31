@@ -35,6 +35,25 @@ use the real API. Use ```` ```py ```` for fragments that can't run on their own.
 
 Internal links must include the base: `/map2/guides/devices/`.
 
+## API reference
+
+The heading of a function or method is only its name, so the sidebar stays readable and links to it
+(`/map2/reference/mapper/#reset`) survive signature changes. Everything else goes below it, in this order:
+
+1. the full signature in a ```` ```py ```` block, matching `python/map2/__init__.pyi`,
+2. what it does,
+3. `**Parameters**`: a list of ``- `name` (`type`, default `value`): description``,
+4. `**Returns**`, unless it returns `None`,
+5. `**Raises**`,
+6. an example.
+
+Parts that don't apply are left out.
+
+`scripts/api-lists.mjs` turns the lists below `**Parameters**`, `**Attributes**` and `**Raises**`, and the
+`- Type:`/`- Default:` lists of options and properties, into styled rows (`src/styles/api.css`). The build fails
+if an entry doesn't have the format above. After changing the script, run `pnpm build --force`, since Astro
+keeps the pages it already rendered.
+
 ## Versions
 
 The docs are versioned per major release with

@@ -30,7 +30,7 @@ map2.Watcher(
 
 Without filters it reports every input device.
 
-Raises:
+**Raises**
 
 - `TypeError`: unknown keyword argument, invalid filter or a non-`str` `name`.
 - `ValueError`: unknown `kind` in a dict filter.
@@ -81,24 +81,45 @@ Whether `close()` was called (or map2 shut down).
 
 ## Methods
 
-### `on_connect(handler)`
+### `on_connect`
 
-Sets the callback `handler(info)` for devices that connect, and calls it right away for devices already
-present. `None` removes it.
+```py
+on_connect(handler: Callable[[DeviceInfo], object] | None) -> None
+```
 
-Raises:
+Sets the callback for devices that connect, and calls it right away for devices already present.
+
+**Parameters**
+
+- `handler` (`Callable[[DeviceInfo], object] | None`): called as `handler(info)` with a
+  [DeviceInfo](/map2/reference/device/#deviceinfo). `None` removes it.
+
+**Raises**
 
 - `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
-### `on_disconnect(handler)`
+### `on_disconnect`
 
-Sets the callback `handler(info)` for devices that disconnect. `None` removes it.
+```py
+on_disconnect(handler: Callable[[DeviceInfo], object] | None) -> None
+```
 
-Raises:
+Sets the callback for devices that disconnect.
+
+**Parameters**
+
+- `handler` (`Callable[[DeviceInfo], object] | None`): called as `handler(info)` with a
+  [DeviceInfo](/map2/reference/device/#deviceinfo). `None` removes it.
+
+**Raises**
 
 - `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
-### `close()`
+### `close`
+
+```py
+close() -> None
+```
 
 Stops watching. Calling it again does nothing.
 

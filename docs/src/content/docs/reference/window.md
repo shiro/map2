@@ -33,7 +33,7 @@ map2.wait()
 map2.Window() -> Window
 ```
 
-Raises:
+**Raises**
 
 - `BackendUnavailable`: unsupported desktop/platform.
 - `TypeError`: any keyword argument (there are none).
@@ -44,7 +44,7 @@ None.
 
 ## Callbacks
 
-Callbacks registered with [`on()`](#onevent-callback) get a `WindowInfo` dict:
+Callbacks registered with [`on()`](#on) get a `WindowInfo` dict:
 
 | Key | Description |
 | --- | --- |
@@ -52,24 +52,38 @@ Callbacks registered with [`on()`](#onevent-callback) get a `WindowInfo` dict:
 | `instance` | The instance name (X11 only, empty on Hyprland and wlroots-based compositors). |
 | `title` | The window title. |
 
-If a callback raises, the error is reported (see [`map2.on_error`](/map2/reference/map2/#on_errorhandler))
+If a callback raises, the error is reported (see [`map2.on_error`](/map2/reference/map2/#on_error))
 and map2 keeps running.
 
 ## Methods
 
-### `on(event, callback)`
+### `on`
 
-Calls `callback(info)` on `"focus"` or `"blur"`, with the [dict described above](#callbacks):
+```py
+on(
+    event: Literal["focus", "blur"],
+    callback: Callable[[WindowInfo], object],
+) -> WindowSubscription
+```
+
+Calls a function when the active window changes:
 
 - `"focus"`: a window got focus, or the title of the focused window changed. A new focus callback is
   also called right away with the current window.
 - `"blur"`: focus moved to no window (e.g. the last window was closed). The callback gets the window that
   lost focus.
 
-Returns a subscription object for [`off()`](#offsubscription) (opaque; its runtime type is
-`WindowSubscription`).
+**Parameters**
 
-Raises:
+- `event` (`Literal["focus", "blur"]`): which change to react to, see above.
+- `callback` (`Callable[[WindowInfo], object]`): called as `callback(info)` with the [dict described
+  above](#callbacks).
+
+**Returns**
+
+A subscription object for [`off()`](#off) (opaque; its runtime type is `WindowSubscription`).
+
+**Raises**
 
 - `ValueError`: unknown `event`.
 - `TypeError`: `callback` is not callable, or is an `async` function.
@@ -86,11 +100,20 @@ def on_blur(info):
 subscription = window.on("blur", on_blur)
 ```
 
-### `off(subscription)`
+### `off`
 
-Removes a subscription returned by `on()`. Does nothing with a subscription of another Window.
+```py
+off(subscription: WindowSubscription) -> None
+```
 
-Raises:
+Removes a subscription, so its callback isn't called any more.
+
+**Parameters**
+
+- `subscription` (`WindowSubscription`): the object returned by [`on()`](#on). A
+  subscription of another Window is ignored.
+
+**Raises**
 
 - `NodeClosed`: the window watcher was closed.
 
@@ -102,7 +125,11 @@ subscription = window.on("focus", lambda info: print(info["title"]))
 window.off(subscription)
 ```
 
-### `close()`
+### `close`
+
+```py
+close() -> None
+```
 
 Stops watching the active window. Calling it again does nothing.
 

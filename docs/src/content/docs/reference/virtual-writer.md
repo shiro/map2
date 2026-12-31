@@ -27,7 +27,7 @@ writer.send("∇⋅∇ψ = ρ")
 map2.VirtualWriter() -> VirtualWriter
 ```
 
-Raises:
+**Raises**
 
 - `BackendUnavailable`: no Wayland compositor, or it lacks `zwp_virtual_keyboard_v1`.
 - `TypeError`: any keyword argument (there are none).
@@ -38,13 +38,21 @@ None.
 
 ## Methods
 
-### `send(val)`
+### `send`
 
-Types `val` through the compositor's virtual-keyboard protocol. `val` is literal text (each character is
-typed), not a key sequence: `"{enter}"` types the braces and the word. It connects again if the compositor
-was restarted.
+```py
+send(val: str) -> None
+```
 
-Raises:
+Types text through the compositor's virtual-keyboard protocol. It connects again if the compositor was
+restarted.
+
+**Parameters**
+
+- `val` (`str`): the text to type. It is literal, not a key sequence: `"{enter}"` types the braces and the
+  word.
+
+**Raises**
 
 - `BackendUnavailable`: the compositor is gone.
 - `Error`: typing failed, also because the connection broke meanwhile. The first part of `val` may have been

@@ -138,7 +138,7 @@ configured logging, `map2.trace()` adds a handler that prints them to stderr; wi
 differently from the actual flow, and lines are written a moment after the event. While the trace is
 off, the only cost is one flag check per event.
 
-In tests, collect the lines with [`capture_trace()`](/map2/reference/testing/#capture_trace-nodesnone).
+In tests, collect the lines with [`capture_trace()`](/map2/reference/testing/#capture_trace).
 
 ## Keys are typed twice
 

@@ -165,7 +165,7 @@ Every event counts the nodes it has passed through:
 
 When an event reaches the limit (64 nodes by default), the node that would handle it drops it and
 reports a [`map2.LoopError`](/map2/reference/errors/#looperror) through the normal error handling
-([`map2.on_error`](/map2/reference/map2/#on_errorhandler) or the log). It is reported once per burst,
+([`map2.on_error`](/map2/reference/map2/#on_error) or the log). It is reported once per burst,
 not for every dropped event, and the message names the key and the last nodes it went through.
 Key releases are never dropped, and neither are `reset()`, `release_all()` or the releases sent when
 a device goes away, so a loop that was cut leaves no key stuck. The nodes keep working.
@@ -191,7 +191,7 @@ A plain forwarding loop doesn't end: every key that comes in goes around until t
 Mouse movement and other events go around such a loop too, and each pass reaches the nodes linked
 after it again. Map keys that enter a loop so they leave it, like `a.nop("5")` above.
 
-Change the limit with [`map2.default(max_hops=...)`](/map2/reference/map2/#defaultoptions); it applies
+Change the limit with [`map2.default(max_hops=...)`](/map2/reference/map2/#default); it applies
 right away:
 
 ```python

@@ -50,7 +50,7 @@ map2.Reader(
 
 All arguments are keyword-only.
 
-Raises:
+**Raises**
 
 - `TypeError`: unknown keyword argument, invalid filter, a non-`str` `name`,
   `grab`/`grab_immediately` not a bool, or a timeout that isn't a number.
@@ -97,7 +97,7 @@ Which devices to read. This is the only way to select devices; see
 - a non-empty list/tuple of the above: a device is used if **any** of them matches.
 
 Unknown dict keys and an empty dict raise `TypeError`. `None` (the default) opens no devices: the
-Reader only emits what you [`send()`](#sendval).
+Reader only emits what you [`send()`](#send).
 
 ```python
 import re
@@ -153,7 +153,7 @@ grab_immediately=True` raises `ValueError`.
 
 How long a grab waits for the keys held on a device to be released. If a key is still down then,
 map2 logs a warning and grabs anyway. Applies to every device of this Reader, also ones that connect
-later, and to [`grab()`](#grab-immediatelyfalse).
+later, and to [`grab()`](#grab-1).
 
 ```python
 import map2
@@ -167,16 +167,16 @@ reader = map2.Reader(filter={"kind": "keyboard"}, grab_timeout=5000)
 - Type: `float` (milliseconds)
 - Default: `2000`
 
-How long a device's events are held back while the [`on_connect`](#on_connecthandler) callback runs.
+How long a device's events are held back while the [`on_connect`](#on_connect) callback runs.
 If it hasn't returned by then, map2 logs a warning and starts delivering the events anyway (the
 callback keeps running).
 
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#defaultoptions) values
+- Default: the [`map2.default()`](/map2/reference/map2/#default) values
 
-XKB keyboard layout used to parse [`send()`](#sendval) sequences.
+XKB keyboard layout used to parse [`send()`](#send) sequences.
 
 ## Properties
 
@@ -202,8 +202,8 @@ The node name (`name=`, or an automatic one).
 
 - Type: `list[DestinationNode]`
 
-The nodes this reader is linked to (a new list; change links with [`link_to`](#link_totarget)/
-[`unlink_to`](#unlink_totarget)).
+The nodes this reader is linked to (a new list; change links with [`link_to`](#link_to)/
+[`unlink_to`](#unlink_to)).
 
 ### `pressed_keys`
 
@@ -223,19 +223,27 @@ print(reader.pressed_keys, reader.is_pressed("left_shift"))
 
 ## Methods
 
-### `on_connect(handler)`
+### `on_connect`
 
-Sets the callback `handler(device)` for devices that connect. It is called right away for devices that
-are already connected. Device events are held back until it returns (at most
-[`on_connect_timeout`](#on_connect_timeout)), so you can link the device first.
-Inside it, `device.grab()`, `device.ungrab()` and `device.send()` work and take effect before the first
-event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you want).
+```py
+on_connect(handler: Callable[[Device], object] | None) -> None
+```
+
+Sets the callback for devices that connect. It is called right away for devices that are already connected.
+Device events are held back until it returns (at most [`on_connect_timeout`](#on_connect_timeout)), so you can
+link the device first. Inside it, `device.grab()`, `device.ungrab()` and `device.send()` work and take effect
+before the first event is delivered (for example `Reader(grab=False)` plus `device.grab()` for the devices you
+want).
+
 Returning `False` (exactly `False`) rejects the device, whether it was already open or connects later:
-it is released, ungrabbed and closed, and `on_disconnect` isn't called for it. `None` removes the
-callback. See
+it is released, ungrabbed and closed, and `on_disconnect` isn't called for it. See
 [per-device routing](/map2/guides/devices/#per-device-routing) for per-device mappings.
 
-Raises:
+**Parameters**
+
+- `handler` (`Callable[[Device], object] | None`): called as `handler(device)`. `None` removes it.
+
+**Raises**
 
 - `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
@@ -258,13 +266,21 @@ keyboards.on_connect(route)
 map2.wait()
 ```
 
-### `on_disconnect(handler)`
+### `on_disconnect`
 
-Sets the callback `handler(device)` for devices that disconnect. Releases for keys held on the device
-have already been sent when it runs. Closing the Reader disconnects its devices too, so it also runs then,
-but not for a device that `on_connect` wasn't called for because of the close. `None` removes it.
+```py
+on_disconnect(handler: Callable[[Device], object] | None) -> None
+```
 
-Raises:
+Sets the callback for devices that disconnect. Releases for keys held on the device have already been sent
+when it runs. Closing the Reader disconnects its devices too, so it also runs then, but not for a device that
+`on_connect` wasn't called for because of the close.
+
+**Parameters**
+
+- `handler` (`Callable[[Device], object] | None`): called as `handler(device)`. `None` removes it.
+
+**Raises**
 
 - `TypeError`: `handler` is neither callable nor `None`, or is an `async` function.
 
@@ -275,28 +291,55 @@ reader = map2.Reader(filter={"kind": "keyboard"})
 reader.on_disconnect(lambda device: print("unplugged:", device.name))
 ```
 
-### `link_to(target)`
+### `link_to`
 
-Links this reader's output to `target` (a mapper or Writer). Links apply to all current and future
-devices.
+```py
+link_to(target: DestinationNode) -> None
+```
 
-Raises:
+Links this reader's output to `target`. Links apply to all current and future devices.
+
+**Parameters**
+
+- `target` (`DestinationNode`): the mapper or [Writer](/map2/reference/writer/) to send events to.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-### `unlink_to(target)`
+### `unlink_to`
 
-Removes the link to `target`; returns whether it existed.
+```py
+unlink_to(target: DestinationNode) -> bool
+```
 
-Raises:
+Removes the link to `target`.
+
+**Parameters**
+
+- `target` (`DestinationNode`): the node to unlink.
+
+**Returns**
+
+`True` if the link existed.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-### `unlink_to_all()`
+### `unlink_to_all`
+
+```py
+unlink_to_all() -> None
+```
 
 Removes all outgoing links.
 
-### `unlink_all()`
+### `unlink_all`
+
+```py
+unlink_all() -> None
+```
 
 Removes all links (same as [`unlink_to_all`](#unlink_to_all)).
 
@@ -312,11 +355,19 @@ print(reader.next)       # [<Mapper ...>]
 reader.unlink_to_all()
 ```
 
-### `insert_after(target)`
+### `insert_after`
 
-Inserts the mapper `target` between this reader and the nodes it is linked to.
+```py
+insert_after(target: AnyMapper) -> None
+```
 
-Raises:
+Inserts a mapper between this reader and the nodes it is linked to.
+
+**Parameters**
+
+- `target` (`AnyMapper`): the mapper to insert.
+
+**Raises**
 
 - `TypeError`: `target` is not a mapper.
 
@@ -332,12 +383,19 @@ mapper = map2.Mapper()
 reader.insert_after(mapper)
 ```
 
-### `send(val)`
+### `send`
 
-Emits a [key sequence](/map2/guides/keys-and-sequences/) on this reader's output, as if a device sent
-it.
+```py
+send(val: str) -> None
+```
 
-Raises:
+Emits a key sequence on this reader's output, as if a device sent it.
+
+**Parameters**
+
+- `val` (`str`): the [key sequence](/map2/guides/keys-and-sequences/) to send.
+
+**Raises**
 
 - `ParseError`: invalid key sequence.
 - `NodeClosed`: the reader was closed.
@@ -352,32 +410,59 @@ map2.link([reader, mapper, map2.Writer()])
 reader.send("{ctrl down}a{ctrl up}")
 ```
 
-### `is_pressed(key)`
+### `is_pressed`
 
-Whether `key` is held on any of the reader's devices.
+```py
+is_pressed(key: str) -> bool
+```
 
-A name without a side (`"ctrl"`) matches either side. Only key names work, not characters such as `"!"`.
+Checks whether a key is held on any of the reader's devices.
 
-Raises:
+**Parameters**
+
+- `key` (`str`): a key name such as `"a"` or `"left_ctrl"`. A name without a side (`"ctrl"`) matches either
+  side. Characters such as `"!"` don't work.
+
+**Returns**
+
+`True` if the key is held.
+
+**Raises**
 
 - `ParseError`: unknown key name.
 - `ValueError`: `key` is not a key or button.
 
-### `grab(*, immediately=False)`
+### `grab`
 
-Grabs every device, once no key is held on it (at most [`grab_timeout`](#grab_timeout) later) or
-right away with `immediately=True`. Devices connecting later are grabbed the same way.
+```py
+grab(*, immediately: bool = False) -> None
+```
 
-Raises:
+Grabs every device, once no key is held on it (at most [`grab_timeout`](#grab_timeout) later). Devices
+connecting later are grabbed the same way.
+
+**Parameters**
+
+- `immediately` (`bool`, default `False`): grab right away instead of waiting until no key is held.
+
+**Raises**
 
 - `DeviceError`: grabbing a device failed, e.g. `DeviceBusy`.
 
-### `ungrab(release=True)`
+### `ungrab`
 
-Ungrabs every device (with `release=True`, held keys are released first). Devices connecting later are
-not grabbed. Events keep flowing to the linked nodes (read-only).
+```py
+ungrab(release: bool = True) -> None
+```
 
-Raises:
+Ungrabs every device. Devices connecting later are not grabbed. Events keep flowing to the linked nodes
+(read-only).
+
+**Parameters**
+
+- `release` (`bool`, default `True`): first release the keys that are held.
+
+**Raises**
 
 - `DeviceError`: ungrabbing a device failed.
 
@@ -396,13 +481,20 @@ def pause(key, state):
 mapper.map("^!p", pause)
 ```
 
-### `close(timeout=1000)`
+### `close`
 
-Stops reading: releases keys held on the devices, ungrabs and closes them, and stops watching for
-new devices. Calling it again does nothing. Waits at most `timeout` milliseconds for the releases to
-go out, then removes the Reader's links; past the timeout the Reader finishes closing in the
-background. In a callback it returns at once. A Reader stays alive until `close()` or shutdown even
+```py
+close(timeout: float = 1000) -> None
+```
+
+Stops reading: releases keys held on the devices, ungrabs and closes them, and stops watching for new
+devices. The Reader's links are removed once the releases went out. Calling it again does nothing. A Reader stays alive until `close()` or shutdown even
 without a variable holding it.
+
+**Parameters**
+
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most for the releases to go out.
+  Past it the Reader finishes closing in the background. In a callback `close()` returns at once.
 
 ```python
 import map2

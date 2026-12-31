@@ -9,7 +9,7 @@ map2 raises normal Python exceptions at the call that caused them: constructors,
 `send()` and so on check their arguments right away. Every map2 exception derives from `map2.Error` and
 also from the matching builtin, so `except ValueError` or `except PermissionError` work too. Wrong
 argument types and unknown keyword arguments raise plain `TypeError`. Errors raised by your callbacks in
-the background are reported instead (see [`map2.on_error`](/map2/reference/map2/#on_errorhandler) and
+the background are reported instead (see [`map2.on_error`](/map2/reference/map2/#on_error) and
 [Handling errors](/map2/guides/errors/)).
 
 ```python
@@ -52,8 +52,8 @@ class Error(Exception)
 ```
 
 Base class of all map2 errors. Raised directly for failures that fit no subclass, e.g.
-[`VirtualWriter.send`](/map2/reference/virtual-writer/#sendval) failing. A callback that runs longer than
-[`slow_callback`](/map2/reference/map2/#defaultoptions) is reported as an `Error` too.
+[`VirtualWriter.send`](/map2/reference/virtual-writer/#send) failing. A callback that runs longer than
+[`slow_callback`](/map2/reference/map2/#default) is reported as an `Error` too.
 
 ## `ParseError`
 
@@ -70,7 +70,7 @@ key sequences: `map()`/`map_key()`/`nop()` of the mappers, `ModifierMapper(key)`
 `TextMapper.map`, `send()`, `send_after()`, `press()`/`release()`/`tap()`, `is_held()`, `is_pressed()`.
 See [Keys and key sequences](/map2/guides/keys-and-sequences/).
 
-Attributes:
+**Attributes**
 
 - `input`: the full string that failed to parse (`None` if unknown).
 - `position`: 0-based character offset of the problem, or `None`.
@@ -87,11 +87,11 @@ class DeviceError(Error, OSError):
 
 A device could not be opened, grabbed, created or used. Raised by `Reader(...)` (when devices match
 but none could be opened),
-[`Device.open`](/map2/reference/device/#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000),
+[`Device.open`](/map2/reference/device/#deviceopen),
 and `grab()`/`ungrab()` of [Reader](/map2/reference/reader/) and [Device](/map2/reference/device/).
 The subclass is chosen from the OS error (errno); the original `OSError` is chained as `__cause__`.
 
-Attributes:
+**Attributes**
 
 - `message`: the error message (also `str(exc)`).
 - `path`: the device path involved, or `None`.
@@ -134,7 +134,7 @@ class DeviceDisconnected(DeviceError)
 ```
 
 The device went away (ENODEV), e.g. it was unplugged while being opened or grabbed. Also raised by
-[`Device.send`](/map2/reference/device/#sendval) on a closed or unplugged device.
+[`Device.send`](/map2/reference/device/#send) on a closed or unplugged device.
 
 ## `BackendUnavailable`
 
@@ -145,7 +145,7 @@ class BackendUnavailable(Error, RuntimeError)
 No supported backend: e.g. no window backend for this desktop, or no virtual-keyboard protocol. Raised by
 [`Window()`](/map2/reference/window/) on an unsupported desktop,
 [`VirtualWriter()`](/map2/reference/virtual-writer/) without a Wayland compositor offering
-`zwp_virtual_keyboard_v1`, and [`list_devices`](/map2/reference/map2/#list_devicesfilternone) /
+`zwp_virtual_keyboard_v1`, and [`list_devices`](/map2/reference/map2/#list_devices) /
 `Device.open` when input devices can't be listed.
 
 ```python
@@ -164,7 +164,7 @@ class NodeClosed(Error, RuntimeError)
 ```
 
 The node was used after `close()` or map2 shutdown. Raised e.g. by `Writer.send()`/`flush()`/
-`release_all()` after [`Writer.close`](/map2/reference/writer/#closetimeout1000), by mapper methods that
+`release_all()` after [`Writer.close`](/map2/reference/writer/#close), by mapper methods that
 queue work once the node's queue is gone, and by `Window.on()`/`off()` after
 [`Window.close`](/map2/reference/window/#close).
 
@@ -186,7 +186,7 @@ class Timeout(Error, TimeoutError)
 ```
 
 A call that waits for map2 didn't finish within its `timeout`. Raised by `reset()`, `release_all()`
-and `sync()` of the nodes, [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000), and
+and `sync()` of the nodes, [`map2.reset_all()`](/map2/reference/map2/#reset_all), and
 `Writer.flush()` / `Writer.release_all()`. The message names the node and the call. The work is still
 queued, so it may finish a moment later. `map2.testing.SettleTimeout` is a subclass.
 
@@ -210,13 +210,13 @@ class LoopError(Error)
 ```
 
 An event went through as many nodes as the hop limit allows
-([`map2.default(max_hops=...)`](/map2/reference/map2/#defaultoptions),
+([`map2.default(max_hops=...)`](/map2/reference/map2/#default),
 64 by default) and was dropped: linked nodes, or callbacks sending keys, keep passing it around in a
 loop. Never raised by a call: it is reported in the background like a callback error (to
-[`map2.on_error`](/map2/reference/map2/#on_errorhandler), whose `ctx` has `context` and `node`, or to
+[`map2.on_error`](/map2/reference/map2/#on_error), whose `ctx` has `context` and `node`, or to
 the log), once per burst. The message names the key, the node that dropped it and the last nodes it
 went through. The same error reports a node that went over its budget of looping events
-([`map2.default(max_loop_events=...)`](/map2/reference/map2/#defaultoptions),
+([`map2.default(max_loop_events=...)`](/map2/reference/map2/#default),
 1000 per burst): the message then says so and the rest of the burst is dropped at that node. See
 [Cycles](/map2/guides/routing/#cycles).
 

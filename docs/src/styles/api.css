@@ -1,0 +1,62 @@
+/* The lists of the API reference, see scripts/api-lists.mjs. */
+.sl-markdown-content .api-label {
+	margin-top: 1.5rem;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content .api-list,
+.sl-markdown-content .api-meta {
+	margin-block: 0.5rem 0;
+}
+
+.sl-markdown-content :is(.api-list, .api-meta) :is(div, dt, dd) {
+	margin: 0;
+	padding: 0;
+}
+
+.sl-markdown-content .api-list > div {
+	padding-block: 0.625rem;
+	border-top: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content .api-list dt {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 0.75rem;
+	font-size: var(--sl-text-sm);
+	font-weight: normal;
+}
+
+.sl-markdown-content .api-list dt code {
+	padding: 0;
+	background: none;
+	border: 0;
+	font-size: inherit;
+	color: inherit;
+}
+
+.sl-markdown-content .api-list dt > code {
+	font-weight: 600;
+	color: var(--sl-color-white);
+}
+
+.sl-markdown-content .api-type {
+	color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content .api-default {
+	color: var(--sl-color-gray-3);
+}
+
+.sl-markdown-content .api-meta > div {
+	display: flex;
+	gap: 0.75rem;
+}
+
+.sl-markdown-content .api-meta dt {
+	flex: 0 0 3.75rem;
+	font-weight: normal;
+	color: var(--sl-color-gray-3);
+}

@@ -43,7 +43,7 @@ map2.ChordMapper(
 ) -> ChordMapper
 ```
 
-Raises:
+**Raises**
 
 - `ValueError`: invalid keyboard layout or `timeout`.
 
@@ -87,16 +87,24 @@ chords.map(["j", "k"], "{esc}")
 
 ## Methods
 
-### `map(keys, to, /)`
+### `map`
 
-Maps a chord (2 or more plain keys, e.g. `["j", "k"]`; [virtual keys](/map2/guides/virtual-keys/) such as
-`"%launch"` work too) to a key sequence string or a callable. The
-callable is called as `callback(chord, state)`; return values as for
-[`Mapper.map`](/map2/reference/mapper/#mapsrc-dst). Both parameters are positional-only.
+```py
+map(keys: Sequence[str], to: str | KeyCallback, /) -> None
+```
+
+Maps a chord to a key sequence or a callback. Both parameters are positional-only.
 
 As everywhere, a multi-character string is typed: `"esc"` types e-s-c, `"{esc}"` taps escape.
 
-Raises:
+**Parameters**
+
+- `keys` (`Sequence[str]`): 2 or more plain keys, e.g. `["j", "k"]`. [Virtual
+  keys](/map2/guides/virtual-keys/) such as `"%launch"` work too.
+- `to` (`str | KeyCallback`): a key sequence or a [callback](/map2/guides/callbacks/), called as
+  `callback(chord, state)`. Return values as for [`Mapper.map`](/map2/reference/mapper/#map).
+
+**Raises**
 
 - `ParseError`: invalid key name or key sequence.
 - `ValueError`: fewer than 2 different keys, or a modifier key (also a virtual modifier) in the
@@ -104,10 +112,23 @@ Raises:
 - `TypeError`: `to` is neither a string nor a callable, or is an async generator function
   (`async def` with `yield`).
 
-### `snapshot(existing=None)`
+### `snapshot`
 
-Without an argument, returns an opaque snapshot of the mappings; with a snapshot, restores it (see
-[`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
+```py
+snapshot(existing: None = None) -> ChordMapperSnapshot  # take
+snapshot(existing: ChordMapperSnapshot) -> None  # restore
+```
+
+Takes a snapshot of the mappings, or restores one (see
+[`Mapper.snapshot`](/map2/reference/mapper/#snapshot)).
+
+**Parameters**
+
+- `existing` (`ChordMapperSnapshot | None`, default `None`): the snapshot to restore, or `None` to take one.
+
+**Returns**
+
+An opaque snapshot when taking one, `None` when restoring.
 
 ```python
 import map2

@@ -160,7 +160,7 @@ A callback that never returns, for example because it waits for something only i
 freezes its node for good. If a callback runs longer than 2000 ms, map2 reports it as an
 [error](#errors-in-callbacks) once, naming the node and the callback, and lets it keep running. A
 script whose callbacks are slow on purpose can move that threshold with
-[`map2.default(slow_callback=...)`](/map2/reference/map2/#defaultoptions):
+[`map2.default(slow_callback=...)`](/map2/reference/map2/#default):
 
 ```python
 import map2
@@ -197,7 +197,7 @@ mapper.map("f5", lookup)
   keep a reference to it and return right away. The node doesn't wait for the task.
 - **At most 5000 ms.** A coroutine still running after 5000 ms is cancelled, its event is dropped
   and an [error is reported](#errors-in-callbacks); the node goes on with its next event. Change the
-  limit with [`map2.default(async_timeout=...)`](/map2/reference/map2/#defaultoptions), e.g.
+  limit with [`map2.default(async_timeout=...)`](/map2/reference/map2/#default), e.g.
   `async_timeout=15_000` for a coroutine that asks a slow web service. `slow_callback` doesn't apply
   to coroutines.
 - All coroutines share one event loop: a blocking call (`time.sleep`, slow I/O without `await`)

@@ -10,7 +10,7 @@ sidebar:
 - devices are fake: nothing is opened, grabbed or created on your system,
 - time is virtual and moves only when you say so,
 - background errors, such as an exception in a callback, are raised by the next
-  [`settle()`](#settletimeout5000) or [`advance()`](#advancems--timeout5000).
+  [`settle()`](#settle) or [`advance()`](#advance).
 
 `settle()` also waits for coroutines of `async def` callbacks (their `asyncio.sleep` is real time).
 It doesn't wait for threads or asyncio tasks that your code starts. See
@@ -56,10 +56,10 @@ the canonical names.
 
 ## Sessions
 
-### `session(*, clock="virtual", errors="collect", strict=True)`
+### `session`
 
 ```py
-def session(
+map2.testing.session(
     *,
     clock: Literal["virtual", "real"] = "virtual",
     errors: Literal["collect", "default"] = "collect",
@@ -67,19 +67,26 @@ def session(
 ) -> Session
 ```
 
-Starts a testing session; use it as a context manager.
+Starts a testing session in a `with` block.
 
-- `clock`: `"virtual"` (timers only fire via `advance()`/`run_timers()`) or `"real"`.
-- `errors`: `"collect"` (background errors are re-raised from `settle()`) or `"default"` (production
-  policy: log and continue).
-- `strict`: on exit, fail if any event was dropped or a node panicked.
+**Parameters**
 
-Raises:
+- `clock` (`Literal["virtual", "real"]`, default `"virtual"`): `"virtual"` (timers only fire via
+  `advance()`/`run_timers()`) or `"real"`.
+- `errors` (`Literal["collect", "default"]`, default `"collect"`): `"collect"` (background errors are
+  re-raised from `settle()`) or `"default"` (production policy: log and continue).
+- `strict` (`bool`, default `True`): on exit, fail if any event was dropped or a node panicked.
+
+**Returns**
+
+A [`Session`](#the-session-object) context manager.
+
+**Raises**
 
 - `RuntimeError`: a session is already active (on enter).
 - `ValueError`: invalid `clock`/`errors`.
 
-### `Session`
+### The `Session` object
 
 ```py
 class Session:
@@ -97,9 +104,17 @@ collected, or (with `strict`) if events were dropped or a node panicked. `clock`
 hold the options; `exit_codes` lists the exit codes passed to `map2.exit()`. It is filled in when the session
 ends.
 
-### `active()`
+### `active`
 
-Returns whether a testing session is active.
+```py
+map2.testing.active() -> bool
+```
+
+Checks whether a testing session is active.
+
+**Returns**
+
+`True` inside a testing session.
 
 ```python
 from map2 import testing as t
@@ -109,31 +124,63 @@ assert t.active()
 
 ## Feeding and reading events
 
-### `push(node, events)`
+### `push`
+
+```py
+map2.testing.push(node: Any, events: str | Iterable[Event | str]) -> None
+```
 
 Injects raw events into a node, bypassing keyboard layouts. For a Reader or Device the events are
 delivered to the nodes linked after it (as if a device produced them); for mappers and writers they are
 enqueued as the node's input. Call `settle()` to wait for them.
 
-- `events`: a notation string or an iterable of `Event`/notation strings.
+**Parameters**
 
-Raises:
+- `node` (`Any`): the Reader, Device, mapper or Writer to feed.
+- `events` (`str | Iterable[Event | str]`): a notation string or an iterable of `Event`/notation strings.
+
+**Raises**
 
 - `TypeError`: `node` isn't a map2 node, or `events` has the wrong type.
 - `ValueError`: invalid event notation.
 
-### `drain(writer, *, frames=False)`
+### `drain`
 
-Removes and returns what a Writer created in this session has written, as [`Events`](#events).
-`SYN_REPORT` events are omitted unless `frames=True` (then they show as `|`).
+```py
+map2.testing.drain(writer: Any, *, frames: bool = False) -> Events
+```
 
-Raises:
+Removes and returns what a Writer has written.
+
+**Parameters**
+
+- `writer` (`Any`): a Writer created in this session.
+- `frames` (`bool`, default `False`): include `SYN_REPORT` events, shown as `|`.
+
+**Returns**
+
+The events, as [`Events`](#events).
+
+**Raises**
 
 - `TypeError`: `writer` isn't a `map2.Writer`.
 
-### `peek(writer, *, frames=False)`
+### `peek`
+
+```py
+map2.testing.peek(writer: Any, *, frames: bool = False) -> Events
+```
 
 Like `drain()` without consuming the events.
+
+**Parameters**
+
+- `writer` (`Any`): a Writer created in this session.
+- `frames` (`bool`, default `False`): include `SYN_REPORT` events, shown as `|`.
+
+**Returns**
+
+The events, as [`Events`](#events).
 
 ```python
 import map2
@@ -150,19 +197,27 @@ assert t.drain(writer) == "+b -b"
 assert t.drain(writer) == ""
 ```
 
-### `settle(timeout=5000)`
+### `settle`
+
+```py
+map2.testing.settle(timeout: float = 5000) -> None
+```
 
 Blocks until every event pushed or sent so far has been processed, including callbacks and
 everything they send. It doesn't run timers. Use `advance()` or `run_timers()` for those.
 
-Raises:
+**Parameters**
+
+- `timeout` (`float`, default `5000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `Exception`: the first background error (e.g. the exception a callback raised), re-raised as-is
   with a note saying where it happened; all collected errors (that one first) are in its `errors`
   attribute.
 - `CallbackError`: the first background error wasn't a Python exception.
 - `SettleTimeout`: map2 was still busy after `timeout` milliseconds.
-- `RuntimeError`: called from inside a map2 callback.
+- `RuntimeError`: called in a callback or on a map2 thread.
 
 ```python
 import map2
@@ -185,22 +240,38 @@ except RuntimeError as e:
 
 ## Virtual time
 
-### `advance(ms, *, timeout=5000)`
+### `advance`
 
-Advances the virtual clock by `ms` milliseconds, firing due timers in time order and settling after each
-one.
+```py
+map2.testing.advance(ms: float, *, timeout: float = 5000) -> None
+```
 
-Raises:
+Advances the virtual clock, firing due timers in time order and settling after each one.
+
+**Parameters**
+
+- `ms` (`float`): milliseconds to advance by.
+- `timeout` (`float`, default `5000`): how many (real) milliseconds each settling may take at most.
+
+**Raises**
 
 - `RuntimeError`: the session doesn't use the virtual clock.
 - `ValueError`: `ms` is negative.
 - `Exception`: like `settle()`.
 
-### `run_timers(*, timeout=5000)`
+### `run_timers`
+
+```py
+map2.testing.run_timers(*, timeout: float = 5000) -> None
+```
 
 Advances the virtual clock until no timers are pending.
 
-Raises:
+**Parameters**
+
+- `timeout` (`float`, default `5000`): how many (real) milliseconds each settling may take at most.
+
+**Raises**
 
 - `RuntimeError`: the session doesn't use the virtual clock, or timers keep rescheduling themselves.
 - `Exception`: like `settle()`.
@@ -220,13 +291,29 @@ assert t.drain(writer) == "+space -space"
 print(t.now_ms() - before)  # 50.0
 ```
 
-### `now_ms()`
+### `now_ms`
+
+```py
+map2.testing.now_ms() -> float
+```
+
+Reads the virtual clock.
+
+**Returns**
 
 Milliseconds of virtual time since the session started.
 
-### `pending_timers()`
+### `pending_timers`
 
-Due times (virtual ms) of the pending timers, sorted.
+```py
+map2.testing.pending_timers() -> list[float]
+```
+
+Lists when the pending timers are due.
+
+**Returns**
+
+The due times in virtual milliseconds, sorted.
 
 ```python
 import map2
@@ -247,22 +334,59 @@ assert t.drain(writer) == "+j -j"
 
 ## Building events
 
-### `ev(spec)`
+### `ev`
 
-Parses the [event notation](#event-notation) into [`Events`](#events), e.g. `ev("+left_ctrl a -left_ctrl")`.
+```py
+map2.testing.ev(spec: str) -> Events
+```
 
-Raises:
+Parses the [event notation](#event-notation).
 
-- `ValueError`: unknown key name or malformed item.
+**Parameters**
 
-### `tap(*keys)`
+- `spec` (`str`): the events, e.g. `"+left_ctrl a -left_ctrl"`.
 
-`tap("a", "b") == ev("+a -a +b -b")`.
+**Returns**
 
-### `hold(key, inner="")`
+The events, as [`Events`](#events).
 
-`hold("left_ctrl", tap("a")) == ev("+left_ctrl +a -a -left_ctrl")`. `inner` is a notation string or an
-iterable of `Event`.
+**Raises**
+
+- `ValueError`: unknown key name, invalid virtual name or malformed item.
+
+### `tap`
+
+```py
+map2.testing.tap(*keys: str) -> Events
+```
+
+Builds taps: `tap("a", "b") == ev("+a -a +b -b")`.
+
+**Parameters**
+
+- `*keys` (`str`): the keys to tap, in order.
+
+**Returns**
+
+The events, as [`Events`](#events).
+
+### `hold`
+
+```py
+map2.testing.hold(key: str, inner: str | Iterable[Event] = "") -> Events
+```
+
+Builds a held key: `hold("left_ctrl", tap("a")) == ev("+left_ctrl +a -a -left_ctrl")`.
+
+**Parameters**
+
+- `key` (`str`): the key to hold.
+- `inner` (`str | Iterable[Event]`, default `""`): what happens while it is held: a notation string or an
+  iterable of `Event`.
+
+**Returns**
+
+The events, as [`Events`](#events).
 
 ```python
 from map2 import testing as t
@@ -287,12 +411,14 @@ A single input event, from one notation item (`Event("+a")`) or from numbers. Co
 Event with the same type/code/value, or to a string in the event notation describing exactly this event
 (e.g. `"+a"`). Timestamps are ignored. Hashable.
 
+**Attributes**
+
 - `type`: the evdev event type number (e.g. 1 for `EV_KEY`).
 - `code`: the evdev event code number (e.g. 30 for `KEY_A`).
 - `value`: the event value (keys: 0 up, 1 down, 2 repeat).
 - `name`: the evdev code name, e.g. `"KEY_A"`.
 
-Raises:
+**Raises**
 
 - `ValueError`: `spec` is invalid notation or describes more than one event (`"a"` is two: down and up).
 - `TypeError`: neither a notation string nor all of `type`, `code` and `value` given.
@@ -322,10 +448,10 @@ assert t.ev("+a") + "-a" == "+a -a"
 
 ## Fake devices
 
-### `add_device(name="map2 fake device", *, path=None, kind=None, vendor=0, product=0, bustype=3, phys=None, uniq=None, properties=None, open_errno=None)`
+### `add_device`
 
 ```py
-def add_device(
+map2.testing.add_device(
     name: str = "map2 fake device",
     *,
     path: str | None = None,
@@ -342,11 +468,28 @@ def add_device(
 
 Plugs a fake input device into the session's device hub. Readers, Watchers and `map2.Device` created in
 the session see it like a real device (filters, grabs, hotplug callbacks, synthetic releases on unplug).
-`kind` sets the `ID_INPUT_*` udev properties (default keyboard; `"mouse"`, `"joystick"`, ...);
-`properties` adds/overrides udev properties. `open_errno` makes opening the device fail with that OS
-error (e.g. `errno.EACCES`).
 
-Raises:
+**Parameters**
+
+- `name` (`str`, default `"map2 fake device"`): the device name.
+- `path` (`str | None`, default `None`): the device node path. `None` picks one, e.g.
+  `/dev/input/event1000`.
+- `kind` (`str | Sequence[str] | None`, default `None`): one or more device kinds (`"mouse"`, `"joystick"`,
+  ...), which set the `ID_INPUT_*` udev properties. `None` is a keyboard.
+- `vendor` (`int`, default `0`): USB/Bluetooth vendor id.
+- `product` (`int`, default `0`): product id.
+- `bustype` (`int`, default `3`): bus type (3 = USB, 5 = Bluetooth).
+- `phys` (`str | None`, default `None`): physical location.
+- `uniq` (`str | None`, default `None`): unique identifier.
+- `properties` (`Mapping[str, str] | None`, default `None`): extra udev properties, or ones to override.
+- `open_errno` (`int | None`, default `None`): makes opening the device fail with this OS error, e.g.
+  `errno.EACCES`.
+
+**Returns**
+
+The [`FakeDevice`](#fakedevice).
+
+**Raises**
 
 - `RuntimeError`: no testing session is active.
 - `TypeError`: `kind` isn't a `str` or a list of `str`.
@@ -364,9 +507,17 @@ except map2.DevicePermissionError:
     print("no access")
 ```
 
-### `devices()`
+### `devices`
 
-Returns the fake devices currently plugged in, as a list of `FakeDevice`.
+```py
+map2.testing.devices() -> list[FakeDevice]
+```
+
+Lists the fake devices currently plugged in.
+
+**Returns**
+
+The devices, as a list of [`FakeDevice`](#fakedevice).
 
 ```python
 from map2 import testing as t
@@ -390,18 +541,31 @@ A fake input device plugged into the session's in-memory device hub, returned by
 | `open_handles` | `int` | Number of open handles (readers/devices reading it). |
 | `connected` | `bool` | `False` once unplugged. |
 
-#### `write(events, *, frame=True)`
+#### `write`
 
-Emits events from the device, in the event notation (or a list of `Event`). With `frame=True` (default)
-and no explicit `|` in the input, every event becomes its own frame (event + `SYN_REPORT`), like a
-keyboard reporting one key at a time.
+```py
+write(events: str | Iterable[Event | str], *, frame: bool = True) -> None
+```
 
-Raises:
+Emits events from the device.
+
+**Parameters**
+
+- `events` (`str | Iterable[Event | str]`): a notation string or an iterable of `Event`/notation
+  strings.
+- `frame` (`bool`, default `True`): if the input has no explicit `|`, end the frame after every
+  event with a `SYN_REPORT`, like a keyboard reporting one key at a time.
+
+**Raises**
 
 - `RuntimeError`: the device was unplugged.
 - `ValueError`: invalid notation.
 
-#### `unplug()`
+#### `unplug`
+
+```py
+unplug() -> None
+```
 
 Unplugs the device: watchers get a removal, readers see the device vanish (and send releases for the
 keys they forwarded). Calling it again does nothing.
@@ -424,20 +588,34 @@ assert t.drain(writer) == "+btn_south -btn_south"
 
 ## Fake windows
 
-### `focus(cls, title="", instance="")`
+### `focus`
 
-Makes a fake window the active one: `"focus"` callbacks of every [`map2.Window`](/map2/reference/window/)
-created in the session get `{"class": cls, "title": title, "instance": instance}`.
+```py
+map2.testing.focus(cls: str, title: str = "", instance: str = "") -> None
+```
 
-Raises:
+Makes a fake window the active one, which calls the `"focus"` callbacks of every
+[`map2.Window`](/map2/reference/window/) created in the session.
+
+**Parameters**
+
+- `cls` (`str`): the window class, passed on as `class`.
+- `title` (`str`, default `""`): the window title.
+- `instance` (`str`, default `""`): the instance name.
+
+**Raises**
 
 - `RuntimeError`: no testing session is active.
 
-### `blur()`
+### `blur`
+
+```py
+map2.testing.blur() -> None
+```
 
 No window is focused any more: `"blur"` callbacks get the previously focused window.
 
-Raises:
+**Raises**
 
 - `RuntimeError`: no testing session is active.
 
@@ -458,9 +636,17 @@ assert seen == ["firefox", "none"]
 
 ## Diagnostics
 
-### `stats()`
+### `stats`
 
-Per-node counters of live nodes: `{name: {"received", "dropped", "queued", "panics"}}`.
+```py
+map2.testing.stats() -> dict[str, dict[str, int]]
+```
+
+Reads the counters of every live node.
+
+**Returns**
+
+`{name: {"received", "dropped", "queued", "panics"}}`.
 
 ```python
 import map2
@@ -473,20 +659,28 @@ t.settle()
 print(t.stats()["out"])   # {'received': ..., 'dropped': 0, 'queued': 0, 'panics': 0}
 ```
 
-### `capture_trace(*, nodes=None)`
+### `capture_trace`
 
 ```py
-class capture_trace:
-    lines: list[str]
-    def __init__(self, *, nodes: str | Node | Iterable[str | Node] | None = None) -> None
-    def __enter__(self) -> list[str]
-    def __exit__(self, exc_type, exc, tb) -> Literal[False]
+map2.testing.capture_trace(
+    *,
+    nodes: str | Node | Iterable[str | Node] | None = None,
+) -> capture_trace
 ```
 
-Context manager: turns on [`map2.trace()`](/map2/reference/map2/#traceenabledtrue--nodesnone) (with
-`nodes`) and collects the trace lines into the list it returns. Lines are logged asynchronously; they
-are all in the list once `settle()` returns. On exit the previous trace state is restored. The lines
-also reach the `"map2.trace"` logger's ancestors, so pytest's `caplog` sees them too.
+Turns on [`map2.trace()`](/map2/reference/map2/#trace) for a `with` block and collects
+the trace lines. Lines are logged asynchronously; they are all in the list once `settle()` returns. On exit the
+previous trace state is restored. The lines also reach the `"map2.trace"` logger's ancestors, so pytest's
+`caplog` sees them too.
+
+**Parameters**
+
+- `nodes` (`str | Node | Iterable[str | Node] | None`, default `None`): only trace these nodes, as for
+  `map2.trace()`. `None` traces every node.
+
+**Returns**
+
+A context manager. `with` gives the list of lines, which is also its `lines` attribute.
 
 ```python
 import map2

@@ -45,7 +45,7 @@ map2.TextMapper(
 ) -> TextMapper
 ```
 
-Raises:
+**Raises**
 
 - `ValueError`: invalid keyboard layout or a negative `callback_delay`.
 
@@ -91,13 +91,22 @@ the typed-text `buffer`.
 
 ## Methods
 
-### `map(text, to, /)`
+### `map`
 
-Maps typed text to a key sequence string or a callable `callback(text, "down")`. `text` is plain text,
-taken literally, of any length, each character typeable on the node's layout. Both parameters are
-positional-only.
+```py
+map(text: str, to: str | KeyCallback, /) -> None
+```
 
-Raises:
+Maps typed text to a key sequence or a callback. Both parameters are positional-only.
+
+**Parameters**
+
+- `text` (`str`): the text to react to, taken literally. It can have any length, and each character must be
+  typeable on the node's layout.
+- `to` (`str | KeyCallback`): a key sequence or a [callback](/map2/guides/callbacks/), called as
+  `callback(text, "down")`.
+
+**Raises**
 
 - `ValueError`: `text` is empty.
 - `ParseError`: `text` contains a character the layout can't type, or `to` is an invalid key
@@ -113,10 +122,23 @@ writer = map2.VirtualWriter()   # needs a wlroots-based Wayland compositor
 text.map("usagi", lambda: writer.send("兎"))
 ```
 
-### `snapshot(existing=None)`
+### `snapshot`
 
-Without an argument, returns an opaque snapshot of the mappings; with a snapshot, restores it (see
-[`Mapper.snapshot`](/map2/reference/mapper/#snapshotexistingnone)).
+```py
+snapshot(existing: None = None) -> TextMapperSnapshot  # take
+snapshot(existing: TextMapperSnapshot) -> None  # restore
+```
+
+Takes a snapshot of the mappings, or restores one (see
+[`Mapper.snapshot`](/map2/reference/mapper/#snapshot)).
+
+**Parameters**
+
+- `existing` (`TextMapperSnapshot | None`, default `None`): the snapshot to restore, or `None` to take one.
+
+**Returns**
+
+An opaque snapshot when taking one, `None` when restoring.
 
 ```python
 import map2

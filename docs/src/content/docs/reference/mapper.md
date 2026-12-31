@@ -7,7 +7,7 @@ sidebar:
 
 A `Mapper` is a mapping layer: it receives events from the nodes linked to it, changes them according to
 its mappings and passes the result on. Keys without a mapping pass through unchanged (unless a
-[fallback handler](#map_fallbackhandler) decides otherwise). Mappings are looked up when a key goes
+[fallback handler](#map_fallback) decides otherwise). Mappings are looked up when a key goes
 down; its repeat and release always follow what the press did. See
 [Mapping keys](/map2/guides/mapping-keys/) and [Callbacks](/map2/guides/callbacks/).
 
@@ -53,7 +53,7 @@ map2.Mapper(
 ) -> Mapper
 ```
 
-Raises:
+**Raises**
 
 - `ValueError`: invalid `modifier_scope` or keyboard layout.
 
@@ -72,7 +72,7 @@ Node name used in error messages and `ctx["node"]`.
 - Default: `None`
 
 XKB keyboard layout used to interpret characters in mappings. Unset options default to
-[`map2.default(...)`](/map2/reference/map2/#defaultoptions), then the
+[`map2.default(...)`](/map2/reference/map2/#default), then the
 `XKB_DEFAULT_*` environment variables, then `us`.
 
 ### `modifier_scope`
@@ -128,15 +128,15 @@ The node name (`name=`, or an automatic one).
 
 - Type: `list[DestinationNode]`
 
-The nodes this node is linked to (a new list; change links with [`link_to`](#link_totarget)/
-[`unlink_to`](#unlink_totarget)).
+The nodes this node is linked to (a new list; change links with [`link_to`](#link_to)/
+[`unlink_to`](#unlink_to)).
 
 ### `prev`
 
 - Type: `list[SourceNode]`
 
-The nodes linked to this node (a new list; change links with [`link_from`](#link_fromtarget)/
-[`unlink_from`](#unlink_fromtarget)).
+The nodes linked to this node (a new list; change links with [`link_from`](#link_from)/
+[`unlink_from`](#unlink_from)).
 
 ```python
 import map2
@@ -156,28 +156,33 @@ once it is `True`.
 
 ## Mapping methods
 
-### `map(src, dst)`
+### `map`
 
-Maps `src` to a key sequence string or a callable.
+```py
+map(src: str, dst: str | KeyCallback) -> None
+```
 
-- `src`: a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`,
-  `"{&nav}h"`, `"%launch"`. A leading `*` (`"*^h"`) also matches while extra modifiers are held. See
-  [Keys and key sequences](/map2/guides/keys-and-sequences/),
-  [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-) and
-  [virtual keys and modifiers](/map2/guides/virtual-keys/).
-- `dst`: a key sequence (`str`) or a [callback](/map2/guides/callbacks/).
+Maps `src` to a key sequence or a callback.
 
 A key without state mapped to a single key holds that key while the source is held; mapped to a longer
 sequence, the sequence is typed on press. In a `dst` string, plain characters are typed literally:
 `"esc"` types e-s-c and `"^c"` types `^` and `c`. Write keys in braces (`"{esc}"`, `"{left}"`), hold
-modifiers with `"{ctrl down}c{ctrl up}"`, or use [`map_key("z", "^c")`](#map_keysrc-dst) for a single key
+modifiers with `"{ctrl down}c{ctrl up}"`, or use [`map_key("z", "^c")`](#map_key) for a single key
 with modifier prefixes. Modifiers in `src` must match exactly: `map("a", ...)` doesn't fire while shift is
 held (unless `src` starts with `*`).
 
-Callables are called on every state as `callback(key, state)`; the return value is `None`/`False` (drop),
-a key sequence string (emit) or `True` (forward the event).
+**Parameters**
 
-Raises:
+- `src` (`str`): a key with optional modifiers and state, e.g. `"a"`, `"^a"`, `"{left_ctrl}a"`, `"a down"`,
+  `"{&nav}h"`, `"%launch"`. A leading `*` (`"*^h"`) also matches while extra modifiers are held. See
+  [Keys and key sequences](/map2/guides/keys-and-sequences/),
+  [`*` mappings](/map2/guides/mapping-keys/#extra-modifiers-with-) and
+  [virtual keys and modifiers](/map2/guides/virtual-keys/).
+- `dst` (`str | KeyCallback`): a key sequence or a [callback](/map2/guides/callbacks/). A callback is called
+  on every state as `callback(key, state)` and returns `None`/`False` (drop), a key sequence string (emit)
+  or `True` (forward the event).
+
+**Raises**
 
 - `ParseError`: invalid `src` or `dst` key sequence.
 - `TypeError`: `dst` is neither a string nor a callable, or is an async generator function
@@ -199,21 +204,38 @@ def toggle(key, state):
 mapper.map("scrolllock", toggle)
 ```
 
-### `map_key(src, dst)`
+### `map_key`
+
+```py
+map_key(src: str, dst: str) -> None
+```
 
 Maps a key to a single key action: `map_key("a", "b")`, `map_key("a down", "{b down}")`. Unlike `map()`,
 modifier prefixes in `dst` are applied: `map_key("z", "^c")` sends ctrl+c.
 
-Raises:
+**Parameters**
+
+- `src` (`str`): the key to map, in the same form as for [`map()`](#map).
+- `dst` (`str`): a single key with optional modifier prefixes and state.
+
+**Raises**
 
 - `ParseError`: invalid `src` or `dst`.
 
-### `map_fallback(handler)`
+### `map_fallback`
 
-Calls `handler(key, state)` for every key event that has no mapping. Return values as for
-[`map()`](#mapsrc-dst) (`True` forwards the event, `None` drops it).
+```py
+map_fallback(handler: KeyCallback) -> None
+```
 
-Raises:
+Sets a callback for every key event that has no mapping.
+
+**Parameters**
+
+- `handler` (`KeyCallback`): called as `handler(key, state)`. Return values as for [`map()`](#map):
+  `True` forwards the event, `None` drops it.
+
+**Raises**
 
 - `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
@@ -230,13 +252,21 @@ def fallback(key, state):
 mapper.map_fallback(fallback)
 ```
 
-### `map_relative(handler)`
+### `map_relative`
 
-Calls `handler(axis, value)` for relative events (`"rel_x"`, `5`). Return `True` to forward the event, a
-key sequence string to emit it, `None` to drop the event. See
+```py
+map_relative(handler: AxisCallback) -> None
+```
+
+Sets a callback for relative events (mouse motion, wheels). See
 [Mice and gamepads](/map2/guides/mouse-and-gamepads/).
 
-Raises:
+**Parameters**
+
+- `handler` (`AxisCallback`): called as `handler(axis, value)`, e.g. `("rel_x", 5)`. Return `True` to
+  forward the event, a key sequence string to emit it, `None` to drop the event.
+
+**Raises**
 
 - `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
@@ -256,12 +286,20 @@ def on_rel(axis, value):
 mapper.map_relative(on_rel)
 ```
 
-### `map_absolute(handler)`
+### `map_absolute`
 
-Calls `handler(axis, value)` for absolute events (gamepad sticks, tablets). Return `True` to forward the
-event, a key sequence string to emit it, `None` to drop the event.
+```py
+map_absolute(handler: AxisCallback) -> None
+```
 
-Raises:
+Sets a callback for absolute events (gamepad sticks, tablets).
+
+**Parameters**
+
+- `handler` (`AxisCallback`): called as `handler(axis, value)`, e.g. `("abs_x", 128)`. Return `True` to
+  forward the event, a key sequence string to emit it, `None` to drop the event.
+
+**Raises**
 
 - `TypeError`: `handler` is not callable, or is an async generator function (`async def` with `yield`).
 
@@ -281,11 +319,19 @@ def on_abs(axis, value):
 mapper.map_absolute(on_abs)
 ```
 
-### `nop(src)`
+### `nop`
+
+```py
+nop(src: str) -> None
+```
 
 Makes `src` do nothing.
 
-Raises:
+**Parameters**
+
+- `src` (`str`): the key to disable, in the same form as for [`map()`](#map).
+
+**Raises**
 
 - `ParseError`: invalid `src`.
 
@@ -296,15 +342,23 @@ mapper = map2.Mapper()
 mapper.nop("insert")
 ```
 
-### `snapshot(existing=None)`
+### `snapshot`
 
 ```py
-def snapshot(self, existing: None = None) -> MapperSnapshot   # take
-def snapshot(self, existing: MapperSnapshot) -> None          # restore
+snapshot(existing: None = None) -> MapperSnapshot  # take
+snapshot(existing: MapperSnapshot) -> None  # restore
 ```
 
-Without an argument, returns an opaque snapshot of the mappings and handlers; with a snapshot, restores
-it. Useful for switching mapping sets, e.g. per [window](/map2/guides/windows/).
+Takes a snapshot of the mappings and handlers, or restores one. Useful for switching mapping sets, e.g. per
+[window](/map2/guides/windows/).
+
+**Parameters**
+
+- `existing` (`MapperSnapshot | None`, default `None`): the snapshot to restore, or `None` to take one.
+
+**Returns**
+
+An opaque snapshot when taking one, `None` when restoring.
 
 ```python
 import map2
@@ -317,7 +371,11 @@ mapper.map("a", "c")    # temporary change
 mapper.snapshot(base)   # a maps to b again
 ```
 
-### `clear_mappings()`
+### `clear_mappings`
+
+```py
+clear_mappings() -> None
+```
 
 Removes all mappings and handlers. Keys held right now still release correctly.
 
@@ -334,26 +392,42 @@ mapper.clear_mappings()  # a is a again
 These methods exist on every mapper type and are safe to call from any thread and from callbacks. See
 [State and control](/map2/guides/state-and-control/).
 
-After [`map2.shutdown()`](/map2/reference/map2/#shutdowntimeoutnone) (or the end of the script's
+After [`map2.shutdown()`](/map2/reference/map2/#shutdown) (or the end of the script's
 cleanup) the mapper is closed: `closed` is `True` and all methods below raise `NodeClosed`. Configuring
 the mapper and reading its state still work.
 
-### `send(val)`
+### `send`
+
+```py
+send(val: str) -> None
+```
 
 Feeds a key sequence into this node's input, as if it came from upstream (it goes through the mappings).
 Keys pressed this way are tracked separately and released by `reset()`.
 
-Raises:
+**Parameters**
+
+- `val` (`str`): the [key sequence](/map2/guides/keys-and-sequences/) to feed in.
+
+**Raises**
 
 - `ParseError`: invalid key sequence.
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
-### `send_after(val)`
+### `send_after`
+
+```py
+send_after(val: str) -> None
+```
 
 Emits a key sequence on this node's output, bypassing the mappings. `{x down}` stays held until
 `{x up}` or `reset()`.
 
-Raises:
+**Parameters**
+
+- `val` (`str`): the [key sequence](/map2/guides/keys-and-sequences/) to emit.
+
+**Raises**
 
 - `ParseError`: invalid key sequence.
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
@@ -369,10 +443,17 @@ mapper.send("a")         # goes through the mappings: types b
 mapper.send_after("a")   # bypasses them: types a
 ```
 
-### `state()`
+### `state`
 
-Returns one consistent [NodeState](/map2/reference/node-state/) snapshot of the node's state. Lock-free;
-safe from any thread and from callbacks.
+```py
+state() -> NodeState
+```
+
+Takes one consistent snapshot of the node's state. Lock-free; safe from any thread and from callbacks.
+
+**Returns**
+
+A [NodeState](/map2/reference/node-state/).
 
 ```python
 import map2
@@ -382,15 +463,27 @@ state = mapper.state()
 print(state.pressed_keys, state.modifiers, state.output_keys)
 ```
 
-### `is_held(key, *, side="input")`
+### `is_held`
 
-`True` if `key` is held. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side.
-Virtual modifiers and keys are written `"&nav"` / `"%launch"`; a name that was never used is not held.
-On the input side, modifiers are checked against [`modifiers`](#modifiers) (what matching sees).
+```py
+is_held(key: str, *, side: Literal["input", "output"] = "input") -> bool
+```
 
-- `side`: `"input"` (keys arriving at the node) or `"output"` (keys the node holds downstream).
+Checks whether a key is held. On the input side, modifiers are checked against [`modifiers`](#modifiers) (what
+matching sees).
 
-Raises:
+**Parameters**
+
+- `key` (`str`): a key name. Kind names (`"ctrl"`) match either side, sided names (`"left_ctrl"`) that side.
+  Virtual modifiers and keys are written `"&nav"` / `"%launch"`; a name that was never used is not held.
+- `side` (`Literal["input", "output"]`, default `"input"`): `"input"` (keys arriving at the node) or
+  `"output"` (keys the node holds downstream).
+
+**Returns**
+
+`True` if the key is held.
+
+**Raises**
 
 - `ParseError`: unknown key name.
 - `ValueError`: `side` is not `"input"` or `"output"`, an invalid virtual name, or a name of the other
@@ -410,27 +503,42 @@ def on_j(key, state):
 mapper.map("j", on_j)
 ```
 
-### `reset(*, wait=True, timeout=1000)`
+### `reset`
+
+```py
+reset(*, wait: bool = True, timeout: float = 1000) -> None
+```
 
 Releases every key this node holds downstream, and clears the text buffer, the pending chord and the
 pending tap. Keys currently held on the input are ignored until they are pressed again. Mappings are
-kept (see [`clear_mappings()`](#clear_mappings)). [`map2.reset_all()`](/map2/reference/map2/#reset_alltimeout1000) resets every node.
+kept (see [`clear_mappings()`](#clear_mappings)). In a callback the reset is queued in order and the call
+returns at once. [`map2.reset_all()`](/map2/reference/map2/#reset_all) resets every node.
 
-Returns `None`. In a callback the reset is queued in order and the call returns at once.
+**Parameters**
 
-Raises:
+- `wait` (`bool`, default `True`): wait until the reset is done.
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: `wait` is true and the node didn't finish within `timeout` milliseconds.
 
-### `release_all(*, wait=True, timeout=1000)`
+### `release_all`
+
+```py
+release_all(*, wait: bool = True, timeout: float = 1000) -> None
+```
 
 Releases every key this node holds downstream and ignores keys currently held on the input until they
-are pressed again. Mappings and buffers are kept.
+are pressed again. Mappings and buffers are kept. In a callback it is queued in order and returns at once.
 
-Returns `None`. In a callback it is queued in order and returns at once.
+**Parameters**
 
-Raises:
+- `wait` (`bool`, default `True`): wait until the keys are released.
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: `wait` is true and the node didn't finish within `timeout` milliseconds.
@@ -446,30 +554,53 @@ mapper.release_all()   # shift is up again, mappings stay
 mapper.reset()         # the same, and also clears buffers and pending taps
 ```
 
-### `press(key)`
+### `press`
 
-Holds `key` on the output side (single-key syntax, modifier prefixes allowed: `"^c"`). Tracked, so `reset()`
-releases it.
+```py
+press(key: str) -> None
+```
 
-Raises:
+Holds `key` on the output side. The hold is tracked, so `reset()` releases it.
+
+**Parameters**
+
+- `key` (`str`): a single key, with optional modifier prefixes (`"^c"`).
+
+**Raises**
 
 - `ParseError`: `key` is not a single key (with optional modifier prefixes).
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
-### `release(key)`
+### `release`
+
+```py
+release(key: str) -> None
+```
 
 Drops a hold taken with `press()`. Keys also held by an active mapping stay down.
 
-Raises:
+**Parameters**
+
+- `key` (`str`): the key to release.
+
+**Raises**
 
 - `ParseError`: `key` is not a single key.
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 
-### `tap(key)`
+### `tap`
 
-Taps `key` (with modifier prefixes) on the output side.
+```py
+tap(key: str) -> None
+```
 
-Raises:
+Taps `key` on the output side.
+
+**Parameters**
+
+- `key` (`str`): a single key, with optional modifier prefixes (`"^c"`).
+
+**Raises**
 
 - `ParseError`: `key` is not a single key (with optional modifier prefixes).
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
@@ -486,11 +617,19 @@ mapper.release("left_shift")
 mapper.tap("^c")             # ctrl+c
 ```
 
-### `sync(timeout=1000)`
+### `sync`
 
-Blocks until every event queued to this node before the call has been processed. Returns `None`.
+```py
+sync(timeout: float = 1000) -> None
+```
 
-Raises:
+Blocks until every event queued to this node before the call has been processed.
+
+**Parameters**
+
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `NodeClosed`: map2 shut down (see [`closed`](#closed)).
 - `Timeout`: the node didn't finish within `timeout` milliseconds.
@@ -512,24 +651,48 @@ reader.send("{a up}")
 
 Shared by every mapper type. See [Routing](/map2/guides/routing/).
 
-### `link_to(target)`
+### `link_to`
+
+```py
+link_to(target: DestinationNode) -> None
+```
 
 Links this node's output to `target`. Loops (also linking a node to itself) are allowed; see
 [Cycles](/map2/guides/routing/#cycles).
 
-Raises:
+**Parameters**
+
+- `target` (`DestinationNode`): the mapper or [Writer](/map2/reference/writer/) to send events to.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-### `unlink_to(target)`
+### `unlink_to`
 
-Removes the link to `target`; returns whether it existed.
+```py
+unlink_to(target: DestinationNode) -> bool
+```
 
-Raises:
+Removes the link to `target`.
+
+**Parameters**
+
+- `target` (`DestinationNode`): the node to unlink.
+
+**Returns**
+
+`True` if the link existed.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-### `unlink_to_all()`
+### `unlink_to_all`
+
+```py
+unlink_to_all() -> None
+```
 
 Removes all outgoing links.
 
@@ -544,23 +707,48 @@ mapper.link_to(gamepad)            # the output goes to the gamepad now
 mapper.unlink_to_all()
 ```
 
-### `link_from(target)`
+### `link_from`
+
+```py
+link_from(target: SourceNode) -> None
+```
 
 Links `target`'s output to this node.
 
-Raises:
+**Parameters**
+
+- `target` (`SourceNode`): the [Reader](/map2/reference/reader/), [Device](/map2/reference/device/) or
+  mapper to receive events from.
+
+**Raises**
 
 - `TypeError`: `target` is not a source node.
 
-### `unlink_from(target)`
+### `unlink_from`
 
-Removes the link from `target`; returns whether it existed.
+```py
+unlink_from(target: SourceNode) -> bool
+```
 
-Raises:
+Removes the link from `target`.
+
+**Parameters**
+
+- `target` (`SourceNode`): the node to unlink.
+
+**Returns**
+
+`True` if the link existed.
+
+**Raises**
 
 - `TypeError`: `target` is not a source node.
 
-### `unlink_from_all()`
+### `unlink_from_all`
+
+```py
+unlink_from_all() -> None
+```
 
 Removes all incoming links.
 
@@ -575,7 +763,11 @@ mapper.unlink_from(mouse)   # only the keyboard is left
 mapper.unlink_from_all()
 ```
 
-### `unlink_all()`
+### `unlink_all`
+
+```py
+unlink_all() -> None
+```
 
 Removes all incoming and outgoing links.
 
@@ -589,11 +781,19 @@ mapper.unlink_all()
 reader.link_to(writer)  # events bypass the mapper now
 ```
 
-### `insert_before(target)`
+### `insert_before`
 
-Inserts the mapper `target` between this node and the nodes linked to it (`prev -> target -> self`).
+```py
+insert_before(target: AnyMapper) -> None
+```
 
-Raises:
+Inserts a mapper between this node and the nodes linked to it (`prev -> target -> self`).
+
+**Parameters**
+
+- `target` (`AnyMapper`): the mapper to insert.
+
+**Raises**
 
 - `TypeError`: `target` is not a mapper.
 
@@ -608,11 +808,19 @@ chords = map2.ChordMapper()
 mapper.insert_before(chords)
 ```
 
-### `insert_after(target)`
+### `insert_after`
 
-Inserts the mapper `target` between this node and the nodes it is linked to (`self -> target -> next`).
+```py
+insert_after(target: AnyMapper) -> None
+```
 
-Raises:
+Inserts a mapper between this node and the nodes it is linked to (`self -> target -> next`).
+
+**Parameters**
+
+- `target` (`AnyMapper`): the mapper to insert.
+
+**Raises**
 
 - `TypeError`: `target` is not a mapper.
 

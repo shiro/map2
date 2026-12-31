@@ -7,7 +7,7 @@ sidebar:
 
 A `Writer` creates a virtual input device (through `/dev/uinput`) and writes the events it receives into
 it. The desktop sees it as one more keyboard, mouse or gamepad. Events are written in frames;
-`pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#closetimeout1000)
+`pressed_keys` tracks what the device holds, and held keys are released on [`close()`](#close)
 and at shutdown. Writing to `/dev/uinput` needs permission, see
 [Running without root](/map2/guides/secure-setup/) and [Writing output](/map2/guides/writing-output/).
 
@@ -45,7 +45,7 @@ map2.Writer(
 
 All arguments are keyword-only.
 
-Raises:
+**Raises**
 
 - `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
   `capabilities`.
@@ -125,16 +125,16 @@ Node name used in error messages.
 - Type: `int`
 - Default: `20`
 
-When the Writer [closes](#closetimeout1000) or map2 shuts down, how many milliseconds the virtual
+When the Writer [closes](#close) or map2 shuts down, how many milliseconds the virtual
 device stays after its last event. This gives the desktop and other programs that read the device
 time to see it. `0` destroys the device right away.
 
 ### `model`, `layout`, `variant`, `options`
 
 - Type: `str`
-- Default: the [`map2.default()`](/map2/reference/map2/#defaultoptions) values
+- Default: the [`map2.default()`](/map2/reference/map2/#default) values
 
-XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
+XKB keyboard layout used to turn characters in [`send()`](#send) into keys.
 
 ## Properties
 
@@ -143,7 +143,7 @@ XKB keyboard layout used to turn characters in [`send()`](#sendval) into keys.
 - Type: `frozenset[str]`
 
 Keys currently held on the output device (canonical names), e.g. `frozenset({"left_ctrl", "a"})`.
-A key held by several sources (two keyboards, or a keyboard and [`send()`](#sendval)) is held until the
+A key held by several sources (two keyboards, or a keyboard and [`send()`](#send)) is held until the
 last one releases it, see
 [several sources](/map2/guides/writing-output/#several-sources-into-one-writer).
 
@@ -163,18 +163,25 @@ The node name (`name=`, or an automatic one).
 
 - Type: `list[SourceNode]`
 
-The nodes linked to this writer (a new list; change links with [`link_from`](#link_fromtarget)/
-[`unlink_from`](#unlink_fromtarget)).
+The nodes linked to this writer (a new list; change links with [`link_from`](#link_from)/
+[`unlink_from`](#unlink_from)).
 
 ## Methods
 
-### `send(val)`
+### `send`
 
-Writes a [key sequence](/map2/guides/keys-and-sequences/) to the virtual device. `send()` holds keys
-on its own: releasing a key that a linked source also holds doesn't release it on the device, and a
-`{key up}` for a key `send()` didn't press is ignored.
+```py
+send(val: str) -> None
+```
 
-Raises:
+Writes a key sequence to the virtual device. `send()` holds keys on its own: releasing a key that a linked
+source also holds doesn't release it on the device, and a `{key up}` for a key `send()` didn't press is ignored.
+
+**Parameters**
+
+- `val` (`str`): the [key sequence](/map2/guides/keys-and-sequences/) to write.
+
+**Raises**
 
 - `ParseError`: invalid key sequence.
 - `NodeClosed`: the writer was closed.
@@ -186,33 +193,56 @@ writer = map2.Writer()
 writer.send("{ctrl down}s{ctrl up}")
 ```
 
-### `release_all(timeout=1000)`
+### `release_all`
+
+```py
+release_all(timeout: float = 1000) -> None
+```
 
 Releases every key this writer holds, whoever holds it (after the events already queued), and forgets
-the holds: later releases of those keys from linked sources aren't written. Returns `None` once the
-releases are written. In a callback it queues them and returns at once.
+the holds: later releases of those keys from linked sources aren't written. Returns once the releases are
+written. In a callback it queues them and returns at once.
 
-Raises:
+**Parameters**
+
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `NodeClosed`: the writer was closed.
 - `Timeout`: the releases weren't written within `timeout` milliseconds.
 
-### `flush(timeout=1000)`
+### `flush`
 
-Waits until every event queued so far is written. Returns `None`.
+```py
+flush(timeout: float = 1000) -> None
+```
 
-Raises:
+Waits until every event queued so far is written.
+
+**Parameters**
+
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most.
+
+**Raises**
 
 - `NodeClosed`: the writer was closed.
 - `Timeout`: the events weren't written within `timeout` milliseconds.
 - `RuntimeError`: called in a callback or on a map2 thread, where it can't wait.
 
-### `close(timeout=1000)`
+### `close`
+
+```py
+close(timeout: float = 1000) -> None
+```
 
 Writes what is queued, releases every held key and destroys the virtual device (after
-[`close_delay`](#close_delay)). Calling it again does nothing. Afterwards
-`send()` raises `NodeClosed`. Waits at most `timeout` milliseconds; in a callback it returns at
-once.
+[`close_delay`](#close_delay)). Calling it again does nothing. Afterwards `send()` raises `NodeClosed`.
+
+**Parameters**
+
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most. In a callback `close()`
+  returns at once.
 
 `flush()`, `release_all()` and `close()` together:
 
@@ -228,27 +258,56 @@ writer.close()
 print(writer.closed)        # True
 ```
 
-### `link_from(target)`
+### `link_from`
+
+```py
+link_from(target: SourceNode) -> None
+```
 
 Links `target`'s output to this writer.
 
-Raises:
+**Parameters**
+
+- `target` (`SourceNode`): the [Reader](/map2/reference/reader/), [Device](/map2/reference/device/) or
+  mapper to receive events from.
+
+**Raises**
 
 - `TypeError`: `target` is not a source node.
 
-### `unlink_from(target)`
+### `unlink_from`
 
-Removes the link from `target`; returns whether it existed. Keys that only `target` held are released.
+```py
+unlink_from(target: SourceNode) -> bool
+```
 
-Raises:
+Removes the link from `target`. Keys that only `target` held are released.
+
+**Parameters**
+
+- `target` (`SourceNode`): the node to unlink.
+
+**Returns**
+
+`True` if the link existed.
+
+**Raises**
 
 - `TypeError`: `target` is not a source node.
 
-### `unlink_from_all()`
+### `unlink_from_all`
+
+```py
+unlink_from_all() -> None
+```
 
 Removes all incoming links.
 
-### `unlink_all()`
+### `unlink_all`
+
+```py
+unlink_all() -> None
+```
 
 Removes all links (same as [`unlink_from_all`](#unlink_from_all)).
 

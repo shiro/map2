@@ -7,7 +7,7 @@ sidebar:
 
 A `Device` is one open input device node (`/dev/input/eventN`) for one connection. Most scripts get
 their devices from a [Reader](/map2/reference/reader/) (`reader.devices` and the hotplug callbacks);
-[`Device.open()`](#deviceopenfilter--grabtrue-grab_immediatelyfalse-grab_timeout2000) opens a single
+[`Device.open()`](#deviceopen) opens a single
 device directly. A Device is a link source: linking it routes only this device's events. A
 `DeviceInfo` describes a device without opening it. See [Choosing devices](/map2/guides/devices/).
 
@@ -29,17 +29,25 @@ print(keyboard.pressed_keys)
 map2.wait()
 ```
 
-## `list_devices(filter=None)`
+## `list_devices`
 
 ```py
 map2.list_devices(filter: DeviceFilter | None = None) -> list[DeviceInfo]
 ```
 
-Lists the input devices present right now as [DeviceInfo](#deviceinfo) objects, without opening them,
-optionally filtered like [`Reader(filter=...)`](/map2/reference/reader/#filter). Also listed with the
-other [module functions](/map2/reference/map2/#list_devicesfilternone).
+Lists the input devices present right now, without opening them. Also listed with the other
+[module functions](/map2/reference/map2/#list_devices).
 
-Raises:
+**Parameters**
+
+- `filter` (`DeviceFilter | None`, default `None`): same forms as
+  [`Reader(filter=...)`](/map2/reference/reader/#filter). `None` lists every device.
+
+**Returns**
+
+The matching devices as [DeviceInfo](#deviceinfo) objects.
+
+**Raises**
 
 - `TypeError`: invalid filter or unknown keyword argument (there are no `name=`/`kind=`/`vendor=`/
   `product=`/`path=` shortcuts; use `filter`).
@@ -95,12 +103,11 @@ class Device: ...  # not constructible from Python
 ```
 
 Obtained from [`Reader.devices`](/map2/reference/reader/#devices),
-[`Reader.on_connect`](/map2/reference/reader/#on_connecthandler) callbacks or `Device.open()`.
+[`Reader.on_connect`](/map2/reference/reader/#on_connect) callbacks or `Device.open()`.
 
-### `Device.open(filter, *, grab=True, grab_immediately=False, grab_timeout=2000)`
+### `Device.open`
 
 ```py
-@staticmethod
 Device.open(
     filter: DeviceFilter | None = None,
     *,
@@ -110,18 +117,25 @@ Device.open(
 ) -> Device
 ```
 
-Opens exactly one device matching `filter`. Not hotplug-aware: the Device ends when the device is
-unplugged; use a Reader to follow re-plugs.
+Static method that opens exactly one device matching `filter`. Not hotplug-aware: the Device ends when the
+device is unplugged; use a Reader to follow re-plugs. See [Choosing devices](/map2/guides/devices/#filter).
 
-- `filter`: which device to open (required), same forms as
-  [`Reader(filter=...)`](/map2/reference/reader/#filter) (see [Choosing devices](/map2/guides/devices/#filter)).
-- `grab`: grab the device (default). `False`: read-only, its events still reach other programs.
-- `grab_immediately`: grab right away instead of waiting until no key is held.
-- `grab_timeout`: milliseconds a grab waits for held keys to be released before it grabs anyway
-  (default 2000), for this call and later [`grab()`](#grab-immediatelyfalse) calls. Like
+**Parameters**
+
+- `filter` (`DeviceFilter | None`): which device to open (required). Same forms as
+  [`Reader(filter=...)`](/map2/reference/reader/#filter).
+- `grab` (`bool`, default `True`): grab the device. `False` is read-only: its events still reach other
+  programs.
+- `grab_immediately` (`bool`, default `False`): grab right away instead of waiting until no key is held.
+- `grab_timeout` (`float`, default `2000`): milliseconds a grab waits for held keys to be released before it
+  grabs anyway, for this call and later [`grab()`](#grab) calls. Like
   [`Reader(grab_timeout=...)`](/map2/reference/reader/#grab_timeout).
 
-Raises:
+**Returns**
+
+The opened `Device`.
+
+**Raises**
 
 - `TypeError`: no filter given, invalid filter, unknown keyword argument, `grab`/`grab_immediately`
   not a bool (e.g. a grab mode string such as `"immediate"`), or `grab_timeout` not a number.
@@ -178,8 +192,8 @@ Keys currently held on the device (forwarded or not), canonical names, e.g.
 
 - Type: `list[DestinationNode]`
 
-The nodes this device is linked to (a new list; change links with [`link_to`](#link_totarget)/
-[`unlink_to`](#unlink_totarget)).
+The nodes this device is linked to (a new list; change links with [`link_to`](#link_to)/
+[`unlink_to`](#unlink_to)).
 
 ```python
 import map2
@@ -192,22 +206,45 @@ print(keyboard.pressed_keys, keyboard.is_pressed("left_ctrl"))
 
 ### Methods
 
-#### `is_pressed(key)`
+#### `is_pressed`
 
-Whether `key` is held on the device.
+```py
+is_pressed(key: str) -> bool
+```
 
-A name without a side (`"ctrl"`) matches either side. Only key names work, not characters such as `"!"`.
+Checks whether a key is held on the device.
 
-Raises:
+**Parameters**
+
+- `key` (`str`): a key name such as `"a"` or `"left_ctrl"`. A name without a side (`"ctrl"`) matches either
+  side. Characters such as `"!"` don't work.
+
+**Returns**
+
+`True` if the key is held.
+
+**Raises**
 
 - `ParseError`: unknown key name.
 - `ValueError`: `key` is not a key or button.
 
-#### `abs_value(axis)`
+#### `abs_value`
 
-Last value of an absolute axis (e.g. `"X"`, `"HAT0X"`), or `None` if the device has no such axis.
+```py
+abs_value(axis: str) -> int | None
+```
 
-Raises:
+Reads the last value of an absolute axis.
+
+**Parameters**
+
+- `axis` (`str`): the axis name, e.g. `"X"` or `"HAT0X"`.
+
+**Returns**
+
+The value, or `None` if the device has no such axis.
+
+**Raises**
 
 - `ValueError`: unknown axis name.
 
@@ -218,23 +255,38 @@ pad = map2.Device.open("/dev/input/by-id/my-gamepad", grab=False)
 print(pad.abs_value("X"))  # None if the device has no X axis
 ```
 
-#### `grab(*, immediately=False)`
+#### `grab`
 
-Grabs the device (other programs stop receiving its events). By default the grab waits until no key
+```py
+grab(*, immediately: bool = False) -> None
+```
+
+Grabs the device, so other programs stop receiving its events. By default the grab waits until no key
 is held on the device, but no longer than the `grab_timeout` given to `Device.open()` or the Reader
-(2000 ms by default). Events are still forwarded meanwhile, so keys held now release correctly.
-`immediately=True` grabs right away. Does nothing if the device is already grabbed.
+(2000 ms by default). Events are still forwarded meanwhile, so keys held now release correctly. Does nothing
+if the device is already grabbed.
 
-Raises:
+**Parameters**
+
+- `immediately` (`bool`, default `False`): grab right away instead of waiting until no key is held.
+
+**Raises**
 
 - `DeviceError`: grabbing failed, e.g. `DeviceBusy`.
 
-#### `ungrab(release=True)`
+#### `ungrab`
 
-Ungrabs the device. With `release=True`, keys map2 forwarded as held are released first. Events keep
-being read and forwarded (like `grab=False`).
+```py
+ungrab(release: bool = True) -> None
+```
 
-Raises:
+Ungrabs the device. Events keep being read and forwarded (like `grab=False`).
+
+**Parameters**
+
+- `release` (`bool`, default `True`): first release the keys map2 forwarded as held.
+
+**Raises**
 
 - `DeviceError`: ungrabbing failed.
 
@@ -246,17 +298,32 @@ keyboard.grab()    # other programs stop seeing its keys
 keyboard.ungrab()  # and see them again
 ```
 
-#### `close(timeout=1000)`
+#### `close`
+
+```py
+close(timeout: float = 1000) -> None
+```
 
 Stops reading: releases held keys, ungrabs and closes the device. Calling it again does nothing.
-Waits at most `timeout` milliseconds until that is done, except in a callback, where it returns at
-once.
 
-#### `on_disconnect(callback)`
+**Parameters**
 
-Calls `callback(device)` once the device disconnects (after its keys were released). `None` removes it.
+- `timeout` (`float`, default `1000`): how many milliseconds to wait at most. In a callback `close()`
+  returns at once.
 
-Raises:
+#### `on_disconnect`
+
+```py
+on_disconnect(callback: Callable[[Device], object] | None) -> None
+```
+
+Sets a callback that runs once the device disconnects, after its keys were released.
+
+**Parameters**
+
+- `callback` (`Callable[[Device], object] | None`): called as `callback(device)`. `None` removes it.
+
+**Raises**
 
 - `TypeError`: `callback` is neither callable nor `None`, or is an `async` function.
 
@@ -268,36 +335,67 @@ keyboard = map2.Device.open("/dev/input/by-id/my-keyboard")
 keyboard.on_disconnect(lambda device: print(device.name, "is gone"))
 ```
 
-#### `send(val)`
+#### `send`
 
-Injects a [key sequence](/map2/guides/keys-and-sequences/) as if this device sent it. Characters use the
-Reader's layout. A device opened with `Device.open()` uses the
-[`map2.default()`](/map2/reference/map2/#defaultoptions) layout.
+```py
+send(val: str) -> None
+```
 
-Raises:
+Injects a key sequence as if this device sent it. Characters use the Reader's layout. A device opened with
+`Device.open()` uses the [`map2.default()`](/map2/reference/map2/#default) layout.
+
+**Parameters**
+
+- `val` (`str`): the [key sequence](/map2/guides/keys-and-sequences/) to send.
+
+**Raises**
 
 - `ParseError`: invalid key sequence.
 - `DeviceDisconnected`: the device was closed or unplugged.
 
-#### `link_to(target)`
+#### `link_to`
 
-Links this device's output to `target` (a mapper or Writer). Only this device's events take that route;
+```py
+link_to(target: DestinationNode) -> None
+```
+
+Links this device's output to `target`. Only this device's events take that route;
 nodes linked to its Reader still get them too. See
 [Per-device routing](/map2/guides/devices/#per-device-routing) and [Routing](/map2/guides/routing/).
 
-Raises:
+**Parameters**
+
+- `target` (`DestinationNode`): the mapper or [Writer](/map2/reference/writer/) to send events to.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-#### `unlink_to(target)`
+#### `unlink_to`
 
-Removes the link to `target`; returns whether it existed.
+```py
+unlink_to(target: DestinationNode) -> bool
+```
 
-Raises:
+Removes the link to `target`.
+
+**Parameters**
+
+- `target` (`DestinationNode`): the node to unlink.
+
+**Returns**
+
+`True` if the link existed.
+
+**Raises**
 
 - `TypeError`: `target` is not a destination node.
 
-#### `unlink_to_all()`
+#### `unlink_to_all`
+
+```py
+unlink_to_all() -> None
+```
 
 Removes all outgoing links.
 
