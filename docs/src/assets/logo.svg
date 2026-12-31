@@ -9,6 +9,6 @@
 }
 </style>
 <rect class="fg" x="24" y="24" width="208" height="208" rx="44" stroke-width="16"/>
-<path class="fg" d="M60 112V62L84.0 93L108 62V112" stroke-width="14"/>
-<path class="accent" d="M162 163.0A17.0 17.0 0 0 1 196 163.0C196 177 170.5 182 162 196H196" stroke-width="14"/>
+<path id="m" class="fg" d="M60 112V62L84 93L108 62V112" stroke-width="14"/>
+<path id="two" class="accent" d="M162 163A17 17 0 0 1 196 163C196 177 170.5 182 162 196H196" stroke-width="14"/>
 </svg>

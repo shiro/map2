@@ -21,7 +21,8 @@ With Nix: `nix-shell -p nodejs pnpm --run "pnpm install && pnpm dev"`.
 - `src/content/docs/2.x/`: the frozen 2.x docs (see [Versions](#versions)).
 - `src/content/docs/releases/`: unversioned pages (the changelog).
 - `src/assets/logo.svg`: the logo. Its colors are the CSS variables `--logo-fg` and `--logo-accent`, for
-  pages that inline it. The site and the README use `logo-light.svg` and `logo-dark.svg`.
+  pages that inline it. `scripts/logo.mjs` generates the favicon, the light and dark versions and the PNGs
+  from it in every build.
 - `src/data/keys.json`: the key table, generated from the Rust key definitions by
   `scripts/gen-key-table.sh`; rendered by `src/components/KeyTable.astro`.
 

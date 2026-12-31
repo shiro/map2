@@ -1,7 +1,7 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/shiro/map2/master/docs/src/assets/logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/shiro/map2/master/docs/src/assets/logo-light.svg" alt="map2 logo" width="128" height="128">
+    <source media="(prefers-color-scheme: dark)" srcset="https://shiro.github.io/map2/logo-dark.svg">
+    <img src="https://shiro.github.io/map2/logo-light.svg" alt="map2 logo" width="128" height="128">
   </picture>
   <h1>map2</h1>
   <h3>Linux input remapping<br />Remap your keyboard, mouse, gamepad and more!</h3>

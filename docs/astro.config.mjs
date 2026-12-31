@@ -3,6 +3,9 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import catppuccin from '@catppuccin/starlight';
 import starlightVersions from 'starlight-versions';
+import { generateLogos } from './scripts/logo.mjs';
+
+await generateLogos();
 
 /**
  * Redirects for pages that moved: each old path is served both as /map2/<old> and /map2/en/<old>
@@ -60,9 +63,10 @@ export default defineConfig({
 		starlight({
 			title: 'map2',
 			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
-			logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg' },
+			logo: { light: './src/assets/generated/logo-light.svg', dark: './src/assets/generated/logo-dark.svg' },
 			expressiveCode: { themes: ['catppuccin-macchiato', 'catppuccin-latte'] },
 			head: [
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/map2/favicon.png' } },
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/map2/apple-touch-icon.png' } },
 				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://shiro.github.io/map2/social.png' } },
 				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'The map2 logo' } },
