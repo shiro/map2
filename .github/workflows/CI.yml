@@ -133,7 +133,8 @@ jobs:
         run: |
           docker run --rm --platform ${{ matrix.platform }} ${{ matrix.docker }} -v "$PWD:/src:ro" \
             python:3.12-slim sh -ec '
-              apt-get update -q >/dev/null && apt-get install -qy xkb-data >/dev/null
+              # the tests load libxkbcommon themselves, the wheel has its own copy
+              apt-get update -q >/dev/null && apt-get install -qy libxkbcommon0 xkb-data >/dev/null
               pip install -q --root-user-action ignore pytest pytest-timeout /src/dist/*.whl
               cp -r /src /map2 && cd /map2
               # test the installed package, not the sources
