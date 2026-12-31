@@ -7,6 +7,8 @@ import { generateLogos } from './scripts/logo.mjs';
 
 await generateLogos();
 
+const codeThemes = { dark: 'catppuccin-macchiato', light: 'catppuccin-latte' };
+
 /**
  * Redirects for pages that moved: each old path is served both as /map2/<old> and /map2/en/<old>
  * (the pre-Starlight site had a language prefix). Example pages kept their names, so only their
@@ -30,6 +32,9 @@ export default defineConfig({
 	site: 'https://shiro.github.io',
 	base: '/map2',
 	// the examples pages embed ../examples/*.py and the changelog page ../CHANGELOG.md
+	// Starlight's code blocks don't use this, but Astro only renders cached pages again if an option outside
+	// of `integrations` changes, and they contain the colors of the code themes.
+	markdown: { shikiConfig: { themes: codeThemes } },
 	vite: { server: { fs: { allow: ['..'] } } },
 	// pages of the 2.x docs and of the old site (/en/...) that moved; also what the version picker
 	// links to when switching from a 2.x page to the latest docs
@@ -64,7 +69,12 @@ export default defineConfig({
 			title: 'map2',
 			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
 			logo: { light: './src/assets/generated/logo-light.svg', dark: './src/assets/generated/logo-dark.svg' },
-			expressiveCode: { themes: ['catppuccin-macchiato', 'catppuccin-latte'] },
+			expressiveCode: {
+				themes: [codeThemes.dark, codeThemes.light],
+				// Styles in the page itself: a stylesheet would be linked in the middle of the page, and code
+				// would show up unstyled until it is loaded.
+				emitExternalStylesheet: false,
+			},
 			head: [
 				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/map2/favicon.png' } },
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/map2/apple-touch-icon.png' } },
