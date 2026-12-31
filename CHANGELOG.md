@@ -5,191 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed
-
-These changes can break 3.0 scripts:
-
-- Every duration is now in milliseconds, so the `_ms` suffixes are gone:
-  - `ChordMapper(timeout_ms=...)` is `ChordMapper(timeout=...)`, and a negative value raises
-    `ValueError` (was `OverflowError`); `ModifierMapper(hold_after_ms=...)` is
-    `ModifierMapper(hold_after=...)`.
-  - The `timeout` of every call that waits is in milliseconds instead of seconds: `sync()`,
-    `reset()`, `release_all()`, `map2.reset_all()`, `Writer.flush()` / `release_all()` / `close()`,
-    `map2.wait()`, `map2.shutdown()`, `map2.session()` and `map2.testing.settle()` / `advance()` /
-    `run_timers()`. Multiply existing values by 1000 (`sync(timeout=0.5)` becomes `sync(timeout=500)`).
-  - `NodeState.active[...]["held_for"]` is in milliseconds.
-  - Messages report milliseconds, e.g. `Mapper 'nav' didn't finish reset() within 500 ms`.
-- `map2.shutdown()` and `map2.session()` default to `timeout=None`, which uses
-  `map2.default(shutdown_timeout=...)` (1000 ms unless changed).
-- `TextMapper.map()` accepts hotstrings of any length (the limit was 32 characters); the typed-text
-  buffer grows to fit the longest one.
-- A built-in function that is mapped only gets arguments for its required parameters. `mapper.map("a", d.setdefault)`
-  with a dict `d` stored `d["a"] = "down"` and now stores `None`; use `lambda key, state: d.setdefault(key, state)`.
-  One that takes any number of arguments, such as `print`, still gets the key and the state, and so does one whose
-  signature Python can't read, such as `d.pop`.
-
-### Added
-
-Timings that were fixed are now arguments with the old values as defaults (all in milliseconds):
-
-- `map2.default()` takes `async_timeout` (how long a node waits for an `async def` callback, 5000),
-  `slow_callback` (when a running callback is reported as slow, 2000) and `shutdown_timeout` (the
-  timeout of shutdowns that aren't given one: at interpreter exit, after `map2.exit()`, and for
-  `map2.shutdown()` / `map2.session()`, 1000). `None` restores the default.
-- `Reader(grab_timeout=2000)` and `Device.open(grab_timeout=2000)`: how long a grab waits for held
-  keys to be released before grabbing anyway. `Reader(on_connect_timeout=2000)`: how long a device's
-  events are held back while `on_connect` runs.
-- `ModifierMapper(tap_duration=50)`: how long the default click holds the trigger key down.
-- `TextMapper(callback_delay=10)`: per erased character, how long a hotstring callback waits after
-  the backspaces.
-- `Writer(close_delay=20)`: how long a closing Writer keeps its device after its last event.
-- `Reader.close(timeout=1000)` and `Device.close(timeout=1000)`, like `Writer.close()`.
-
-`ModifierMapper.interrupt()` acts as if another key was pressed while the trigger is held: the
-release doesn't run the click action and, with `hold`, the trigger starts acting as its hold key.
-It lets input that doesn't pass through the node, such as a mouse click on another device, cancel
-the click.
-
-Functions of map2 can be mapped as they are, e.g. `mapper.map("f12 down", map2.exit)` or `map2.reset_all`. They got
-the key as their first optional argument, e.g. as the exit code, and failed.
-
-### Fixed
-
-- A symlink in `filter=` such as `/dev/input/by-id/...` is followed each time a device appears, not only
-  when the Reader or Watcher is created. The device now opens when it is plugged in later or gets another
-  event number, and another device that takes over the old number no longer matches.
-- A Reader that has no permission for any matching device raises after about 1.5 seconds, however many
-  devices match. With seven or more it waited 10 seconds, then raised nothing and logged "no input device
-  matches the filter yet". That warning also no longer appears for a Reader created in a callback when a
-  device does match.
-- `ModifierMapper(hold=...)` no longer presses the hold key for a key the node maps while a virtual
-  modifier it doesn't know is held.
-- `ChordMapper` keeps the order of modifiers and held-back keys. Typing j and then shift gave J, and
-  letting go of shift right after J gave j. Pressing or releasing a modifier now ends the wait for a
-  chord.
-- The key `brightness_max` can be mapped and sent. It showed up in `pressed_keys`, but `map()` didn't know
-  the name.
-- `"<"` means shift+comma on the US layout instead of the extra key of ISO keyboards, which ANSI keyboards
-  don't have. `map("<", ...)` never fired there. The same goes for a few other layouts where both type
-  the character, e.g. Polish. Map `102nd` for the extra key.
-- `python -m map2 monitor` prints numpad keys and the extra ISO key by name (`kpplus`, `102nd`). It
-  printed the character they type, which means another key when you use it in `map()`.
-- `is_pressed("ctrl")` on a Reader or Device matches either side, like `is_held("ctrl")`. It only looked at
-  the left key.
-- `Device.send()` on a Reader's device uses the Reader's layout. With `Reader(layout="de")`, `send("z")`
-  typed y.
-- `map2.testing.settle()` waits for keys sent with `Device.send()`. A test could read the Writer before they
-  arrived.
-- `Reader.grab()` and `Reader.ungrab()` handle every device before they raise. After an error on one device,
-  the rest stayed as they were.
-- A Reader keeps trying to open a matching device that is busy or not permitted yet. It gave up after the
-  first try until the device was plugged in again. When no matching device can be opened, the constructor
-  still raises.
-- A Reader or `Device.open()` with a broad filter such as `{"kind": "keyboard"}` no longer opens the virtual
-  devices of the script's own Writers. Grabbing one took the output away from the desktop and fed it back
-  into the script. Give the exact `path` or `name` of such a device to read it.
-- `map2.shutdown()` closes Watchers, as documented. They kept calling `on_connect` afterwards and `closed`
-  stayed false.
-- `TextMapper` matches what appears on screen when Caps Lock is on: typing btw shows BTW, so the hotstring
-  `"btw"` no longer fires and `"BTW"` does. Pressing Caps Lock no longer forgets the text typed before it.
-  If your desktop gives Caps Lock another meaning with an XKB option such as `ctrl:nocaps`, set the same
-  `options=` in `map2.default()`.
-- `ChordMapper` types held-back keys in the order you pressed them. Pressing j and l and letting go of l
-  first typed "lj" when a longer chord such as j+k+l was mapped.
-- Removing a link (`unlink_to()`, `unlink_from()`, `insert_after()`, ...) while a key is held releases the
-  key in the node behind it. The key stayed down, and your desktop kept repeating it, until you pressed it
-  again with the link restored.
-- `map2.wait(signals=[...])` with a signal that is unknown, can't be handled or is listed twice leaves the
-  signal handlers as they were. Ctrl+C no longer did anything afterwards.
-- `VirtualWriter.send()` types every code point. Flags, joined emoji and combining accents lost all but
-  their first one.
-- `map2.Window` connects again when the X11 or Wayland display server goes away and comes back; it stopped
-  for good. Until then no window counts as focused, on Hyprland too.
-- On X11, `map2.Window` notices when the focused window changes its title, as on the other desktops.
-- A default Writer can send the keys `zoom` and `screen`. They were missing from its key list, so the kernel
-  dropped them.
-- `python -m map2 monitor` prints the yen key of Japanese keyboards as `yen`. The backslash it showed maps
-  another key.
-- `layout=` on a node or in `map2.default()` no longer inherits the `variant` of the default layout, and a
-  layout that can't be loaded is reported with its variant.
-- `python -m map2 monitor` prints every line at once when its output goes to a pipe or a file.
-- A mapping to an `"up"` or `"repeat"` state also runs when the key itself is mapped to a single key
-  (`map("a", "b")` and `map("a up", "c")`). It was ignored, except when a modifier ended the mapping.
-- The modifiers of a mapping's destination no longer reach the next key. With `map("1", "!")`, pressing a
-  before letting go of 1 gave `!A`, and with `map_key("c", "^c")` the next letter became a ctrl shortcut.
-  Pressing another key now ends such a mapping first, as it already did for `map("^a", "b")`. A key mapped to
-  a modifier keeps it for the following keys.
-- After `ModifierMapper.reset()`, letting go of a trigger that was held no longer runs a mapping of its `"up"`
-  state, as for every other key held during a reset.
-- `VirtualWriter` ends its keymap with a NUL byte, which compositors read up to. Without it, a keymap that
-  filled its last memory page could crash the compositor.
-- Several `*` mappings no longer switch each other off. With `map("*capslock", "{esc}")` and
-  `map("*^h", "{left}")`, ctrl+capslock stayed capslock.
-- Callbacks no longer get `"A"` for a when the shift you hold is remapped or the trigger of a
-  `ModifierMapper`. The mapping matched without shift, only the name had it.
-- `map2.testing`: an event dropped by a node left over from an earlier session no longer fails the current one (`map2.reset_all()` reaches such nodes).
-- A mapper that is freed releases the keys it holds in the nodes behind it. A hotkey that replaced its own
-  mapper (`map("^a", ...)`) left ctrl pressed on your desktop.
-- A key held by two mappers that feed the same node no longer stays down after the keyboard of one is
-  unplugged.
-- Linking a device of a Reader directly to a Writer that the Reader is linked to no longer leaves a key down
-  that was held at that moment.
-- A modifier that a callback forwards by returning `True` ends mappings that don't expect it, like an unmapped
-  modifier.
-- `TextMapper` counts numpad digits as typed text while Num Lock is on. They cleared the buffer, so a hotstring
-  such as `"v2"` never fired with the 2 of the numpad.
-- `map2.exit()` is no longer lost when `map2.wait(raise_errors=True)` raises a callback's error at the same
-  moment. The next `wait()` went on, and every later `exit()` did nothing.
-- `map2.testing`: a timer of a node that was freed no longer fails the session as a dropped event.
-- `VirtualWriter.send()` presses Enter for `"\n"`. It sent the Linefeed key, which most applications ignore.
-- `Reader.grab()` and `Reader.ungrab()` also reach a device that was plugged in and is still being opened. It
-  kept the mode from before the call.
-- Ctrl+C while `Writer.close()` waits raises `KeyboardInterrupt`. It was lost if closing took longer than
-  50 ms.
-- A closing Writer keeps its device for `close_delay` (20 ms) after its last event, not only when it still had
-  keys to release. The last characters of a script that types something and exits could get lost.
-- A `map2.Window` is closed when map2 shuts down, as documented. Its callbacks kept running and failed with
-  `NodeClosed` when they changed a mapping.
-- `examples/hello_world.py` waits a second before typing. Desktops miss what a new virtual keyboard sends before
-  they have opened it, so the text could get lost.
-- `VirtualWriter.send()` can be called from several threads at once, e.g. by callbacks of two mappers. One text
-  is typed after the other; the second call failed with `RuntimeError: Already borrowed` and its text was lost.
-- `map2.testing`: a burst of a loop (see `map2.LoopError`) ends on the virtual clock, after `advance(500)`. It
-  ended after 500 ms of real time, so what a test saw depended on how fast it ran.
-- `map2.exit()` is no longer lost when a signal ends `map2.wait()` at the same moment. `wait()` returned the
-  signal's name, and every later `exit()` did nothing.
-- `map2.shutdown()` waits for a shutdown that a callback or another thread has started, within its `timeout`, and so
-  does the end of the script, for as long as the other one may take. With `mapper.map("esc", lambda:
-  map2.shutdown())`, a script that ended at that moment cut off its `on_shutdown` hooks and the release of held keys.
-- A panic in an `on_shutdown` hook no longer keeps every later shutdown from closing anything.
-- The first `async def` callback of a script works after the main thread has ended, while other threads keep the
-  script running. It failed with `can't register atexit after shutdown`. It also no longer delays the first key by
-  the time that importing asyncio takes.
-- `Reader.close()` and `Writer.close()` wait for a close that a callback has started. Opening the device again
-  right after that could fail with `DeviceBusy`.
-- At the end of a script, a Writer that was already closed or freed still gets its `close_delay`. The last characters
-  that a function typed with a Writer of its own could get lost.
-- `Window.close()`, `Window.off()`, `Watcher.close()` and `Reader.close()` also end the callbacks for events that
-  are still queued, e.g. while an earlier callback was running. `Reader.close()` still calls `on_disconnect` for its
-  devices, except for one that `on_connect` wasn't called for because of the close. `Window.off()` with a
-  subscription of another Window does nothing; it removed one of its own.
-- `Reader.on_connect()` called while a device connects no longer lets the callback that it replaced run after the
-  new one for that device.
-- A script no longer crashes at its end ("FATAL: exception not rethrown" or a segmentation fault) with Python 3.10 to
-  3.12 if a callback is still running then, or if a daemon thread is in a map2 call that waits, such as
-  `mapper.sync()`.
-- A device's events are held back while a callback that `Reader.on_connect()` sets runs for it, as documented, also if
-  the device is open already or connects at that moment. They were delivered while the callback was still running.
-- `VirtualWriter.send()` connects again after the compositor was restarted, instead of failing until a new
-  `VirtualWriter` is created.
-- `map2.testing`: starting a session forgets the callback errors stored before it, so a later
-  `map2.wait(raise_errors=True)` doesn't raise them.
-- `map2.testing.settle()` waits until a Reader, Writer or Device that a callback closes has released its keys. A test
-  could read the Writer before that.
-
-## [3.0.0] - 2026-12-25
+## [3.0.0] - 2026-12-31
 
 3.0 is a breaking release; most scripts need small edits. See the "Upgrading from 2.x" docs page.
 Python 3.10 or newer is required.
@@ -198,6 +14,7 @@ Python 3.10 or newer is required.
 
 These changes can break 2.x scripts:
 
+- Every duration is in milliseconds.
 - `Reader(patterns=[...])` is replaced by `Reader(filter=...)`. A device path works as is
   (`filter="/dev/input/by-id/my-keyboard"`, or a list of paths); see `filter=` below for regexes.
   Passing `patterns=` raises `TypeError`.
@@ -206,7 +23,7 @@ These changes can break 2.x scripts:
   fewer parameters still work (`lambda: ...`), so check `state` if you only want to act once.
 - `async def` mapping callbacks are awaited by the node: their return value works like a regular
   callback's and key order is kept, so a slow coroutine delays that node (2.x started the coroutine
-  and moved on). A coroutine still running after 5 s is cancelled and its event dropped (with an
+  and moved on). A coroutine still running after 5000 ms is cancelled and its event dropped (with an
   error). Hotplug, window and `on_shutdown` callbacks, `on_error` handlers and device filters
   raise `TypeError` for `async def` functions.
 - When a modifier changes while a mapped key is held so the mapping no longer matches (`^a → b`,
@@ -254,9 +71,10 @@ These changes can break 2.x scripts:
   `on_error` handler), calls that normally wait (`sync()`, `reset()`, `release_all()`,
   `Writer.flush()`, `Device.grab()`, `Reader.close()`, `map2.reset_all()`, `map2.shutdown()`, ...)
   are queued in order and return at once. For example, `device.grab()` in `Reader.on_connect` used
-  to block for 2 s and then fail. `sync()`, `Writer.flush()`, `map2.wait()` and
+  to block for 2 seconds and then fail. `sync()`, `Writer.flush()`, `map2.wait()` and
   `map2.testing.settle()` only wait, so they raise `RuntimeError` in a callback.
-- Wheels use the stable ABI (`abi3`): one wheel per platform works on every CPython >= 3.10.
+- Wheels use the stable ABI (`abi3`): one wheel per platform works on every CPython >= 3.10. They need glibc 2.34
+  or newer (Debian 12, Ubuntu 22.04, RHEL 9), and there are no PyPy wheels any more.
 
 ### Added
 
@@ -335,7 +153,7 @@ These changes can break 2.x scripts:
   require through. It breaks out like an exact mapping when a modifier its source requires (real or
   virtual) is released.
 - `map2.__version__`, the installed version (handy in bug reports).
-- `ChordMapper(timeout_ms=50)`: the time window for the keys of a chord (it was fixed at 50 ms).
+- `ChordMapper(timeout=50)`: the time window for the keys of a chord (it was fixed at 50 ms).
 - `map()` (Mapper, ModifierMapper, ChordMapper, `map_click`) warns with a `UserWarning` when the
   destination is most likely a mistake: a bare key name (`"esc"` types e-s-c, use `"{esc}"`), a bare
   virtual name (`"%launch"`, use `"{%launch}"`) or a modifier combination (`"^c"` types ^ and c, use
@@ -356,7 +174,7 @@ These changes can break 2.x scripts:
   is released; a tap alone still runs the click action. `ModifierMapper("capslock",
   hold="left_ctrl")` with `map_click("{esc}")` is escape when tapped and ctrl when held, including
   for named keys, mouse buttons and key repeat (no `map_fallback` workaround needed). Explicit
-  mappings still win and run without `hold`. `hold_after_ms=` also engages `hold` after the trigger
+  mappings still win and run without `hold`. `hold_after=` (milliseconds) also engages `hold` after the trigger
   was held that long on its own (e.g. for ctrl+scroll). `NodeState.holding` reports whether the
   trigger currently acts as `hold`.
 - `map2.Window` works on Sway, river, Wayfire, labwc, niri and other Wayland compositors with the
@@ -368,6 +186,15 @@ These changes can break 2.x scripts:
   for events that can't change it, and mapping lookups, snapshots and output flushing allocate less
   (about 1.6× the throughput of a single Mapper, 1.8× for three chained ones). Benchmarks and numbers
   are in `bench/`.
+- `ModifierMapper.interrupt()` acts as if another key was pressed while the trigger is held, so input that
+  doesn't pass through the node, such as a mouse click on another device, can cancel the click action.
+- Functions of map2 can be mapped as they are, e.g. `mapper.map("f12 down", map2.exit)`. A built-in function that
+  is mapped only gets arguments for its required parameters.
+- Timings are arguments: `map2.default(async_timeout=, slow_callback=, shutdown_timeout=)`,
+  `Reader(grab_timeout=, on_connect_timeout=)`, `Device.open(grab_timeout=)`, `ModifierMapper(tap_duration=)`,
+  `TextMapper(callback_delay=)` and `Writer(close_delay=)`.
+- `TextMapper.map()` accepts hotstrings of any length.
+- Packages for Debian and Ubuntu, and a Nix flake with a NixOS module.
 
 ### Fixed
 
@@ -396,6 +223,12 @@ These changes can break 2.x scripts:
 - `on_shutdown` hooks ran again on every later shutdown (`with map2.session():` plus exit), and hooks
   registered in a `map2.testing` session leaked into later sessions; repeated `map2.exit()` calls
   raised one `SystemExit` each (the first code now wins).
+- `VirtualWriter.send()` types every code point (flags, joined emoji and combining accents lost all but their first
+  one), presses Enter for `"\n"`, and connects again after the compositor was restarted. Its keymap ends with a NUL
+  byte, which compositors read up to.
+- TextMapper matches what appears on screen when Caps Lock is on: typing btw shows BTW, so the hotstring `"BTW"`
+  fires. If your desktop gives Caps Lock another meaning with an XKB option such as `ctrl:nocaps`, set the same
+  `options=` in `map2.default()`.
 - Use-after-free and type-confusion soundness bugs in the vendored evdev bindings.
 - AUR package: install the abi3 wheel with `python-installer` (it pinned a Python 3.12 wheel, which
   doesn't install on newer Arch Python), and drop the bogus i686 source entry.
