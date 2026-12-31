@@ -66,6 +66,12 @@ fn candidate_cost(key: EV_KEY, mods: ModifierSet) -> (bool, u8, u32, u8, u32) {
 impl XKBTransformer {
     pub fn new(model: &str, layout: &str, variant: Option<&str>, options: Option<String>) -> Result<Self> {
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        // the wrapper doesn't check for NULL, and using it would crash
+        if context.get_raw_ptr().is_null() {
+            return Err(anyhow!(
+                "no XKB keyboard data found; install it (package xkeyboard-config or xkb-data) or set XKB_CONFIG_ROOT"
+            ));
+        }
         let keymap = xkb::Keymap::new_from_names(
             &context,
             "evdev", // rules
