@@ -11,6 +11,12 @@ map2 runs on Linux and needs Python 3.10 or newer. It reads events from the kern
 (`/dev/input/event*`) and writes to a virtual device it creates through `/dev/uinput`, so it works
 under X11, Wayland and on the console.
 
+:::note[3.0 is a release candidate]
+Until 3.0 is released, write `map2==3.0.0rc1` instead of `map2` for pip and uv, which otherwise install
+2.1.1 on Python 3.12 and older. The `.deb` files are on the
+[3.0.0rc1 release page](https://github.com/shiro/map2/releases/tag/3.0.0rc1), and the AUR still has 2.x.
+:::
+
 <Steps>
 
 1. Install the package.

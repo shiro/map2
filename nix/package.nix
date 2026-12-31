@@ -11,7 +11,8 @@
 
 buildPythonPackage {
   pname = "map2";
-  version = (lib.importTOML ../Cargo.toml).package.version;
+  # Python writes 3.0.0-rc1 as 3.0.0rc1
+  version = lib.replaceStrings [ "-" ] [ "" ] (lib.importTOML ../Cargo.toml).package.version;
   pyproject = true;
   disabled = pythonOlder "3.10";
 

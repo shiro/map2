@@ -240,7 +240,8 @@ pub fn get_runtime() -> &'static Runtime {
 
 #[pymodule]
 fn map2(_py: Python, m: PyBound<PyModule>) -> PyResult<()> {
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // Cargo writes prereleases as 3.0.0-rc1, Python as 3.0.0rc1
+    m.add("__version__", env!("CARGO_PKG_VERSION").replace('-', ""))?;
     m.add_function(wrap_pyfunction!(default, &m)?)?;
     m.add_function(wrap_pyfunction!(link, &m)?)?;
     m.add_function(wrap_pyfunction!(unlink, &m)?)?;

@@ -15,6 +15,9 @@ case $platform in
     *) echo "error: no Debian architecture for $platform" >&2; exit 1 ;;
 esac
 
+# a "~" makes 3.0.0~rc1 older than 3.0.0
+deb_version=$(sed -E 's/(a|b|rc)[0-9]+$/~&/' <<<"$version")
+
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
@@ -34,7 +37,7 @@ echo uinput >"$root/usr/lib/modules-load.d/map2.conf"
 
 cat >"$root/DEBIAN/control" <<EOF
 Package: python3-map2
-Version: $version
+Version: $deb_version
 Architecture: $arch
 Maintainer: shiro <shiro@usagi.io>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)

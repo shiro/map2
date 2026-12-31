@@ -490,7 +490,7 @@ def test_version_matches_cargo_toml():
     import re
 
     cargo = (pathlib.Path(__file__).resolve().parents[2] / "Cargo.toml").read_text()
-    version = re.search(r'^version = "([^"]+)"', cargo, re.M).group(1)
+    version = re.search(r'^version = "([^"]+)"', cargo, re.M).group(1).replace("-", "")
     assert map2.__version__ == version
     assert map2.map2.__version__ == version
 

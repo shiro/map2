@@ -205,7 +205,7 @@ jobs:
           merge-multiple: true
           path: wheels
       - name: Generate PKGBUILD
-        run: ./ci/generate-pkgbuild.py "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+        run: ./ci/generate-pkgbuild.py "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d -)"
       - name: Build, install and import
         run: |
           mkdir package && cp dist/aur/PKGBUILD wheels/*_x86_64.whl package/
@@ -283,13 +283,16 @@ jobs:
         run: |
           ./ci/release-notes.py "$GITHUB_REF_NAME" > notes.md
           # publishes once all files are uploaded; fails if the release exists, since the AUR has checksums of its files
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            ${{ contains(github.ref_name, 'rc') && '--prerelease' || '' }}
 
   release-aur:
     name: Release on the AUR
     runs-on: ubuntu-latest
     # the package downloads the wheels from the GitHub release
     needs: [ release-github ]
+    # the AUR has no prereleases, everyone would get it as an update
+    if: ${{ !contains(github.ref_name, 'rc') }}
     steps:
       - uses: actions/download-artifact@v8
         with:
