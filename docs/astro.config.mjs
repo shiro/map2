@@ -60,8 +60,13 @@ export default defineConfig({
 		starlight({
 			title: 'map2',
 			description: 'Remap keyboards, mice, gamepads and other input devices on Linux using Python.',
-			logo: { light: './src/assets/logo.svg', dark: './src/assets/logo-dark.svg' },
+			logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg' },
 			expressiveCode: { themes: ['catppuccin-macchiato', 'catppuccin-latte'] },
+			head: [
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/map2/apple-touch-icon.png' } },
+				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://shiro.github.io/map2/social.png' } },
+				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'The map2 logo' } },
+			],
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/shiro/map2' },
 				{ icon: 'discord', label: 'Discord', href: 'https://discord.gg/brKgH43XQN' },
