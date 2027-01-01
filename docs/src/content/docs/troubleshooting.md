@@ -158,6 +158,12 @@ unplugged or the script exits. If a key is stuck anyway:
 
 If you can reproduce it, [open an issue](https://github.com/shiro/map2/issues) with the script.
 
+## The touchpad isn't disabled while typing
+
+libinput only does this for a laptop's built-in keyboard, and it doesn't recognize the virtual keyboard
+of a Writer as one. Give the Writer the ids of the real keyboard, see
+[Device ids](/map2/guides/writing-output/#device-ids).
+
 ## Wrong characters on non-US layouts
 
 map2 turns characters in key sequences (`"hello"`, `"ä"`) into key presses using a keyboard layout,

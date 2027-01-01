@@ -24,7 +24,7 @@ use super::state::SourceId;
 use super::*;
 use crate::conversions::{check_kwargs, extract_with_error};
 use crate::device::backend::{self, OutputDevice};
-use crate::device::virt_device::{DEFAULT_ABS_INFO, DeviceCapabilities, is_mt_axis};
+use crate::device::virt_device::{DEFAULT_ABS_INFO, DeviceCapabilities, DeviceIds, is_mt_axis};
 use crate::device::virtual_output_device::DeviceInitPolicy;
 use crate::node_util::lock;
 use crate::python::*;
@@ -505,8 +505,36 @@ fn clone_source_path(value: &Bound<PyAny>) -> PyResult<String> {
     )))
 }
 
-const WRITER_KWARGS: &[&str] =
-    &["name", "device_name", "capabilities", "clone_from", "close_delay", "model", "layout", "variant", "options"];
+const WRITER_KWARGS: &[&str] = &[
+    "name",
+    "device_name",
+    "phys",
+    "vendor",
+    "product",
+    "bustype",
+    "version",
+    "capabilities",
+    "clone_from",
+    "close_delay",
+    "model",
+    "layout",
+    "variant",
+    "options",
+];
+
+/// An optional 16-bit device id (`vendor=0x46d`).
+fn id_kwarg(options: &HashMap<String, Bound<PyAny>>, key: &str) -> PyResult<Option<u16>> {
+    let Some(v) = options.get(key).filter(|v| !v.is_none()) else { return Ok(None) };
+    if v.downcast::<pyo3::types::PyInt>().is_err() || v.downcast::<pyo3::types::PyBool>().is_ok() {
+        return Err(PyTypeError::new_err(format!(
+            "Writer(): '{key}' expects an int, not {}",
+            crate::conversions::get_py_type(v)
+        )));
+    }
+    v.extract::<u16>()
+        .map(Some)
+        .map_err(|_| PyValueError::new_err(format!("Writer(): '{key}' must be in 0..=0xffff, got {v}")))
+}
 
 /// Writes events into a virtual output device
 #[pyclass(module = "map2", weakref)]
@@ -561,6 +589,13 @@ impl Writer {
         let name = extract_with_error::<String>(&options, "name")?
             .unwrap_or_else(|| format!("Writer {}", node_util::next_id(&ID_COUNTER)));
         let device_name = extract_with_error::<String>(&options, "device_name")?;
+        let ids = DeviceIds {
+            phys: extract_with_error::<String>(&options, "phys")?,
+            vendor: id_kwarg(&options, "vendor")?,
+            product: id_kwarg(&options, "product")?,
+            bustype: id_kwarg(&options, "bustype")?,
+            version: id_kwarg(&options, "version")?,
+        };
         let close_delay = match options.get("close_delay").filter(|v| !v.is_none()) {
             None => DEFAULT_CLOSE_DELAY,
             Some(v) => {
@@ -586,7 +621,7 @@ impl Writer {
                     return Err(PyTypeError::new_err("expected only one of: 'clone_from', 'capabilities'"));
                 }
                 let fd_path = clone_source_path(existing)?;
-                DeviceInitPolicy::CloneExistingDevice { name: device_name, fd_path }
+                DeviceInitPolicy::CloneExistingDevice { name: device_name, fd_path, ids }
             }
             None => {
                 let caps = match options.get("capabilities") {
@@ -599,7 +634,7 @@ impl Writer {
                         caps
                     }
                 };
-                DeviceInitPolicy::NewDevice(device_name.unwrap_or("Virtual map2 output".to_string()), caps)
+                DeviceInitPolicy::NewDevice(device_name.unwrap_or("Virtual map2 output".to_string()), caps, ids)
             }
         };
 

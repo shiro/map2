@@ -34,7 +34,8 @@ map2.wait()
 
 ### `clone_from`
 
-`clone_from=` copies the name and capabilities of an existing device. It accepts:
+`clone_from=` copies the name and capabilities of an existing device, but not its
+[ids](#device-ids). It accepts:
 
 - a **Reader**: its first open device. Raises `map2.DeviceNotFound` if the Reader has no open device,
   for example a `Reader()` without a filter.
@@ -60,6 +61,36 @@ gamepads](/map2/guides/mouse-and-gamepads/#virtual-mice-and-gamepads-capabilitie
 The `model=`, `layout=`, `variant=` and `options=` options set the XKB layout the Writer uses to
 turn characters in `send()` into keys. Use the same layout as your desktop. The default comes from
 [`map2.default()`](/map2/reference/map2/).
+
+### Device ids
+
+Some programs look at a device's ids to decide how to treat it. libinput, for example, turns the
+touchpad off while you type, but only for keyboards it knows are built into the laptop. By default the
+ids of a virtual device are 0, also with `clone_from=`, so this stops working once map2 grabs the
+keyboard. Copy the ids of the real keyboard to get it back:
+
+```python
+import map2
+
+reader = map2.Reader(filter="/dev/input/by-id/my-keyboard")
+keyboard = reader.devices[0]
+writer = map2.Writer(
+    clone_from=keyboard,
+    bustype=keyboard.bustype,
+    vendor=keyboard.vendor,
+    product=keyboard.product,
+)
+
+map2.link([reader, writer])
+map2.wait()
+```
+
+`version=` and `phys=` (the physical location) can be set the same way. All of them also work without
+`clone_from=`: `bustype=0x11` makes a Writer look like a PS/2 keyboard, which libinput treats as built
+in. The kernel has no way to set `uniq` on a virtual device.
+
+Programs that pick devices by their ids, including other map2 scripts, can't tell such a Writer from the
+real device. In a map2 filter, add the `name` or `phys` to tell them apart.
 
 ## Sending events yourself
 

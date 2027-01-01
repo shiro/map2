@@ -33,6 +33,11 @@ map2.Writer(
     *,
     name: str = ...,
     device_name: str = ...,
+    phys: str = ...,
+    vendor: int = ...,
+    product: int = ...,
+    bustype: int = ...,
+    version: int = ...,
     capabilities: Capabilities = ...,
     clone_from: str | Device | Reader = ...,
     close_delay: int = 20,
@@ -49,7 +54,8 @@ All arguments are keyword-only.
 
 - `TypeError`: unknown keyword argument, wrong type, invalid `capabilities` or both `clone_from` and
   `capabilities`.
-- `ValueError`: invalid axis in `capabilities`, invalid keyboard layout, or a negative `close_delay`.
+- `ValueError`: invalid axis in `capabilities`, an id outside 0 to 0xffff, invalid keyboard layout, or a
+  negative `close_delay`.
 - `DeviceNotFound`: `clone_from` is a Reader without an open device or a path that doesn't exist, or
   `/dev/uinput` is missing (load the `uinput` kernel module).
 - `DevicePermissionError`: no access to `/dev/uinput` (or the `clone_from` device).
@@ -98,7 +104,7 @@ pad = map2.Writer(capabilities={
 
 Copies the name and capabilities of a device: a device path, a [Device](/map2/reference/device/) or a
 [Reader](/map2/reference/reader/) (its first open device). Can't be combined with
-[`capabilities`](#capabilities).
+[`capabilities`](#capabilities). [`phys` and the ids](#vendor-product-bustype-version) aren't copied.
 
 ```python
 import map2
@@ -112,6 +118,29 @@ writer = map2.Writer(clone_from="/dev/input/by-id/my-gamepad")
 - Default: `"Virtual map2 output"`, or the cloned device's name
 
 Name of the virtual device, as shown to the desktop (e.g. in `libinput list-devices`).
+
+### `vendor`, `product`, `bustype`, `version`
+
+- Type: `int`
+- Default: `0`
+
+Ids of the virtual device, from 0 to 0xffff. They are the same as in
+[DeviceInfo](/map2/reference/device/#deviceinfo), and work with [`clone_from`](#clone_from) and
+[`capabilities`](#capabilities). Common bus types are 3 (USB), 5 (Bluetooth) and 0x11 (PS/2). See
+[Device ids](/map2/guides/writing-output/#device-ids).
+
+```python
+import map2
+
+writer = map2.Writer(device_name="My virtual keyboard", bustype=3, vendor=0x046D, product=0xC31C)
+```
+
+### `phys`
+
+- Type: `str`
+- Default: none
+
+Physical location of the virtual device, e.g. `"my-script/input0"`.
 
 ### `name`
 

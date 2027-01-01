@@ -6,7 +6,7 @@ use evdev_rs::{UInputDevice, UninitDevice};
 
 use crate::device::backend::{OutputBackend, OutputDevice};
 use crate::device::own_writers;
-use crate::device::virt_device::{self, DeviceCapabilities};
+use crate::device::virt_device::{self, DeviceCapabilities, DeviceIds};
 use crate::*;
 
 pub struct VirtualOutputDevice {
@@ -23,8 +23,8 @@ impl OutputDevice for VirtualOutputDevice {
 
 #[derive(Debug, Clone)]
 pub enum DeviceInitPolicy {
-    NewDevice(String, DeviceCapabilities),
-    CloneExistingDevice { fd_path: String, name: Option<String> },
+    NewDevice(String, DeviceCapabilities, DeviceIds),
+    CloneExistingDevice { fd_path: String, name: Option<String>, ids: DeviceIds },
 }
 
 pub struct UinputBackend;
@@ -40,16 +40,19 @@ pub fn init_virtual_output_device(init_policy: &DeviceInitPolicy) -> Result<Virt
         .ok_or(anyhow!("failed to instantiate udev device: libevdev didn't return a device"))?
         .unstable_force_init();
 
-    match init_policy {
-        DeviceInitPolicy::NewDevice(name, capabilities) => {
+    let ids = match init_policy {
+        DeviceInitPolicy::NewDevice(name, capabilities, ids) => {
             virt_device::init_virtual_device(&mut new_device, name, capabilities)
                 .map_err(|err| anyhow!("failed to instantiate udev device: {}", err))?;
+            ids
         }
-        DeviceInitPolicy::CloneExistingDevice { name, fd_path } => {
+        DeviceInitPolicy::CloneExistingDevice { name, fd_path, ids } => {
             virt_device::clone_virtual_device(&mut new_device, fd_path, name.as_deref())
                 .map_err(|err| err.context("failed to clone the existing device"))?;
+            ids
         }
-    }
+    };
+    virt_device::set_device_ids(&mut new_device, ids)?;
 
     let cloned_name = matches!(init_policy, DeviceInitPolicy::CloneExistingDevice { name: None, .. });
     let (output_device, _registration) = own_writers::register(cloned_name, || {

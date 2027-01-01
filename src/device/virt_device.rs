@@ -68,6 +68,35 @@ impl DeviceCapabilities {
     }
 }
 
+/// The ids of a virtual output device; what isn't set stays 0 (or no `phys`). uinput can't set `uniq`.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct DeviceIds {
+    pub phys: Option<String>,
+    pub vendor: Option<u16>,
+    pub product: Option<u16>,
+    pub bustype: Option<u16>,
+    pub version: Option<u16>,
+}
+
+pub(crate) fn set_device_ids(dev: &mut Device, ids: &DeviceIds) -> Result<()> {
+    if let Some(phys) = &ids.phys {
+        dev.set_phys(phys).map_err(|err| anyhow!("invalid phys: {err}"))?;
+    }
+    if let Some(vendor) = ids.vendor {
+        dev.set_vendor_id(vendor);
+    }
+    if let Some(product) = ids.product {
+        dev.set_product_id(product);
+    }
+    if let Some(bustype) = ids.bustype {
+        dev.set_bustype(bustype);
+    }
+    if let Some(version) = ids.version {
+        dev.set_version(version);
+    }
+    Ok(())
+}
+
 pub fn enable_device_capabilities(dev: &mut Device, capabilities: &DeviceCapabilities) -> Result<()> {
     for (code, abs_info) in capabilities.abs_codes() {
         dev.enable_event_code(code, CodeData::Abs(*abs_info))
@@ -110,8 +139,8 @@ fn clone_device_props(src: &Device, dst: &mut Device) -> Result<()> {
         dst.set_name(&v).map_err(|err| anyhow!("invalid device name: {err}"))?;
     }
 
-    // TODO allow overriding them since some apps will treat them as a single device
-    // phys/uniq/vendor/product/bustype are intentionally not copied.
+    // phys/uniq/vendor/product/bustype/version are intentionally not copied, since some apps would treat both as a
+    // single device. Scripts can set them, see `DeviceIds`.
 
     for prop in InputProp::INPUT_PROP_POINTER.iter() {
         if prop == InputProp::INPUT_PROP_MAX {
@@ -204,6 +233,27 @@ mod tests {
         assert!(dev.has(&EventCode::EV_ABS(EV_ABS::ABS_Y)));
         assert!(!dev.has(&EventCode::EV_ABS(EV_ABS::ABS_MT_SLOT)));
         assert_eq!(dev.name(), Some("test"));
+    }
+
+    #[test]
+    fn only_the_given_ids_are_set() {
+        let mut dev = UninitDevice::new().unwrap().unstable_force_init();
+        set_device_ids(&mut dev, &DeviceIds::default()).unwrap();
+        assert_eq!((dev.bustype(), dev.vendor_id(), dev.product_id(), dev.version()), (0, 0, 0, 0));
+        assert_eq!(dev.phys(), None);
+
+        let ids =
+            DeviceIds { phys: Some("a/input0".into()), vendor: Some(0xffff), bustype: Some(3), ..Default::default() };
+        set_device_ids(&mut dev, &ids).unwrap();
+        assert_eq!((dev.bustype(), dev.vendor_id(), dev.product_id(), dev.version()), (3, 0xffff, 0, 0));
+        assert_eq!(dev.phys(), Some("a/input0"));
+
+        let ids = DeviceIds { product: Some(0x19b6), version: Some(0x110), ..Default::default() };
+        set_device_ids(&mut dev, &ids).unwrap();
+        assert_eq!((dev.bustype(), dev.vendor_id(), dev.product_id(), dev.version()), (3, 0xffff, 0x19b6, 0x110));
+
+        let ids = DeviceIds { phys: Some("a\0b".into()), ..Default::default() };
+        assert!(set_device_ids(&mut dev, &ids).is_err());
     }
 
     #[test]

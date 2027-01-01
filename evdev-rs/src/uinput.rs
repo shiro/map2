@@ -1,7 +1,9 @@
 use crate::{device::DeviceWrapper, InputEvent};
-use libc::c_int;
+use libc::{c_char, c_int};
+use std::ffi::CString;
+use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::io::RawFd;
+use std::os::unix::io::{AsRawFd, RawFd};
 
 use crate::util::*;
 
@@ -10,9 +12,25 @@ use evdev_sys as raw;
 /// Opaque struct representing an evdev uinput device
 pub struct UInputDevice {
     raw: *mut raw::libevdev_uinput,
+    /// Set if we opened `/dev/uinput` instead of libevdev, which then doesn't close it.
+    _file: Option<File>,
 }
 
 unsafe impl Send for UInputDevice {}
+
+/// Opens `/dev/uinput` and sets the physical location of the device to be created with it.
+fn open_with_phys(phys: &str) -> io::Result<File> {
+    let phys = CString::new(phys)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/uinput")?;
+    let ui_set_phys = libc::_IOW::<*const c_char>(b'U' as u32, 108);
+    match unsafe { libc::ioctl(file.as_raw_fd(), ui_set_phys, phys.as_ptr()) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(file),
+    }
+}
 
 impl UInputDevice {
     fn raw(&self) -> *mut raw::libevdev_uinput {
@@ -22,13 +40,18 @@ impl UInputDevice {
     /// Create a uinput device based on the given libevdev device.
     ///
     /// The uinput device will be an exact copy of the libevdev device, minus
-    /// the bits that uinput doesn't allow to be set.
+    /// the bits that uinput doesn't allow to be set (e.g. `uniq`).
     pub fn create_from_device<T: DeviceWrapper>(device: &T) -> io::Result<UInputDevice> {
+        // libevdev doesn't copy `phys`, and it can only be set before the device is created
+        let file = device.phys().map(open_with_phys).transpose()?;
+        let fd = file
+            .as_ref()
+            .map_or(raw::LIBEVDEV_UINPUT_OPEN_MANAGED, |f| f.as_raw_fd());
         let mut libevdev_uinput = std::ptr::null_mut();
         let result = unsafe {
             raw::libevdev_uinput_create_from_device(
                 device.raw(),
-                raw::LIBEVDEV_UINPUT_OPEN_MANAGED,
+                fd,
                 &mut libevdev_uinput,
             )
         };
@@ -36,6 +59,7 @@ impl UInputDevice {
         match result {
             0 => Ok(UInputDevice {
                 raw: libevdev_uinput,
+                _file: file,
             }),
             error => Err(io::Error::from_raw_os_error(-error)),
         }

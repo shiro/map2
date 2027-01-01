@@ -285,6 +285,21 @@ def test_close_delay_is_validated():
             map2.Writer(close_delay=bad)
 
 
+def test_ids_are_validated():
+    for key in ("vendor", "product", "bustype", "version"):
+        for ok in (0, 0xFFFF):
+            map2.Writer(**{key: ok}).close()
+        for bad in (-1, 0x10000, 2**80):
+            with pytest.raises(ValueError, match=key):
+                map2.Writer(**{key: bad})
+        for bad in ("3", 3.0, True):
+            with pytest.raises(TypeError, match=key):
+                map2.Writer(**{key: bad})
+    map2.Writer(phys="my-script/input0").close()
+    with pytest.raises(TypeError, match="phys"):
+        map2.Writer(phys=1)
+
+
 def test_ctrl_c_while_closing_is_raised():
     w = map2.Writer()
     w.send("a" * 20_000)  # closing takes a while

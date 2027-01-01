@@ -1527,6 +1527,11 @@ class Writer:
         *,
         name: str = ...,
         device_name: str = ...,
+        phys: str = ...,
+        vendor: int = ...,
+        product: int = ...,
+        bustype: int = ...,
+        version: int = ...,
         capabilities: Capabilities = ...,
         clone_from: str | Device | Reader = ...,
         close_delay: int = 20,
@@ -1541,9 +1546,15 @@ class Writer:
             name: Node name used in error messages.
             device_name: Name of the virtual device (default ``"Virtual map2 output"`` or the cloned
                 device's name).
+            phys: Physical location of the virtual device (default: none).
+            vendor: Vendor id of the virtual device, 0 to 0xffff like the other ids (default 0).
+            product: Product id.
+            bustype: Bus type (e.g. 3 = USB, 5 = Bluetooth, 0x11 = PS/2).
+            version: Device version.
             capabilities: Events the device can emit (default: keys, buttons and relative axes).
             clone_from: Copy name and capabilities of a device: a path, a :class:`Device` or a
-                :class:`Reader` (its first open device). Can't be combined with ``capabilities``.
+                :class:`Reader` (its first open device). ``phys`` and the ids aren't copied. Can't be
+                combined with ``capabilities``.
             close_delay: On :meth:`close`, how long the device stays after its last event, in
                 milliseconds, so programs reading it see everything (default 20; 0 destroys it
                 right away).
@@ -1555,8 +1566,8 @@ class Writer:
         Raises:
             TypeError: Unknown keyword argument, wrong type, invalid ``capabilities`` or both
                 ``clone_from`` and ``capabilities``.
-            ValueError: Invalid axis in ``capabilities``, invalid keyboard layout or a negative
-                ``close_delay``.
+            ValueError: Invalid axis in ``capabilities``, an id outside 0 to 0xffff, invalid keyboard
+                layout or a negative ``close_delay``.
             DeviceNotFound: ``clone_from`` is a Reader without an open device, or a path that
                 doesn't exist.
             DevicePermissionError: No access to ``/dev/uinput`` (or the ``clone_from`` device).

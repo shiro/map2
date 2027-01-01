@@ -110,6 +110,43 @@ def test_second_exclusive_grab_is_device_busy():
     del src
 
 
+def ids(info):
+    return info.phys, info.vendor, info.product, info.bustype, info.version
+
+
+def test_ids_of_a_new_and_a_cloned_device():
+    def info(name):
+        return wait_for(lambda: map2.list_devices({"name": name}), f"device {name!r}")[0]
+
+    src_name = unique("ids-src")
+    given = {"phys": "map2-smoke/input0", "vendor": 0x1234, "product": 0xFFFF, "bustype": 3, "version": 0x110}
+    src = map2.Writer(device_name=src_name, capabilities={"keys": True}, **given)
+    src_info = info(src_name)
+    assert ids(src_info) == tuple(given.values())
+
+    plain_name, clone_name = unique("ids-plain"), unique("ids-clone")
+    plain = map2.Writer(device_name=plain_name, clone_from=src_info.path)
+    assert ids(info(plain_name)) == (None, 0, 0, 0, 0), "clone_from doesn't copy the ids"
+    clone = map2.Writer(device_name=clone_name, clone_from=src_info.path, vendor=src_info.vendor, phys="other/input0")
+    clone_info = info(clone_name)
+    assert ids(clone_info) == ("other/input0", 0x1234, 0, 0, 0)
+    assert clone_info.capabilities == src_info.capabilities
+
+    # with phys= map2 opens /dev/uinput itself; events must arrive and close() must remove the device
+    rec = Recorder(clone_name)
+    clone.send("a")
+    wait_for(lambda: ("a", "up") in rec.events, "a to be typed")
+    clone.close()
+    wait_for(lambda: not map2.list_devices({"name": clone_name}), "the device to disappear")
+    del src, plain
+
+
+def test_invalid_phys_is_a_device_error():
+    for bad in ("a\0b", "x" * 2000):
+        with pytest.raises(map2.DeviceError):
+            map2.Writer(phys=bad)
+
+
 def test_capabilities_abs_true_accepted_by_kernel():
     map2.Writer(device_name=unique("abs"), capabilities={"abs": True, "buttons": True})
 
